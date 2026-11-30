@@ -42,7 +42,7 @@ impl Release {
   desc "Native desktop workspace for Pi"
   homepage "{homepage}"
 
-{auto_updates}  depends_on :macos
+{auto_updates}  depends_on macos: :monterey
 
   app "Gupi.app"
 

@@ -33,8 +33,10 @@ pub fn prepare_bundle_settings(
     bundle_settings.macos.info_plist = Some(PlistKind::Plist(
         bundle_info_plist_overrides(localizations).into(),
     ));
-    bundle_settings.macos.minimum_system_version =
-        Some(std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".to_owned()));
+    bundle_settings.macos.minimum_system_version = Some(
+        std::env::var("MACOSX_DEPLOYMENT_TARGET")
+            .unwrap_or_else(|_| crate::MACOS_MINIMUM_VERSION.to_owned()),
+    );
     Ok(())
 }
 

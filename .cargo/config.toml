@@ -1,3 +1,6 @@
+[env]
+MACOSX_DEPLOYMENT_TARGET = "12.0"
+
 [target.'cfg(all(target_os = "windows", target_env = "msvc"))']
 # Keep Windows binaries independent of a separately installed VC++ runtime.
 rustflags = ["-C", "target-feature=+crt-static"]

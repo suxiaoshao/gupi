@@ -300,7 +300,7 @@ impl ResourcesView {
             .data()
             .and_then(|catalog| catalog.packages.iter().find(|p| p.source == package))
             .map(packages::package_name)
-            .unwrap_or_else(|| package.strip_prefix("npm:").unwrap_or(&package).to_owned());
+            .unwrap_or_else(|| package.trim_prefix("npm:").to_owned());
         let mut args = fluent_bundle::FluentArgs::new();
         args.set("package", name);
         Button::new(SharedString::from(format!(

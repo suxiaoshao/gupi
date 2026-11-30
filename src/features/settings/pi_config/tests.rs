@@ -111,6 +111,37 @@ fn save(config: &Entity<PiConfig>, page: Page, window: &mut gpui_kit::VisualTest
     window.run_until_parked();
 }
 
+#[gpui_kit::test]
+fn upgrading_pi_preserves_saved_install_telemetry_when_saving_other_tools(cx: &mut TestAppContext) {
+    let agent = tempfile::tempdir().unwrap();
+    let global = agent.path().join("settings.json");
+    fs::write(&global, r#"{"enableInstallTelemetry":true}"#).unwrap();
+    let (config, window) = setup(cx, agent.path());
+    config.update(window, |this, cx| {
+        assert!(this.supports_install_telemetry(cx));
+        this.set_values(Field::Telemetry, vec![Slot::Set(json!(false))], cx);
+        assert!(this.pending(Field::Telemetry, cx));
+        this.applied_pi
+            .update(cx, |probe, _| *probe = PiProbeController::new());
+        assert!(!this.supports_install_telemetry(cx));
+        this.applied_pi.update(cx, |probe, _| {
+            probe
+                .operation_mut_for_test()
+                .transition(Settle(Ok(pi_rpc::probe::PiProbeData {
+                    command: "/missing/pi".into(),
+                    version: "1.7.0".into(),
+                })));
+        });
+        assert!(!this.supports_install_telemetry(cx));
+        this.set_values(Field::ShellPrefix, vec![Slot::Set(json!("custom"))], cx);
+    });
+    save(&config, Page::Tools, window);
+    assert_eq!(
+        read(&global),
+        json!({"enableInstallTelemetry":true,"shellCommandPrefix":"custom"})
+    );
+}
+
 // Drive the same edit entry as native typing; set_value is silent projection.
 fn native_input(
     input: &mut InputState,

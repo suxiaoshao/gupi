@@ -57,9 +57,9 @@ pub fn public_key() -> Result<Option<String>> {
 pub fn sdk(root: &Path, platform: &str) -> Result<PathBuf> {
     let (name, url, hash) = match platform {
         "macos" => (
-            "Sparkle-2.9.6",
-            "https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz",
-            "52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192",
+            "Sparkle-2.10.1",
+            "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz",
+            "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27",
         ),
         "windows" => (
             "WinSparkle-0.9.4",
@@ -179,7 +179,7 @@ fn write_appcasts(
             };
             format!("appcast-macos-{arch}.xml")
         } else if package.ends_with(".msi") {
-            let culture = package.rsplit('_').next().unwrap().trim_end_matches(".msi");
+            let culture = package.rsplit('_').next().unwrap().trim_suffix(".msi");
             format!("appcast-windows-{culture}.xml")
         } else {
             continue;
@@ -189,9 +189,12 @@ fn write_appcasts(
         let url = format!("https://github.com/{repository}/releases/download/v{version}/{package}");
         let notes = format!("https://github.com/{repository}/releases/tag/v{version}");
         let minimum = if feed.contains("macos") {
-            "<sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>"
+            format!(
+                "<sparkle:minimumSystemVersion>{}</sparkle:minimumSystemVersion>",
+                crate::MACOS_MINIMUM_VERSION
+            )
         } else {
-            ""
+            String::new()
         };
         fs::write(
             dist.join(&feed),
@@ -219,6 +222,7 @@ mod tests {
         assert!(signing_key(&BASE64_STANDARD.encode([8; 32]), &public).is_err());
         let packages = [
             "Gupi_1.2.3_aarch64_macos.zip",
+            "Gupi_1.2.3_x86_64_macos.zip",
             "Gupi_1.2.3_x86_64_macos_development.zip",
             "Gupi_1.2.3_x64_zh-CN.msi",
             "Gupi_1.2.3_amd64.deb",
@@ -236,10 +240,18 @@ mod tests {
         .unwrap();
         assert_eq!(
             feeds,
-            ["appcast-macos-aarch64.xml", "appcast-windows-zh-CN.xml"]
+            [
+                "appcast-macos-aarch64.xml",
+                "appcast-macos-x86_64.xml",
+                "appcast-windows-zh-CN.xml"
+            ]
         );
         for feed in feeds {
-            let xml = fs::read_to_string(directory.path().join(feed)).unwrap();
+            let xml = fs::read_to_string(directory.path().join(&feed)).unwrap();
+            assert_eq!(
+                xml.contains("<sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>"),
+                feed.starts_with("appcast-macos-")
+            );
             let signature = xml
                 .split("sparkle:edSignature=\"")
                 .nth(1)

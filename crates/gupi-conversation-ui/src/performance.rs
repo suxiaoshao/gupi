@@ -27,14 +27,6 @@ struct DrawProbe {
     element: AnyElement,
 }
 
-impl IntoElement for DrawProbe {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for DrawProbe {
     type RequestLayoutState = ();
     type PrepaintState = bool;

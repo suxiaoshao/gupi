@@ -96,8 +96,8 @@ mod tests {
                 assert!(edge.from < edge.to);
                 assert_eq!(graph.nodes[edge.to], edge.lane);
                 assert_eq!(graph.nodes[edge.from], edge.parent_lane);
-                for row in edge.from + 1..edge.to {
-                    assert_ne!(graph.nodes[row], edge.lane);
+                for lane in &graph.nodes[edge.from + 1..edge.to] {
+                    assert_ne!(*lane, edge.lane);
                 }
                 for row in edge.from..=edge.to {
                     assert!(

@@ -367,12 +367,6 @@ impl HomeView {
 /// Listen across the window so releasing outside the narrow handle still ends
 /// the gesture. The kit owns handle appearance, hit testing and drag initiation.
 pub(super) struct ResizeEvents(pub WeakEntity<HomeView>);
-impl IntoElement for ResizeEvents {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for ResizeEvents {
     type RequestLayoutState = ();
     type PrepaintState = ();

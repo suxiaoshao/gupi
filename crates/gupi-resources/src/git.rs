@@ -180,9 +180,9 @@ fn failure(output: Output) -> Error {
 }
 
 fn protocol_line(bytes: &[u8]) -> &[u8] {
-    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let bytes = bytes.trim_suffix(b"\n");
     #[cfg(windows)]
-    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    let bytes = bytes.trim_suffix(b"\r");
     bytes
 }
 

@@ -311,20 +311,24 @@ impl AuthPage {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(description);
-            if let Some(expires) = entry
-                .expires()
-                .and_then(|v| chrono::DateTime::from_timestamp_millis(v as i64))
-            {
-                let text = if expires < chrono::Utc::now() {
+            if let Some(expires) = entry.expires().and_then(|v| {
+                time::OffsetDateTime::from_unix_timestamp_nanos((v as i128) * 1_000_000).ok()
+            }) {
+                let text = if expires < time::OffsetDateTime::now_utc() {
                     t(cx, "pi-auth-expired")
                 } else {
                     let mut args = fluent_bundle::FluentArgs::new();
+                    let offset =
+                        time::UtcOffset::local_offset_at(expires).unwrap_or(time::UtcOffset::UTC);
+                    let expires = expires.to_offset(offset);
                     args.set(
                         "time",
-                        expires
-                            .with_timezone(&chrono::Local)
-                            .format("%Y-%m-%d %H:%M")
-                            .to_string(),
+                        format!(
+                            "{} {:02}:{:02}",
+                            expires.date(),
+                            expires.hour(),
+                            expires.minute()
+                        ),
                     );
                     t_with_args(cx, "pi-auth-expires", &args)
                 };

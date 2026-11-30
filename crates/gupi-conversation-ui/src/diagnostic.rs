@@ -1,6 +1,11 @@
 //! Inline diagnostic disclosure; the caller owns the error and recovery action.
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, collapsible::Collapsible, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    collapsible::Collapsible,
+    v_flex,
+};
 use gpui_kit::{prelude::*, *};
 use gupi_settings::{assets::IconName, i18n::t};
 
@@ -35,30 +40,17 @@ impl RenderOnce for Details {
             .items_start()
             .open(open)
             .child(
-                gpui_kit::base::Button::new(self.id)
+                Button::new(self.id)
+                    .ghost()
+                    .small()
                     .key_context("GupiErrorDetails")
                     .track_focus(&focus)
-                    .accessibility_label(t(cx, "error-technical-details"))
-                    .text_sm()
-                    .h_6()
-                    .flex_none()
-                    .px_2()
-                    .gap_1()
-                    .rounded(cx.theme().radius)
-                    .text_color(cx.theme().foreground)
-                    .hover(|style| style.bg(cx.theme().secondary))
-                    .border_1()
-                    .border_color(cx.theme().ring.opacity(0.))
-                    .focus_visible(|style| style.border_color(cx.theme().ring))
-                    .child(
-                        Icon::new(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .small(),
-                    )
-                    .child(t(cx, "error-technical-details"))
+                    .icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .label(t(cx, "error-technical-details"))
                     .aria_expanded(open)
                     .on_click(move |_, window, cx| {
                         focus.focus(window, cx);

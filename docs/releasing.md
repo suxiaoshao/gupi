@@ -10,7 +10,7 @@ For distributable macOS and Linux packages, use a native rustup toolchain outsid
 
 ```sh
 # macOS, after exiting the Nix shell:
-CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=11.0 \
+CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
   cargo run -p xtask --locked -- bundle
 
 # Linux, with native Ubuntu libraries and rustup:
@@ -49,7 +49,7 @@ Do not replace already published installers with rebuilt bytes under the same ve
 
 xtask derives iconsets and ICO files from `build-assets/icon/app-icon.png` in temporary directories. It compiles the seven macOS icon themes when the installed Xcode supports them, with the existing ordinary-icon fallback. Localization resources map the nine declared application locales to macOS `.lproj` directories and WiX cultures; Windows exports one MSI per culture.
 
-The minimum macOS bundle version defaults to 11.0 and follows `MACOSX_DEPLOYMENT_TARGET` when configured. The workflow sets it to 11.0 for both architectures. The Liquid Glass icon compilation target is separate from the application's minimum OS version.
+The minimum macOS bundle version defaults to 12.0 and follows `MACOSX_DEPLOYMENT_TARGET` when configured. The workflow sets it to 12.0 for both architectures. The Liquid Glass icon compilation target is separate from the application's minimum OS version.
 
 ## macOS signature modes
 
@@ -58,7 +58,7 @@ The default `development` mode applies an ad-hoc signature after icon injection,
 The `developer-id` mode requires an installed **Developer ID Application** identity and an existing `notarytool` keychain profile. Set up the profile in Keychain using Apple's documented `xcrun notarytool store-credentials` workflow. Then build:
 
 ```sh
-CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=11.0 \
+CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
   cargo run -p xtask --locked -- bundle \
   --macos-signing developer-id \
   --signing-identity 'Developer ID Application: Your Name (TEAMID)' \
@@ -74,6 +74,8 @@ The v0.1.0 macOS arm64 and Intel packages passed Developer ID signing, Apple not
 ## GitHub Actions
 
 [CI](../.github/workflows/ci.yml) builds, tests, formats, and runs Clippy on macOS arm64, Windows x64, and Linux x64 using native dependencies. Actions are pinned to full commit SHAs.
+
+Apple silicon builds select Xcode 27.2 on `xcode-27`. Intel releases use Xcode 26.6 on `macos-26-intel`. Windows jobs use `windows-2025`. The Linux checks and release orchestration use `ubuntu-26.04`, and the Debian package uses `ubuntu-22.04` to preserve its ABI baseline.
 
 [Release packages](../.github/workflows/release.yml) runs on an existing `v<version>` tag push or a manual dispatch with an existing tag. It verifies that the tag matches the root package version and builds all four target variants from the same commit in `target/native`. Linux remains in the release matrix; this change adds no Linux functionality. Release versions use three numeric components (`MAJOR.MINOR.PATCH`), within MSI limits (255, 255, 65535); prerelease/build suffixes are not supported by this release contract. It does not run on ordinary main-branch pushes.
 
@@ -156,7 +158,7 @@ Both commands accept `--macos-signing developer-id` for formal packages. `collec
 
 ## Application update signing
 
-Gupi uses Sparkle 2.9.6 on macOS (compatible with the macOS 11 baseline) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. SDK preparation and appcast signing are Rust xtask commands.
+Gupi uses Sparkle 2.10.1 on macOS (macOS 12 Monterey or later) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. SDK preparation and appcast signing are Rust xtask commands.
 
 Generate one long-lived Ed25519 seed **outside the repository**, with a private backup:
 
@@ -175,7 +177,7 @@ Configure these GitHub repository values before building the first update-capabl
 
 For local packaging, export `GUPI_UPDATE_PUBLIC_KEY` and use `GUPI_UPDATE_KEY_FILE=/absolute/private/path/gupi-update.key` during `release collect`. Collection derives the public key from the seed and rejects a mismatch. Build jobs receive only the public key; the private key is limited to the collection step.
 
-With this configuration, collection signs the exact bytes of the two formal macOS ZIPs and nine localized Windows MSIs, and uploads `appcast-macos-{aarch64,x86_64}.xml` and `appcast-windows-<locale>.xml` with the draft. These are standard Sparkle appcasts with Ed25519 `sparkle:edSignature` attributes, served over HTTPS. Development macOS archives are not advertised as an update channel. All ordinary DMG/ZIP/MSI/deb artifacts remain available as before. The Homebrew Cask declares `auto_updates true` only when update signing is configured.
+With this configuration, collection signs the exact bytes of the two formal macOS ZIPs and nine localized Windows MSIs, and uploads `appcast-macos-{aarch64,x86_64}.xml` and `appcast-windows-<locale>.xml` with the draft. These are standard Sparkle appcasts with Ed25519 `sparkle:edSignature` attributes, served over HTTPS. Both macOS appcasts declare a minimum system version of 12.0. Development macOS archives are not advertised as an update channel. All ordinary DMG/ZIP/MSI/deb artifacts remain available as before. The Homebrew Cask declares `auto_updates true` only when update signing is configured.
 
 The app opens the **specific version's** appcast after the user chooses installation. Publishing that version must include its appcasts and matching packages. Do not replace either asset under an existing version. A GitHub draft or a tag alone is not an update. Do not rotate the public key casually: already-installed clients trust the old key, so key rotation requires the native engine's supported migration procedure.
 

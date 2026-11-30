@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Loaded only for Gupi-owned connections; never installed into Pi's user config.
 export default function (pi: ExtensionAPI) {

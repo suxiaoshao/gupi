@@ -47,8 +47,8 @@ impl Job {
         if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) } == 0 {
             return Err(());
         }
-        // The child is suspended before any CLI/helper code runs. std/Tokio
-        // exposes no primary-thread handle; find that owned thread publicly.
+        // The child is suspended before any CLI/helper code runs. Tokio does not
+        // expose its primary-thread handle, so find the thread owned by the child.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
         if snapshot == INVALID_HANDLE_VALUE {
             return Err(());

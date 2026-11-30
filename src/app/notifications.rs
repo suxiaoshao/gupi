@@ -134,7 +134,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Notifications(entity.clone()));
     cx.on_system_notification_response(move |response, cx| {
         let target = entity.update(cx, |delivery, _| delivery.delivered.remove(&response.tag));
-        cx.dismiss_system_notification(&response.tag);
+        cx.dismiss_system_notification(&response.tag).detach();
         if let Some(target) = target {
             target.target.open(cx);
         }
@@ -438,7 +438,7 @@ impl Delivery {
                         });
                     });
                 } else {
-                    cx.dismiss_system_notification(&tag);
+                    cx.dismiss_system_notification(&tag).detach();
                 }
             }
         }

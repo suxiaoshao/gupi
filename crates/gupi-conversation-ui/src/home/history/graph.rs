@@ -31,7 +31,7 @@ pub(super) fn paint_row(
     ];
     let x = |lane: usize| bounds.left() + px(PADDING + (lane as f32 - start as f32) * LANE_WIDTH);
     let center = bounds.center().y;
-    window.paint_layer(bounds, |window| {
+    window.paint_layer(|window| {
         for edge in graph.row_edges(row, start, VISIBLE_LANES) {
             let from_x = x(edge.lane);
             let parent_x = x(edge.parent_lane);

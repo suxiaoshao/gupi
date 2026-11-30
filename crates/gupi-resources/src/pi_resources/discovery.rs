@@ -561,7 +561,7 @@ fn ignored(path: &Path, root: &Path) -> bool {
 }
 
 pub(super) fn exact(path: &Path, pattern: &str, base: &Path) -> bool {
-    let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+    let pattern = pattern.trim_prefix("./");
     path == resolve(base, pattern)
         || (path.file_name().is_some_and(|s| s == "SKILL.md")
             && path.parent() == Some(resolve(base, pattern).as_path()))
@@ -615,7 +615,7 @@ fn delta_enabled(path: &Path, patterns: &[String], base: &Path) -> bool {
 pub(super) fn delta_override(path: &Path, patterns: &[String], base: &Path) -> Option<bool> {
     let mut active = None;
     for p in patterns {
-        let target = p.strip_prefix(['!', '+', '-']).unwrap_or(p);
+        let target = p.trim_prefix(['!', '+', '-']);
         if if p.starts_with(['+', '-']) {
             exact(path, target, base)
         } else {
@@ -699,7 +699,7 @@ pub(super) fn package_path(
         return Some(managed);
     }
     let explicit = source.starts_with("git:");
-    let git = source.strip_prefix("git:").unwrap_or(source);
+    let git = source.trim_prefix("git:");
     if !explicit && !git.contains("://") {
         return Some(resolve(root, source));
     }

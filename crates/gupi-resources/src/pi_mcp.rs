@@ -3,7 +3,8 @@ mod process;
 use crate::pi_settings::Scope;
 use serde_json::Value;
 use std::{
-    collections::HashSet, ffi::OsString, future::Future, pin::Pin, sync::Arc, time::Duration,
+    collections::HashSet, ffi::OsString, future::Future, mem::DropGuard, pin::Pin, sync::Arc,
+    time::Duration,
 };
 /// The environment may still be loading (e.g. the macOS login-shell PATH); it
 /// is awaited inside the operation's cancellation and deadline.
@@ -255,13 +256,6 @@ impl Cancellation {
         })
     }
 }
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
 /// Keeps cleanup alive even if the UI/awaiting future disappears. The inner
 /// Tokio task is detached on dropped JoinHandle, observes cancellation, and reaps.
 pub async fn run(
@@ -283,7 +277,7 @@ async fn run_with(
     deadline: Duration,
 ) -> Outcome {
     let cancel = cancellation.child();
-    let _guard = CancelOnDrop(cancel.clone());
+    let _guard = DropGuard::new(cancel.clone(), |token| token.cancel());
     tokio::spawn(process::execute(
         command, action, scope, variables, cancel, deadline,
     ))

@@ -10,13 +10,6 @@ pub(super) struct ThemeGrid {
     pub busy: bool,
 }
 
-impl IntoElement for ThemeGrid {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for ThemeGrid {
     type RequestLayoutState = ();
     type PrepaintState = AnyElement;

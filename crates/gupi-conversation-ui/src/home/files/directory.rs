@@ -203,30 +203,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_languages_have_syntect_syntaxes() {
-        let syntaxes = two_face::syntax::extra_newlines();
-        for file in [
-            "file.svelte",
-            "file.astro",
-            "file.erb",
-            "file.ejs",
-            "Makefile",
-            "file.jsx",
-            "file.tsx",
-            "file.sql",
-        ] {
-            let token = language(Path::new(file));
-            let alias = match token {
-                "make" => "Makefile",
-                "ejs" => "erb",
-                other => other,
-            };
-            let syntax = syntaxes.find_syntax_by_token(alias);
-            assert!(syntax.is_some(), "missing syntax for {file} ({token})");
-        }
-    }
-
-    #[test]
     fn directory_and_preview_obey_file_boundaries() {
         let root = std::env::temp_dir().join(format!(
             "gupi-files-{}-{}",

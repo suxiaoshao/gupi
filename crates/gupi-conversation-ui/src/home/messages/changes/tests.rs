@@ -201,7 +201,7 @@ fn bounded_pages_copy_focus_narrow_layout_and_virtual_unmount(cx: &mut TestAppCo
             .clone();
         focus.focus(window, cx);
     });
-    visual.simulate_keystrokes("enter");
+    visual.update(|window, cx| window.press("enter", cx));
     visual.run_until_parked();
     disclose(&home, visual, Disclosure::File("dir/1.rs".into()));
     visual.update(|_, cx| {
@@ -417,7 +417,7 @@ fn streaming_cache_persistence_session_switch_and_branch_reset(cx: &mut TestAppC
         let focus = file.focus.clone();
         focus.focus(window, cx);
     });
-    visual.simulate_keystrokes("space");
+    visual.update(|window, cx| window.press("space", cx));
     visual.run_until_parked();
     visual.update(|_, cx| {
         let run = run(&home, cx);
@@ -593,13 +593,13 @@ fn pointer_disclosure_keeps_keyboard_activation(cx: &mut TestAppContext) {
         assert!(file.open);
         assert!(file.focus.is_focused(window));
     });
-    visual.simulate_keystrokes("space");
+    visual.update(|window, cx| window.press("space", cx));
     visual.run_until_parked();
     visual.update(|_, cx| {
         let run = run(&home, cx);
         assert!(!home.read(cx).views["a"].changes.files[&(run, "dir/0.rs".into())].open);
     });
-    visual.simulate_keystrokes("enter");
+    visual.update(|window, cx| window.press("enter", cx));
     visual.run_until_parked();
     visual.update(|_, cx| {
         let run = run(&home, cx);

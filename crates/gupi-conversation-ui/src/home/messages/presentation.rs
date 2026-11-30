@@ -3,13 +3,13 @@ use super::viewport::ActivityViewport;
 use super::*;
 use fluent_bundle::FluentArgs;
 use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::marker::Marker;
 use gpui_kit::component::marker::MarkerContent;
 use gpui_kit::component::marker::MarkerIcon;
 use gpui_kit::component::marker::MarkerLoadingStyle;
 use gpui_kit::component::marker::MarkerVariant;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gupi_conversation::tool_presentation::ToolKind;
 use gupi_settings::i18n::t_with_args;
@@ -53,41 +53,36 @@ pub(super) fn marker_trigger(
     cx: &App,
 ) -> impl IntoElement {
     let selector = id.clone();
-    div()
-        .id(id.clone())
-        .debug_selector(move || selector.clone())
-        .test_support()
-        .group(SharedString::from(format!("disclosure-{id}")))
-        .w_full()
-        .min_w_0()
-        .when(expanded.is_none(), |trigger| {
-            let label = t(cx, "message-details-open");
-            trigger.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-        })
-        .when_some(action, |trigger, action| {
-            let click = action.clone();
-            let keyboard = action.clone();
-            trigger
-                .role(Role::Button)
-                .aria_label(title)
-                .when_some(expanded, |trigger, open| trigger.aria_expanded(open))
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|style| style.bg(cx.theme().muted))
-                .hover(|style| style.text_color(cx.theme().foreground))
-                .on_click(move |_, window, cx| click(window, cx))
-                .on_key_down(move |event, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        keyboard(window, cx);
-                    }
-                })
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                    action(window, cx)
-                })
-        })
-        .child(marker)
+    let group = SharedString::from(format!("disclosure-{id}"));
+    match action {
+        Some(action) => Button::new(id)
+            .custom(ButtonCustomVariant::new(cx))
+            .debug_selector(move || selector.clone())
+            .group(group)
+            .w_full()
+            .min_w_0()
+            .h_auto()
+            .p_0()
+            .accessibility_label(title)
+            .when_some(expanded, |button, open| button.aria_expanded(open))
+            .when(expanded.is_none(), |button| {
+                button.tooltip(t(cx, "message-details-open"))
+            })
+            .child(div().w_full().min_w_0().child(marker))
+            .on_click(move |_, window, cx| action(window, cx))
+            .into_any_element(),
+        None => div()
+            .id(id)
+            .debug_selector(move || selector.clone())
+            .test_support()
+            .group(group)
+            .w_full()
+            .min_w_0()
+            .child(marker)
+            .into_any_element(),
+    }
 }
+
 pub(super) struct Disclosure {
     title: String,
     clock: Option<Entity<super::super::progress::ProcessClock>>,
@@ -462,6 +457,7 @@ mod tests {
     use gpui_kit::div;
     use gpui_kit::px;
     use gpui_kit::size;
+    use gpui_kit::test::TestWindowExt as _;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -513,8 +509,10 @@ mod tests {
             window.focus_next(cx);
             window.draw(cx).clear(cx);
         });
-        visual.simulate_keystrokes("enter");
-        visual.simulate_keystrokes("space");
+        visual.update(|window, cx| {
+            window.press("enter", cx);
+            window.press("space", cx);
+        });
         assert_eq!(activations.get(), 2);
         let bounds = visual.debug_bounds("test-marker").unwrap();
         visual.simulate_click(bounds.center(), Modifiers::default());

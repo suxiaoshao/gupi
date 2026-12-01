@@ -1,5 +1,7 @@
 # Gupi 开发文档
 
+**[Gupi 全面升级（#150）](issue-150/README.md)**：Kit 0.11、共享库、Rust/Nix、Pi 1.7 和跨平台发行工具。
+
 **[包列表统一分栏与 Diff 评论高亮（Gupi #143 / #110 D1）](issue-143-110/README.md)**：v0.1.13 PR1 的合并设计；已安装/浏览统一分栏、危险移除确认、窄窗返回与临时单侧来源高亮。
 
 **[GPUI Kit 0.9 全量升级](gpui-kit-0.9-upgrade/README.md)**：版本与 API 迁移、89 条 release 审阅、全量依赖和原生验证，以及 #105/#106 的能力边界。

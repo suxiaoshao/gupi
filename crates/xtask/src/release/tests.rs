@@ -113,7 +113,11 @@ fn collect_reads_msi_identity_and_removes_stale_cask_on_development_rebuild() {
     assert!(installers.contains("InstallerLocale: zh-TW"));
     assert!(installers.contains("InstallerLocale: es-ES"));
     assert!(installers.contains("ElevationRequirement: elevationRequired\n"));
-    assert!(output.join("homebrew/Casks/g/gupi.rb").is_file());
+    let cask = fs::read_to_string(output.join("homebrew/Casks/g/gupi.rb")).unwrap();
+    assert!(
+        cask.lines()
+            .any(|line| line.trim() == "depends_on macos: :monterey")
+    );
     let archived = archived_manifests(root.path());
     assert_eq!(archived.len(), 5);
     assert_eq!(

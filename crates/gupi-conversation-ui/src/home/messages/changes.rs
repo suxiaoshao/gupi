@@ -426,7 +426,6 @@ impl HomeView {
         trigger: Trigger,
         button: Button,
         owner: WeakEntity<Self>,
-        cx: &App,
     ) -> impl IntoElement {
         let (key, run) = location;
         let Trigger {
@@ -435,59 +434,26 @@ impl HomeView {
             label,
             expanded,
         } = trigger;
-        let focus_color = cx.theme().primary;
         let selector = match &action {
             Disclosure::File(path) => format!("change-file-row-{path}"),
             Disclosure::Files => "change-more-files".into(),
             Disclosure::Next(path) => format!("change-next-{path}"),
             Disclosure::Previous(path) => format!("change-previous-{path}"),
         };
-        let id = format!("{key}-{run}-{selector}");
-        let retained_focus = focus.clone();
-        let focus = focus.clone();
         let key = key.to_owned();
         let run = run.to_owned();
-        let activate = Rc::new(move |window: &mut Window, cx: &mut App| {
-            focus.focus(window, cx);
-            let _ = owner.update(cx, |this, cx| {
-                this.toggle_changes(&key, &run, &action, window, cx)
-            });
-        });
-        let pointer = activate.clone();
-        let keyboard = activate.clone();
-        let keyboard_focus = retained_focus.clone();
-        let accessible = activate.clone();
-        div()
-            .id(id)
+        button
             .min_w_0()
-            .track_focus(&retained_focus)
-            .tab_stop(true)
-            .role(Role::Button)
+            .track_focus(&focus)
             .debug_selector(move || selector.clone())
-            .aria_label(label.clone())
-            .when_some(expanded, |row, expanded| row.aria_expanded(expanded))
-            .border_1()
-            .border_color(focus_color.opacity(0.))
-            .focus_visible(|style| style.rounded_md().border_color(focus_color))
-            .on_key_down(move |event, window, cx| {
-                if keyboard_focus.is_focused(window)
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                {
-                    cx.stop_propagation();
-                    let keyboard = keyboard.clone();
-                    window.defer(cx, move |window, cx| keyboard(window, cx));
-                }
-            })
+            .accessibility_label(label)
+            .when_some(expanded, |button, open| button.aria_expanded(open))
             .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                accessible(window, cx);
+                focus.focus(window, cx);
+                let _ = owner.update(cx, |this, cx| {
+                    this.toggle_changes(&key, &run, &action, window, cx)
+                });
             })
-            .child(button.tab_stop(false).accessibility_label(label).on_click(
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    pointer(window, cx);
-                },
-            ))
     }
 
     pub(super) fn edited_files_card(
@@ -675,7 +641,6 @@ impl HomeView {
                                 .child(stats(file.stats(), cx)),
                         ),
                     owner.clone(),
-                    cx,
                 )
                 .into_any_element();
             card = card.child(record(format!("file-{path}"), row, &run_state.geometry));
@@ -781,7 +746,6 @@ impl HomeView {
                                     .small()
                                     .label(t(cx, "conversation-edit-previous-operations")),
                                 owner.clone(),
-                                cx,
                             ),
                         );
                     }
@@ -803,7 +767,6 @@ impl HomeView {
                                     .small()
                                     .label(label),
                                 owner.clone(),
-                                cx,
                             ),
                         );
                     }
@@ -845,7 +808,6 @@ impl HomeView {
                             )
                         }),
                     owner,
-                    cx,
                 )
                 .into_any_element();
             card = card.child(record("files-more".into(), more, &run_state.geometry));

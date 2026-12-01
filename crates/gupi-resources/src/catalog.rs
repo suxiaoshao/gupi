@@ -234,7 +234,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 /// Only http(s) links are shown; `git+https://…/x.git` becomes `https://…/x`.
 fn web_link(raw: &str) -> Option<String> {
     let raw = raw.trim().trim_start_matches("git+");
-    let raw = raw.strip_suffix(".git").unwrap_or(raw);
+    let raw = raw.trim_suffix(".git");
     let url = Url::parse(raw).ok()?;
     matches!(url.scheme(), "https" | "http").then(|| url.to_string())
 }

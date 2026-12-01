@@ -62,7 +62,7 @@ brew uninstall --cask suxiaoshao/tap/gupi
 | Windows · x64 | [English MSI](https://github.com/suxiaoshao/gupi/releases/download/v0.1.13/Gupi_0.1.13_x64_en-US.msi) · [All installer languages](https://github.com/suxiaoshao/gupi/releases/tag/v0.1.13) | Run the MSI, complete the installation, and open Gupi from the Start menu. |
 | Linux · x64 Debian/Ubuntu | [deb](https://github.com/suxiaoshao/gupi/releases/download/v0.1.13/Gupi_0.1.13_amd64.deb) | Run `sudo apt install ./Gupi_0.1.13_amd64.deb`, then launch Gupi in a graphical desktop session. |
 
-macOS packages require macOS 11 or later and are signed with Developer ID and notarized by Apple. Windows installers are not yet Authenticode-signed, so Windows may show an unknown publisher. Linux packages are also unsigned. The release includes `SHA256SUMS` for checking downloaded files.
+Starting with v0.1.14, macOS packages require macOS 12 Monterey or later. v0.1.13 remains available for macOS 11 Big Sur. macOS packages are signed with Developer ID and notarized by Apple. Windows installers are not yet Authenticode-signed, so Windows may show an unknown publisher. Linux packages are also unsigned. The release includes `SHA256SUMS` for checking downloaded files.
 
 Windows 0.1.7 statically links the Visual C++ runtime in the application and update helper; no separate runtime installation is required. Version 0.1.6 bundled the runtime DLLs. If an older release fails with missing `VCRUNTIME140.dll` or error `0xc0000135`, upgrade to the latest MSI or install Microsoft's [x64 Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). Previously published installers have not been replaced.
 
@@ -121,7 +121,7 @@ Run Gupi in a graphical desktop session. Other distributions need the correspond
 <details>
 <summary>Optional: Nix development environment on macOS / Linux</summary>
 
-The repository provides `nix develop`; inside the shell, run `cargo run -p gupi --locked`. macOS still requires full Xcode and Metal tools.
+The repository provides `nix develop`; inside the shell, run `cargo run -p gupi --locked`. Nix supports Apple silicon macOS and arm64/x64 Linux. macOS still requires full Xcode and Metal tools.
 
 </details>
 
@@ -143,7 +143,7 @@ On macOS/Linux, leave any Nix shell first. Use native Rustup and system librarie
 
 ```sh
 # macOS
-CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=11.0 \
+CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
   cargo run -p xtask --locked -- bundle
 
 # Linux
@@ -288,7 +288,7 @@ Open **Settings → Pi** for connection, conversation, network and resource sett
 
 **Conversation** includes the default model/thinking level, model scope, compaction, message queues and image handling. **Network** includes retries and a global Pi HTTP proxy; the proxy does not change Gupi's network requests. **Connection** controls Gupi's Pi executable separately.
 
-With Pi 1.2.0 or later, **Tools & environment** edits default tools, Codemode, shell/command options, installation telemetry and the global default project-trust policy. Conversation settings include per-model thinking and compaction overrides; network settings include timeouts and provider-specific retries. The startup tool preview follows Pi's configuration rules and does not restrict what extensions or MCP may enable.
+With Pi 1.2.0 or later, **Tools & environment** edits default tools, Codemode, shell/command options and the global default project-trust policy. Pi 1.2 through 1.6 also show the installation telemetry setting. Conversation settings include per-model thinking and compaction overrides; network settings include timeouts and provider-specific retries. The startup tool preview follows Pi's configuration rules and does not restrict what extensions or MCP may enable.
 
 Values show their source: default, global or project. A project inherits global values unless it overrides them. Edit a field to override its inherited value; fields set in the current scope show a direct Restore default / Use global value button. Changes remain drafts until you choose **Save** for that page; leaving with unsaved changes offers Save, Discard or Cancel. If another program changed the same field, reload before editing again. Saving preserves unrelated settings.
 

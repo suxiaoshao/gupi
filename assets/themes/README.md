@@ -1,9 +1,9 @@
 # 主题资源
 
-直接打包 `longbridge/gpui-kit` 的 21 份主题 JSON，保留上游快照内容。
+直接打包 `longbridge/gpui-kit` 的 21 份主题 JSON，来源为 GPUI Kit v0.11.0。
 
-- 上游提交：`382fc28feb2de118c7a523c1b3a22d43aacd2f04`
-- 来源目录：[themes/](https://github.com/longbridge/gpui-kit/tree/382fc28feb2de118c7a523c1b3a22d43aacd2f04/themes)
+- 上游提交：`e97fe438129c5e4ccab504f2e6fafd9a4e396bba`
+- 来源目录：[themes/](https://github.com/longbridge/gpui-kit/tree/e97fe438129c5e4ccab504f2e6fafd9a4e396bba/themes)
 - Gupi 独立打包这些文件。
 - 上游已移除的 Matrix 不再打包。保存的预设不可用时沿用既有默认主题回退。
 

@@ -27,12 +27,6 @@ struct Masked {
     child: AnyElement,
     mask: Rc<Cell<Bounds<Pixels>>>,
 }
-impl IntoElement for Masked {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for Masked {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -85,12 +79,6 @@ impl Element for Masked {
             }),
             |window| self.child.paint(window, cx),
         );
-    }
-}
-impl IntoElement for Lifted {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for Lifted {

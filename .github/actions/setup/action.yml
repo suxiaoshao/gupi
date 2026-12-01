@@ -20,6 +20,13 @@ runs:
           libegl1-mesa-dev libvulkan-dev libfontconfig1-dev libfreetype6-dev \
           libxcb1-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgbm-dev
 
+    - name: Select Xcode on Apple silicon
+      if: runner.os == 'macOS' && inputs.target == 'aarch64-apple-darwin'
+      shell: bash
+      run: |
+        sudo /usr/bin/xcode-select --switch /Applications/Xcode_27.2.app/Contents/Developer
+        /usr/bin/xcodebuild -version
+
     - name: Ensure Xcode Metal compiler
       if: runner.os == 'macOS'
       shell: bash
@@ -28,7 +35,7 @@ runs:
           /usr/bin/xcodebuild -downloadComponent MetalToolchain
         fi
         /usr/bin/xcrun metal --version
-        printf '%s\n' 'MACOSX_DEPLOYMENT_TARGET=11.0' >> "$GITHUB_ENV"
+        printf '%s\n' 'MACOSX_DEPLOYMENT_TARGET=12.0' >> "$GITHUB_ENV"
 
     - name: Install Rust from rust-toolchain.toml
       shell: bash

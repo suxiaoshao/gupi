@@ -433,8 +433,15 @@ impl FilePages {
                 if this.mcp_actions.generation == generation && !mount.is_cancelled() {
                     match result {
                         Outcome::Checked(report) => {
-                            this.mcp_actions.report =
-                                Some((report, chrono::Local::now().format("%H:%M:%S").to_string()))
+                            let now = time::OffsetDateTime::now_local()
+                                .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+                            let timestamp = format!(
+                                "{:02}:{:02}:{:02}",
+                                now.hour(),
+                                now.minute(),
+                                now.second()
+                            );
+                            this.mcp_actions.report = Some((report, timestamp));
                         }
                         outcome => {
                             this.mcp_actions.message = Some(match outcome {

@@ -7,27 +7,28 @@ publish = false
 [dependencies]
 base64 = "0.23.1"
 ed25519-dalek = "3.0.0"
-flate2 = "1.1.10"
+flate2 = "1.1.11"
 getrandom = "0.4.3"
-clap = { version = "4.6.7", features = ["derive", "env"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
 image = "0.25.10"
 msi = "0.11.1"
-plist = "1.10.3"
+plist = "1.10.5"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-toml = "1.2.0"
-tauri-bundler = "2.10.4"
-tauri-utils = "2.10.2"
+toml = "1.2.3"
+# Keep Debian packages on the backend without the bundled Tauri media plugin.
+tauri-bundler = "~2.10.6"
+tauri-utils = "~2.10.4"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["local-time"] }
-walkdir = "2.5.0"
+walkdir = "2.5.1"
 which = "8.0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
-sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

@@ -302,10 +302,11 @@ impl PiConfig {
             let items = fields
                 .iter()
                 .filter(|field| {
-                    !matches!(
-                        field,
-                        Field::BudgetLow | Field::BudgetMedium | Field::BudgetHigh
-                    )
+                    (**field != Field::Telemetry || config.supports_install_telemetry(cx))
+                        && !matches!(
+                            field,
+                            Field::BudgetLow | Field::BudgetMedium | Field::BudgetHigh
+                        )
                 })
                 .map(|field| {
                     let field = *field;

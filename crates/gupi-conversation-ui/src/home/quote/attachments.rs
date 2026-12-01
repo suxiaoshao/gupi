@@ -2,6 +2,7 @@
 use super::*;
 use gpui_kit::base::{Popup, SelectableText, StyledExt as _};
 use gpui_kit::component::attachment::AttachmentActions;
+use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::input::{
     InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, Textarea,
 };
@@ -740,16 +741,15 @@ impl Attachments {
             // One whole-pill trigger below the independently interactive action,
             // matching Attachment's click-layer/actions composition.
             .child(
-                gpui_kit::base::Button::new("quote-list-open")
+                Button::new("quote-list-open")
+                    .custom(ButtonCustomVariant::new(cx))
                     .track_focus(&self.trigger_focus)
                     .accessibility_label(label)
                     .aria_expanded(self.list_open)
                     .absolute()
                     .inset_0()
+                    .size_full()
                     .rounded_full()
-                    .border_1()
-                    .border_color(cx.theme().ring.opacity(0.))
-                    .focus_visible(|style| style.border_color(cx.theme().ring))
                     .on_click(cx.listener(|this, _, window, cx| this.open_list(window, cx))),
             )
             .child(

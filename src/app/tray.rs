@@ -19,6 +19,7 @@ pub fn init(_cx: &mut App) {
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn build(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::Arc;
     use tray_icon::Icon;
     use tray_icon::TrayIconBuilder;
     use tray_icon::menu::Menu;
@@ -61,9 +62,9 @@ fn build(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         quit.clone(),
     ];
     let (tx, rx) = smol::channel::unbounded();
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         let _ = tx.try_send(e.id);
-    }));
+    })));
     let events = cx.spawn(async move |cx| {
         while let Ok(id) = rx.recv().await {
             cx.update(|cx| {

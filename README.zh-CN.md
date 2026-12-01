@@ -62,7 +62,7 @@ Gupi 带有内置更新功能，`--greedy` 会将它的 Cask 纳入 Homebrew 升
 | Windows · x64 | [简体中文 MSI](https://github.com/suxiaoshao/gupi/releases/download/v0.1.13/Gupi_0.1.13_x64_zh-CN.msi) · [全部安装语言](https://github.com/suxiaoshao/gupi/releases/tag/v0.1.13) | 运行 MSI 完成安装，再从开始菜单打开 Gupi。 |
 | Linux · x64 Debian/Ubuntu | [deb](https://github.com/suxiaoshao/gupi/releases/download/v0.1.13/Gupi_0.1.13_amd64.deb) | 执行 `sudo apt install ./Gupi_0.1.13_amd64.deb`，然后在图形桌面会话中启动 Gupi。 |
 
-macOS 安装包要求 macOS 11 或更高版本，已使用 Developer ID 签名并通过 Apple 公证。Windows 安装包尚未做 Authenticode 签名，系统可能显示“未知发布者”；Linux 包也未签名。Release 中提供 `SHA256SUMS`，用于校验下载文件。
+从 v0.1.14 起，macOS 安装包要求 macOS 12 Monterey 或更高版本。macOS 11 Big Sur 可继续使用 v0.1.13。macOS 安装包使用 Developer ID 签名，并通过 Apple 公证。Windows 安装包尚未做 Authenticode 签名，系统可能显示“未知发布者”；Linux 包也未签名。Release 中提供 `SHA256SUMS`，用于校验下载文件。
 
 Windows 0.1.7 的主程序与更新助手已静态链接 Visual C++ 运行库，无需另行安装运行库；0.1.6 则随包附带运行库 DLL。如果旧版启动时提示缺少 `VCRUNTIME140.dll` 或错误 `0xc0000135`，请升级到最新 MSI，或安装微软官方 [x64 Visual C++ 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。此前已发布的安装包未被替换。
 
@@ -121,7 +121,7 @@ sudo apt-get install --no-install-recommends -y \
 <details>
 <summary>可选：macOS / Linux 的 Nix 开发环境</summary>
 
-仓库提供 `nix develop`，进入后执行 `cargo run -p gupi --locked`。macOS 仍需要完整 Xcode 与 Metal 工具。
+仓库提供 `nix develop`，进入后执行 `cargo run -p gupi --locked`。Nix 支持 Apple 芯片的 macOS 和 arm64/x64 Linux。macOS 仍需要完整 Xcode 与 Metal 工具。
 
 </details>
 
@@ -143,7 +143,7 @@ macOS/Linux 先退出 Nix Shell，使用原生 Rustup 和系统库，并指定�
 
 ```sh
 # macOS
-CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=11.0 \
+CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
   cargo run -p xtask --locked -- bundle
 
 # Linux
@@ -288,7 +288,7 @@ macOS 和 Windows 的截图来源会先冻结所有屏幕的画面，覆盖层�
 
 **对话**包含默认模型与思考等级、模型范围、上下文压缩、消息队列和图片处理。**网络**包含重试及全局 Pi HTTP 代理，代理不改变 Gupi 自身的网络请求。**连接**单独管理 Gupi 使用的 Pi 可执行文件。
 
-使用 Pi 1.2.0 或更高版本时，**工具与环境**可编辑默认工具、Codemode、shell/命令选项、安装遥测及全局默认项目信任策略。对话设置还支持按模型覆盖思考等级与压缩配置，网络设置支持超时和按供应商重试。启动工具预览遵循 Pi 的配置规则，不限制扩展或 MCP 额外启用工具。
+使用 Pi 1.2.0 或更高版本时，**工具与环境**可编辑默认工具、Codemode、shell/命令选项及全局默认项目信任策略。Pi 1.2 至 1.6 还会显示安装遥测设置。对话设置还支持按模型覆盖思考等级与压缩配置，网络设置支持超时和按供应商重试。启动工具预览遵循 Pi 的配置规则，不限制扩展或 MCP 额外启用工具。
 
 字段会标明来源：默认、全局或项目。项目未覆盖的值继承全局设置；编辑字段可覆盖继承值；当前作用域已设置的字段会显示直接的恢复默认／使用全局值按钮。修改先保留为草稿，点击本页**保存**才写入；离开未保存页面时可选择保存、放弃或取消。其他程序修改了同一字段时，需要重新读取后再编辑；保存会保留无关设置。
 

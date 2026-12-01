@@ -447,6 +447,13 @@ impl PiConfig {
         }
     }
 
+    fn supports_install_telemetry(&self, cx: &App) -> bool {
+        self.applied_pi
+            .read(cx)
+            .data()
+            .is_some_and(|data| !pi_version_at_least(&data.version, (1, 7)))
+    }
+
     /// Switches scope, discarding drafts. Callers confirm unsaved changes first.
     pub(super) fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         let scope = match scope.validated() {
@@ -590,7 +597,9 @@ impl PiConfig {
     }
 
     fn set_values(&mut self, field: Field, values: Vec<Slot<Value>>, cx: &mut Context<Self>) {
-        if !matches!(self.files, Load::Ready(_)) {
+        if !matches!(self.files, Load::Ready(_))
+            || (field == Field::Telemetry && !self.supports_install_telemetry(cx))
+        {
             return;
         }
         let mut snapshot = self.snapshot(cx);
@@ -846,7 +855,11 @@ impl PiConfig {
             versions[2] = Some(snapshot.version());
             prepared.tools = snapshot.into_parts().1;
         }
-        let changes = files.changes(&prepared, &baseline, page);
+        let mut changes = files.changes(&prepared, &baseline, page);
+        if !self.supports_install_telemetry(cx) {
+            // A draft can outlive the Pi version that originally exposed it.
+            changes.retain(|change| change.leaf() != Field::Telemetry.leaves()[0]);
+        }
         let paths_saved = changes.iter().any(|change| {
             Field::RESOURCE_PATHS
                 .iter()
@@ -1250,13 +1263,17 @@ enum Support {
 }
 
 fn supports(version: &str) -> bool {
+    pi_version_at_least(version, MINIMUM_PI)
+}
+
+fn pi_version_at_least(version: &str, minimum: (u64, u64)) -> bool {
     let mut parts = version
         .trim()
         .trim_start_matches('v')
         .split(['.', '-', '+'])
         .map(|part| part.parse::<u64>());
     match (parts.next(), parts.next()) {
-        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= MINIMUM_PI,
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= minimum,
         _ => false,
     }
 }

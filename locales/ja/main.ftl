@@ -147,6 +147,7 @@ conversation-interrupted = 実行を停止しました。既存の内容は保�
 conversation-no = いいえ
 conversation-submit = 送信
 conversation-input = メッセージを入力
+composer-placeholder = メッセージを入力、/ でコマンド、@ でファイル
 conversation-model = モデル
 conversation-load-options = モデルを読み込むには Pi に接続してください
 conversation-thinking = 思考レベル
@@ -1398,6 +1399,8 @@ quote-disabled-menu =
     }
 
 quote-action = 引用
+quote-line-count = { $lines } 行
+quote-more-lines = … 残り { $lines } 行
 quote-comment-placeholder = コメントを追加（任意）…
 quote-comment-prefix = { "コメント：" }
 quote-message-short =

@@ -147,6 +147,7 @@ conversation-interrupted = Execução interrompida; o conteúdo existente foi pr
 conversation-no = Não
 conversation-submit = Enviar
 conversation-input = Escreva uma mensagem
+composer-placeholder = Mensagem — / para comandos, @ para arquivos
 conversation-model = Modelo
 conversation-load-options = Conecte-se ao Pi para carregar modelos
 conversation-thinking = Nível de raciocínio
@@ -1423,6 +1424,8 @@ quote-disabled-menu =
     }
 
 quote-action = Citar
+quote-line-count = { $lines } linhas
+quote-more-lines = … mais { $lines } linhas
 quote-comment-placeholder = Adicionar comentário (opcional)…
 quote-comment-prefix = { "Comentário: " }
 quote-message-short =

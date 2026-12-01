@@ -1,5 +1,6 @@
 //! Native editing of the document owned by the selected conversation.
 mod actions;
+mod blink;
 mod layout;
 mod native;
 mod search;
@@ -10,7 +11,11 @@ use gpui_kit::component::input::{InlineToken, InputEvent};
 use gpui_kit::*;
 use gupi_conversation::conversation::ConversationState;
 use gupi_conversation::draft::{Draft, DraftNode};
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 pub(super) use layout::Surface;
@@ -52,6 +57,11 @@ pub struct Editor {
     selection: Selection,
     current: Draft,
     focus: FocusHandle,
+    pub(super) frame_focus: FocusHandle,
+    pub(super) frame_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    caret_visible: bool,
+    caret_timer: Option<Task<()>>,
+    _caret_subscriptions: Vec<Subscription>,
     history: Vec<Edit>,
     future: Vec<Edit>,
     composition: Option<Composition>,
@@ -69,6 +79,7 @@ impl Editor {
     pub(super) fn new(
         state: Entity<ConversationState>,
         key: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let current = key
@@ -77,12 +88,24 @@ impl Editor {
             .map(|session| session.document().clone())
             .unwrap_or_default();
         let end = current.editing_len();
+        let focus = cx.focus_handle();
+        let frame_focus = cx.focus_handle();
+        let mut caret_subscriptions = Self::observe_caret(&focus, window, cx);
+        caret_subscriptions.extend([
+            cx.on_focus_in(&frame_focus, window, |_, _, cx| cx.notify()),
+            cx.on_focus_out(&frame_focus, window, |_, _, _, cx| cx.notify()),
+        ]);
         Self {
             state,
             key,
             selection: Selection::at(end),
             current,
-            focus: cx.focus_handle(),
+            focus,
+            frame_focus,
+            frame_bounds: Rc::default(),
+            caret_visible: true,
+            caret_timer: None,
+            _caret_subscriptions: caret_subscriptions,
             history: Vec::new(),
             future: Vec::new(),
             composition: None,
@@ -141,12 +164,13 @@ impl Editor {
                 .is_some_and(|s| s.can_edit_draft() && s.pending_ui().is_empty())
     }
 
-    pub(super) fn set_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_readonly(&mut self, readonly: bool, window: &Window, cx: &mut Context<Self>) {
         if self.readonly != readonly {
             self.readonly = readonly;
             if readonly {
                 self.cancel_composition(cx);
             }
+            self.reset_caret(false, window, cx);
             cx.notify();
         }
     }
@@ -166,14 +190,15 @@ impl Editor {
         self.history.clear();
         self.future.clear();
         self.geometry.borrow_mut().clear();
+        self.reset_caret(true, window, cx);
         window.notify_text_input_changed(&self.focus);
         self.refresh_search(cx);
         cx.notify();
         true
     }
 
-    pub(super) fn anchor(&self) -> Option<Bounds<Pixels>> {
-        self.geometry.borrow().caret(self.selection.caret)
+    pub(super) fn anchor_at(&self, index: usize) -> Option<Bounds<Pixels>> {
+        self.geometry.borrow().caret(Caret::new(index))
     }
 
     #[cfg(test)]
@@ -206,6 +231,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.selection = selection;
+        self.reset_caret(true, window, cx);
         window.notify_text_selection_changed(&self.focus);
         self.reveal(selection.caret, window, cx);
         cx.notify();
@@ -252,6 +278,7 @@ impl Editor {
         }
         self.selection = selection;
         self.preferred_x = None;
+        self.reset_caret(true, window, cx);
         window.notify_text_input_changed(&self.focus);
         self.refresh_search(cx);
         self.reveal(selection.caret, window, cx);
@@ -369,7 +396,14 @@ impl Editor {
         {
             return false;
         }
-        self.replace_draft(draft, self.selected_range(), window, cx);
+        let mut end = 0;
+        for node in draft.nodes() {
+            end += node.editing_len();
+            if matches!(node, DraftNode::Quote { quote, .. } if quote.id == id) {
+                break;
+            }
+        }
+        self.replace_draft(draft, end..end, window, cx);
         true
     }
 

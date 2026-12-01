@@ -351,7 +351,9 @@ impl RenderOnce for Markdown {
         // MessageContent aligns children instead of stretching them. Give the
         // Markdown root the available width before its list items are measured.
         let content = TextView::new(&view)
-            .blockquote_style(StyleRefinement::default().border_color(cx.theme().border))
+            .blockquote_style(
+                StyleRefinement::default().border_color(crate::home::quote::attachments::rule(cx)),
+            )
             .when_some(self.resource, |view, context| {
                 let base = context.cwd.clone();
                 let link_context = context.clone();

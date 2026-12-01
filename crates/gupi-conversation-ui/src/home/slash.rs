@@ -15,7 +15,6 @@ pub(crate) struct FileInsertion {
     binding: u64,
     content: gupi_conversation::draft::Draft,
     range: std::ops::Range<usize>,
-    pub(crate) anchor: Option<Bounds<Pixels>>,
 }
 impl Completion {
     pub(super) fn dismiss_file_query(&mut self) {
@@ -78,6 +77,48 @@ impl HomeView {
             input.focus(window, cx);
         });
     }
+    pub(super) fn render_completion(&self, cx: &App) -> Option<AnyElement> {
+        let panel = self.command_panel.as_ref()?;
+        let index = panel.read(cx).trigger_index()?;
+        let input = self.input.clone();
+        let panel = panel.clone();
+        Some(
+            canvas(
+                move |_, window, cx| {
+                    let input = input.read(cx);
+                    let frame = input.frame_bounds.get()?;
+                    let trigger = input
+                        .anchor_at(index)
+                        .map_or(frame.left(), |bounds| bounds.left());
+                    let width = (window.rem_size() * 28.).min(frame.size.width);
+                    let x = trigger.clamp(frame.left(), frame.right() - width);
+                    let y = frame.top() - window.rem_size() * 0.25;
+                    let mut popup = anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .position(point(x, y))
+                        .snap_to_window()
+                        .child(div().w(width).child(panel))
+                        .into_any_element();
+                    popup.layout_as_root(
+                        size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
+                        window,
+                        cx,
+                    );
+                    popup.prepaint_at(point(x, y), window, cx);
+                    Some(popup)
+                },
+                |_, popup, window, cx| {
+                    if let Some(mut popup) = popup {
+                        popup.paint(window, cx);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn open_slash_if_needed(
         &mut self,
         text: &str,
@@ -142,7 +183,7 @@ impl HomeView {
     pub fn close_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = self.command_panel.take() {
             let from_composer = panel.read(cx).opened_from_composer();
-            window.close_dialog(cx);
+            panel.update(cx, |panel, cx| panel.dismiss(window, cx));
             self.commands_closed(from_composer, cx);
         }
     }
@@ -172,6 +213,7 @@ impl HomeView {
             },
             insertion,
             Some(quote),
+            from_composer.then_some(0),
             window,
             cx,
         ));
@@ -192,6 +234,7 @@ impl HomeView {
         if !session.can_edit_draft() || !session.pending_ui().is_empty() {
             return;
         }
+        let anchor = range.as_ref().map(|range| range.start);
         let insertion = self.capture_file_insertion(range, cx);
         let query = insertion
             .as_ref()
@@ -212,6 +255,7 @@ impl HomeView {
             query,
             insertion,
             Some(quote),
+            anchor,
             window,
             cx,
         ));
@@ -234,7 +278,6 @@ impl HomeView {
             binding: session.binding(),
             content,
             range,
-            anchor: input.anchor(),
         })
     }
 

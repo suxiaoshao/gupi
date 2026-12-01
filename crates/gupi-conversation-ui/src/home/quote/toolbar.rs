@@ -401,7 +401,7 @@ impl HomeView {
         let Some(active) = self.quote_tools.active.take() else {
             return;
         };
-        let anchor = self.quote_tools.bounds.replace(None);
+        self.quote_tools.bounds.set(None);
         let Ok(snapshot) = active.capture else {
             return;
         };
@@ -412,11 +412,10 @@ impl HomeView {
             region.read(cx).target.clone().clear(cx);
         }
         if let Some(id) = self.add_quote_snapshot(&snapshot, window, cx)
-            && let Some(anchor) = anchor
             && let Some(view) = self.views.get(&snapshot.key)
         {
             view.quote_attachments
-                .update(cx, |cards, cx| cards.open_floating(&id, anchor, window, cx));
+                .update(cx, |cards, cx| cards.open(&id, window, cx));
         }
         cx.notify();
     }
@@ -425,15 +424,6 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(cards) = self
-            .shown_key
-            .as_ref()
-            .and_then(|key| self.views.get(key))
-            .map(|view| view.quote_attachments.clone())
-            && cards.read(cx).floating()
-        {
-            return cards.update(cx, |cards, cx| cards.render_floating(cx));
-        }
         self.check_quote_tools(window, cx);
         if window.has_active_dialog(cx) {
             self.quote_tools.dismiss();

@@ -4,7 +4,22 @@ use gpui_kit::base::{SelectableText, StyledExt as _};
 use gpui_kit::component::input::{
     InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, Textarea,
 };
-use gupi_conversation::quotes::QuoteAttachment;
+use gpui_kit::component::{Icon, popover::Popover};
+use gupi_conversation::quotes::{FileKind, Origin, QuoteAttachment};
+
+pub(in crate::home) fn rule(cx: &App) -> Hsla {
+    cx.theme().muted_foreground.opacity(0.4)
+}
+
+fn source_icon(quote: &QuoteAttachment) -> IconName {
+    match &quote.selection.origin {
+        Origin::Message { .. } | Origin::Restored { language: None } => {
+            IconName::MessageSquareQuote
+        }
+        Origin::File { kind, .. } if *kind != FileKind::Source => IconName::GitCompare,
+        _ => IconName::FileText,
+    }
+}
 
 actions!(gupi_quote, [CancelComment]);
 pub(in crate::home) fn init(cx: &mut App) {
@@ -15,8 +30,6 @@ pub(in crate::home) fn init(cx: &mut App) {
 struct Editing {
     id: String,
     input: Entity<TextareaState>,
-    anchor: Bounds<Pixels>,
-    bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     highlight: Option<highlight::Active>,
     _subscriptions: Vec<Subscription>,
 }
@@ -113,13 +126,7 @@ impl Attachments {
         self.state.read(cx).selected().as_ref() == Some(&self.key)
             && self.composer.read(cx).editable(cx)
     }
-    fn open(
-        &mut self,
-        id: &str,
-        anchor: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::home) fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editable(cx) {
             return;
         }
@@ -152,17 +159,11 @@ impl Attachments {
         self.editing = Some(Editing {
             id: id.to_owned(),
             input,
-            anchor,
-            bounds: Rc::default(),
             highlight: self.sources.get(id).cloned().map(highlight::Active::new),
             _subscriptions: subscriptions,
         });
-        self.editing
-            .as_ref()
-            .unwrap()
-            .input
-            .focus_handle(cx)
-            .focus(window, cx);
+        let focus = self.editing.as_ref().unwrap().input.focus_handle(cx);
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
         cx.notify();
     }
     /// End an editing session without modifying the saved attachment.
@@ -191,21 +192,189 @@ impl Attachments {
             self.composer.focus_handle(cx).focus(window, cx);
         }
     }
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, trigger: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        trigger.focus(window, cx);
         self.discard(cx);
-        self.composer.focus_handle(cx).focus(window, cx);
-        cx.notify();
     }
-    pub(in crate::home) fn open_floating(
-        &mut self,
-        id: &str,
-        anchor: Bounds<Pixels>,
+
+    pub(in crate::home) fn card(
+        &self,
+        quote: &QuoteAttachment,
+        selected: bool,
+        invalid: bool,
+        writable: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        self.open(id, anchor, window, cx);
+    ) -> AnyElement {
+        let id = quote.id.clone();
+        let editing = self.editing.as_ref().filter(|edit| edit.id == id);
+        let open = editing.is_some();
+        let selected = selected && !open;
+        let focus = window
+            .use_keyed_state(
+                SharedString::from(format!("quote-focus-{id}")),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        let theme = cx.theme();
+        let color = if invalid {
+            theme.danger
+        } else if selected {
+            theme.selection.alpha(1.)
+        } else {
+            rule(cx)
+        };
+        let lines = quote.selection.text.lines().count().max(1);
+        let count = |key, lines| {
+            let mut args = FluentArgs::new();
+            args.set("lines", lines as i64);
+            t_with_args(cx, key, &args)
+        };
+        let comment = quote.comment.lines().next().unwrap_or_default().to_owned();
+        let icon = source_icon(quote);
+        let code = !matches!(
+            quote.selection.origin,
+            Origin::Message { .. } | Origin::Restored { language: None }
+        );
+        let button = Button::new(SharedString::from(format!("quote-card-{id}")))
+            .ghost()
+            .tab_stop(writable)
+            .track_focus(&focus)
+            .disabled(!writable)
+            .w_full()
+            .min_w_0()
+            .h_auto()
+            .p_0()
+            .accessibility_label(quote.title.clone())
+            .tooltip(quote.title.clone())
+            .when(selected, |button| button.bg(theme.selection))
+            .when(open && !selected, |button| button.bg(theme.muted))
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_0p5()
+                    .border_l(px(2.))
+                    .border_color(color)
+                    .pl(rems(0.675))
+                    .pr_2()
+                    .text_xs()
+                    .text_color(theme.foreground)
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .line_height(px(16.))
+                            .when(invalid, |title| {
+                                title.child(
+                                    Icon::new(IconName::CircleAlert)
+                                        .size_3()
+                                        .flex_none()
+                                        .text_color(theme.danger),
+                                )
+                            })
+                            .child(
+                                Icon::new(icon)
+                                    .size_3()
+                                    .flex_none()
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .font_medium()
+                                    .child(quote.short_title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(theme.muted_foreground)
+                                    .child(count("quote-line-count", lines)),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .line_height(px(18.))
+                            .when(code, |text| {
+                                text.font_family(theme.mono_font_family.clone())
+                            })
+                            .children(quote.selection.text.lines().take(3).map(|line| {
+                                div().min_w_0().truncate().child(if line.is_empty() {
+                                    " ".into()
+                                } else {
+                                    line.to_owned()
+                                })
+                            })),
+                    )
+                    .when(lines > 3, |card| {
+                        card.child(
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child(count("quote-more-lines", lines - 3)),
+                        )
+                    })
+                    .when(!quote.comment.is_empty(), |card| {
+                        card.child(
+                            h_flex()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .whitespace_nowrap()
+                                        .text_color(theme.muted_foreground)
+                                        .child(quote.comment_label.clone()),
+                                )
+                                .child(div().min_w_0().truncate().child(comment)),
+                        )
+                    }),
+            );
+        if !writable {
+            return button.into_any_element();
+        }
+        let owner = cx.weak_entity();
+        let target = id.clone();
+        Popover::new(SharedString::from(format!("quote-comment-popover-{id}")))
+            .anchor(Anchor::BottomLeft)
+            .offset(window.rem_size() * 0.25)
+            .w(rems(28.))
+            .max_w((window.viewport_size().width - window.rem_size()).max(px(0.)))
+            .trigger_style(StyleRefinement::default().w_full())
+            .open(open)
+            .when_some(editing, |popover, editing| {
+                popover.track_focus(&editing.input.focus_handle(cx))
+            })
+            .trigger(button)
+            .on_open_change(cx.listener(move |this, open, window, cx| {
+                if *open {
+                    this.open(&target, window, cx);
+                } else if this
+                    .editing
+                    .as_ref()
+                    .is_some_and(|editing| editing.id == target)
+                {
+                    this.discard(cx);
+                }
+            }))
+            .content(move |_, _, cx| {
+                owner
+                    .update(cx, |cards, cx| cards.comment_input(&focus, icon, code, cx))
+                    .unwrap_or_else(|_| div().into_any_element())
+            })
+            .into_any_element()
     }
-    fn comment_input(&self, cx: &Context<Self>) -> AnyElement {
+
+    fn comment_input(
+        &self,
+        trigger: &FocusHandle,
+        icon: IconName,
+        code: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let Some(editing) = &self.editing else {
             return div().into_any_element();
         };
@@ -221,37 +390,53 @@ impl Attachments {
         args.set("source", quote.short_title.clone());
         let delete_label = t_with_args(cx, "quote-delete-number", &args);
         let id = editing.id.clone();
+        let escape = trigger.clone();
+        let cancel = trigger.clone();
         v_flex()
             .id("quote-comment-editor")
             .occlude()
             .key_context("GupiQuoteComment")
-            .on_action(cx.listener(|this, _: &CancelComment, window, cx| this.cancel(window, cx)))
-            .w_72()
-            .max_w_full()
+            .capture_action(cx.listener(move |this, _: &CancelComment, window, cx| {
+                this.cancel(&escape, window, cx);
+                cx.stop_propagation();
+            }))
             .min_w_0()
-            .flex_none()
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded_lg()
-            .shadow_lg()
+            .gap_2()
             .child(
-                v_flex()
-                    .px_3()
-                    .pt_3()
-                    .pb_2()
+                h_flex()
                     .gap_2()
-                    .child(div().text_sm().font_semibold().child(quote.title.clone()))
+                    .items_start()
+                    .child(Icon::new(icon).size_4().flex_none())
                     .child(
                         div()
-                            .id("quote-snapshot")
+                            .min_w_0()
                             .text_sm()
-                            .max_h(px(240.))
-                            .overflow_y_scroll()
-                            .child(SelectableText::new(
-                                "quote-snapshot-text",
-                                quote.selection.text.clone(),
-                            )),
+                            .font_medium()
+                            .child(quote.title.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("quote-snapshot")
+                    .text_xs()
+                    .line_height(px(18.))
+                    .when(code, |text| {
+                        text.font_family(cx.theme().mono_font_family.clone())
+                            .overflow_x_scroll()
+                    })
+                    .rounded_md()
+                    .bg(cx.theme().muted)
+                    .p_2()
+                    .max_h(rems(15.))
+                    .overflow_y_scroll()
+                    .child(
+                        SelectableText::new("quote-snapshot-text", quote.selection.text.clone())
+                            .when(code, |text| {
+                                text.text_style(TextStyleRefinement {
+                                    white_space: Some(WhiteSpace::Nowrap),
+                                    ..Default::default()
+                                })
+                            }),
                     ),
             )
             .child(
@@ -267,6 +452,7 @@ impl Attachments {
                             .align(InputGroupAddonAlignment::BlockEnd)
                             .child(
                                 InputGroupButton::new("quote-comment-delete")
+                                    .xsmall()
                                     .icon(IconName::Trash)
                                     .disabled(!self.editable(cx))
                                     .accessibility_label(delete_label.clone())
@@ -282,15 +468,17 @@ impl Attachments {
                                     .gap_2()
                                     .child(
                                         InputGroupButton::new("quote-comment-cancel")
-                                            .secondary()
+                                            .xsmall()
                                             .outline()
+                                            .border_color(cx.theme().input)
                                             .label(t(cx, "action-cancel"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.cancel(window, cx)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.cancel(&cancel, window, cx)
                                             })),
                                     )
                                     .child(
                                         InputGroupButton::new("quote-comment-save")
+                                            .xsmall()
                                             .primary()
                                             .label(t(cx, "action-save"))
                                             .on_click(cx.listener(|this, _, window, cx| {
@@ -302,69 +490,8 @@ impl Attachments {
             )
             .into_any_element()
     }
-    pub(in crate::home) fn floating(&self) -> bool {
+    pub(in crate::home) fn is_editing(&self) -> bool {
         self.editing.is_some()
-    }
-    pub(in crate::home) fn render_floating(&self, cx: &Context<Self>) -> AnyElement {
-        let Some(editing) = &self.editing else {
-            return div().into_any_element();
-        };
-        let anchor = editing.anchor;
-        let bounds = editing.bounds.clone();
-        let child = self.comment_input(cx);
-        let owner = cx.weak_entity();
-        let input_id = editing.input.entity_id();
-        canvas(
-            move |_, window, cx| {
-                let reference = anchor;
-                let gap = window.rem_size() * 0.5;
-                let viewport = window.viewport_size();
-                let mut child = div()
-                    .max_w((viewport.width - gap * 2.).max(px(0.)))
-                    .child(child)
-                    .into_any_element();
-                let measured = child.layout_as_root(
-                    size(AvailableSpace::MaxContent, AvailableSpace::MinContent),
-                    window,
-                    cx,
-                );
-                let origin = point(
-                    (reference.center().x - measured.width / 2.)
-                        .clamp(gap, (viewport.width - gap - measured.width).max(gap)),
-                    (reference.top() - gap - measured.height)
-                        .clamp(gap, (viewport.height - gap - measured.height).max(gap)),
-                );
-                bounds.set(Some(Bounds::new(origin, measured)));
-                child.prepaint_at(origin, window, cx);
-                (Some(child), bounds)
-            },
-            move |_, (child, bounds), window, cx| {
-                let Some(mut child) = child else {
-                    return;
-                };
-                child.paint(window, cx);
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-                    if phase.capture()
-                        && !bounds
-                            .get()
-                            .is_some_and(|bounds| bounds.contains(&event.position))
-                    {
-                        let _ = owner.update(cx, |this, cx| {
-                            if this
-                                .editing
-                                .as_ref()
-                                .is_some_and(|editing| editing.input.entity_id() == input_id)
-                            {
-                                this.discard(cx);
-                            }
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
-        .into_any_element()
     }
     fn remove(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.editable(cx) {

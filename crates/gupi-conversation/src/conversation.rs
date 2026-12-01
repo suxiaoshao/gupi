@@ -227,6 +227,12 @@ impl<'a> CatalogView<'a> {
 }
 pub use session_catalog::ScanProgress;
 
+#[derive(Debug)]
+pub enum DraftRejection {
+    QuotedCommandUnsupported,
+    InvalidQuoteBoundary(Vec<String>),
+}
+
 pub struct Session {
     info: SessionInfo,
     internal: bool,
@@ -274,6 +280,7 @@ pub struct Session {
     stopping: bool,
     interrupted: bool,
     draft_revision: u64,
+    draft_rejection: Option<DraftRejection>,
     content_revision: u64,
     tool_revision: u64,
     message_revision: u64,
@@ -299,8 +306,17 @@ impl Session {
             return false;
         }
         self.draft = draft;
-        self.draft_revision += 1;
+        self.draft_changed();
         true
+    }
+
+    pub fn draft_rejection(&self) -> Option<&DraftRejection> {
+        self.draft_rejection.as_ref()
+    }
+
+    fn draft_changed(&mut self) {
+        self.draft_revision += 1;
+        self.draft_rejection = None;
     }
 
     /// Produces the actual message sent through the Pi prompt RPC.
@@ -308,8 +324,7 @@ impl Session {
         &self,
         command_text: &str,
         known_command: bool,
-    ) -> Result<String, crate::feedback::Feedback> {
-        use crate::feedback::Feedback;
+    ) -> Result<String, DraftRejection> {
         if let Some(template) = &self.pending_template {
             let prefix = gupi_resources::composer_resources::template_message(
                 &template.name,
@@ -318,7 +333,7 @@ impl Session {
             );
             if prefix.starts_with('/') {
                 if self.draft.quotes().next().is_some() {
-                    return Err(Feedback::QuotedCommandUnsupported);
+                    return Err(DraftRejection::QuotedCommandUnsupported);
                 }
                 return Ok(gupi_resources::composer_resources::template_message(
                     &template.name,
@@ -329,17 +344,17 @@ impl Session {
             return self
                 .draft
                 .prompt_text(&prefix)
-                .map_err(|_| Feedback::InvalidQuoteBoundary);
+                .map_err(|invalid| DraftRejection::InvalidQuoteBoundary(invalid.0));
         }
         let dispatch = known_command
             || command_text.starts_with("/skill:")
             || (command_text.starts_with('/') && self.commands.data().is_none());
         if dispatch && self.draft.quotes().next().is_some() {
-            return Err(Feedback::QuotedCommandUnsupported);
+            return Err(DraftRejection::QuotedCommandUnsupported);
         }
         self.draft
             .prompt_text("")
-            .map_err(|_| Feedback::InvalidQuoteBoundary)
+            .map_err(|invalid| DraftRejection::InvalidQuoteBoundary(invalid.0))
     }
 
     pub fn info(&self) -> &SessionInfo {
@@ -573,6 +588,7 @@ impl Session {
             stopping: false,
             interrupted: false,
             draft_revision: 0,
+            draft_rejection: None,
             content_revision: 0,
             tool_revision: 0,
             message_revision: 0,
@@ -614,7 +630,7 @@ impl Session {
         if revision == Some(self.draft_revision) {
             changed |= !self.draft.is_empty();
             self.draft = Draft::default();
-            self.draft_revision += 1;
+            self.draft_changed();
         } else if !quote_ids.is_empty() {
             let before = self.draft.quotes().count();
             self.draft
@@ -1090,6 +1106,7 @@ impl ConversationState {
                             .attachment_order
                             .extend(items.iter().map(|a| a.id.clone()));
                         session.attachments.extend(items);
+                        session.draft_rejection = None;
                     }
                     Err(error) => session.error = Some(SessionError::Runtime(error)),
                 }
@@ -1109,6 +1126,7 @@ impl ConversationState {
     pub fn remove_attachment(&mut self, key: &str, id: &str, cx: &mut Context<Self>) {
         if let Some(session) = self.sessions.get_mut(key).filter(|s| s.can_edit_draft()) {
             session.attachments.retain(|a| a.id != id);
+            session.draft_rejection = None;
             session.attachment_order.retain(|item| item != id);
             notify_session(key, cx);
         }
@@ -2099,7 +2117,7 @@ impl ConversationState {
             return false;
         };
         session.draft.push(DraftNode::quote(quote));
-        session.draft_revision += 1;
+        session.draft_changed();
         self.save_changes(cx);
         notify_controls(key, cx);
         true
@@ -2124,7 +2142,7 @@ impl ConversationState {
         };
         if quote.comment != comment {
             session.draft.set_comment(id, comment, "Comment: ");
-            session.draft_revision += 1;
+            session.draft_changed();
             self.save_changes(cx);
             notify_controls(key, cx);
         }
@@ -2143,7 +2161,7 @@ impl ConversationState {
         if old == session.draft.quotes().count() {
             return;
         }
-        session.draft_revision += 1;
+        session.draft_changed();
         self.save_changes(cx);
         notify_controls(key, cx);
     }
@@ -2156,11 +2174,19 @@ impl ConversationState {
             && s.draft != draft
         {
             s.draft = draft;
-            s.draft_revision += 1;
+            s.draft_changed();
             self.save_changes(cx);
             notify_controls(key, cx);
         }
     }
+    pub fn dismiss_draft_rejection(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(session) = self.sessions.get_mut(key)
+            && session.draft_rejection.take().is_some()
+        {
+            notify_controls(key, cx);
+        }
+    }
+
     pub fn can_submit(&self, key: &str, cx: &App) -> bool {
         !self.draining
             && self
@@ -2275,11 +2301,9 @@ impl ConversationState {
         let message = if revision.is_some() {
             match s.message_for_draft(&text, command.is_some()) {
                 Ok(message) => message,
-                Err(message) => {
-                    cx.emit(ConversationEvent::Notify {
-                        message,
-                        error: true,
-                    });
+                Err(rejection) => {
+                    s.draft_rejection = Some(rejection);
+                    notify_controls(&key, cx);
                     return None;
                 }
             }
@@ -3487,7 +3511,7 @@ mod tests {
         let before = session.document().clone();
         assert!(matches!(
             session.message_for_draft(session.draft().text(), false),
-            Err(crate::feedback::Feedback::InvalidQuoteBoundary)
+            Err(super::DraftRejection::InvalidQuoteBoundary(_))
         ));
         assert_eq!(session.document(), &before);
     }

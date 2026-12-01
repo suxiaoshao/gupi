@@ -147,6 +147,7 @@ conversation-interrupted = 本次运行已停止；已保留现有内容。
 conversation-no = 否
 conversation-submit = 提交
 conversation-input = 输入消息
+composer-placeholder = 输入消息，/ 使用命令，@ 添加文件
 conversation-model = 模型
 conversation-load-options = 连接 Pi 以加载可用模型
 conversation-thinking = 思考等级
@@ -1405,6 +1406,8 @@ quote-disabled-menu =
     }
 
 quote-action = 引用
+quote-line-count = { $lines } 行
+quote-more-lines = … 还有 { $lines } 行
 quote-comment-placeholder = 添加评论（可选）…
 quote-comment-prefix = { "评论：" }
 quote-message-short =

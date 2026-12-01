@@ -147,6 +147,7 @@ conversation-interrupted = 실행이 중지되었습니다. 기존 내용은 유
 conversation-no = 아니요
 conversation-submit = 제출
 conversation-input = 메시지 작성
+composer-placeholder = 메시지 입력, /로 명령, @로 파일 추가
 conversation-model = 모델
 conversation-load-options = 모델을 불러오려면 Pi에 연결하세요
 conversation-thinking = 추론 수준
@@ -1398,6 +1399,8 @@ quote-disabled-menu =
     }
 
 quote-action = 인용
+quote-line-count = { $lines }줄
+quote-more-lines = … { $lines }줄 더
 quote-comment-placeholder = 댓글 추가 (선택 사항)…
 quote-comment-prefix = { "댓글: " }
 quote-message-short =

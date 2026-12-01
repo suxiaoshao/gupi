@@ -458,7 +458,7 @@ impl HomeView {
                 ),
             ]);
         }
-        let input = cx.new(|cx| Editor::new(state.clone(), None, cx));
+        let input = cx.new(|cx| Editor::new(state.clone(), None, window, cx));
         let extension_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 10)
@@ -861,7 +861,7 @@ impl HomeView {
                     });
                 },
             ));
-            let input = cx.new(|cx| Editor::new(self.state.clone(), Some(key.clone()), cx));
+            let input = cx.new(|cx| Editor::new(self.state.clone(), Some(key.clone()), window, cx));
             let input_key = key.clone();
             let mut input_subscriptions =
                 vec![
@@ -1160,7 +1160,7 @@ impl HomeView {
                     .on_current_path(preview)
             });
         if view.input.update(cx, |input, cx| {
-            input.set_readonly(readonly, cx);
+            input.set_readonly(readonly, window, cx);
             input.sync_external(draft, window, cx)
         }) {
             view.input_browse = None;
@@ -1473,6 +1473,7 @@ impl Render for HomeView {
                 .child(content)
                 .child(quote::toolbar::events(cx.weak_entity()))
                 .child(quote_tools)
+                .children(self.render_completion(cx))
                 .child(self.image_preview.clone())
                 .key_context("Gupi")
                 .on_action(cx.listener(Self::quote))
@@ -1561,6 +1562,7 @@ impl Render for HomeView {
             .child(quote::toolbar::events(cx.weak_entity()))
             .child(quote_tools)
             .children(self.render_session_search(window, cx))
+            .children(self.render_completion(cx))
             .child(self.image_preview.clone())
             .into_any_element();
         #[cfg(feature = "performance")]

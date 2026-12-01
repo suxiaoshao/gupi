@@ -62,7 +62,7 @@ pub(super) fn context(session: &Session, cx: &App) -> AnyElement {
     let label = t(cx, "conversation-context");
     let trigger = h_flex()
         .id("context-stats")
-        .size(px(18.))
+        .size(px(24.))
         .justify_center()
         .items_center()
         .role(Role::Image)
@@ -72,7 +72,7 @@ pub(super) fn context(session: &Session, cx: &App) -> AnyElement {
         .child(if let Some(percent) = percent {
             ProgressCircle::new("context-ring")
                 .value(percent.clamp(0., 100.) as f32)
-                .size(px(18.))
+                .size(px(16.))
                 .into_any_element()
         } else {
             Icon::new(IconName::CircleDashed)
@@ -123,9 +123,10 @@ pub(super) fn tokens(session: &Session, cx: &App) -> AnyElement {
     let label = t(cx, "composer-token-usage");
     let trigger = h_flex()
         .id("token-usage")
-        .gap_3()
+        .gap_2()
         .h_5()
         .text_xs()
+        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
         .text_color(cx.theme().muted_foreground)
         .role(Role::Image)
         .aria_label(label.clone())

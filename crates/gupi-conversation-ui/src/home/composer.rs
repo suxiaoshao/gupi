@@ -9,7 +9,7 @@ use gpui_kit::component::input::InputGroupButton;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::menu::PopupMenuItem;
-use gupi_conversation::conversation::BodyState;
+use gupi_conversation::conversation::{BodyState, DraftRejection};
 use pi_rpc::protocol::UiMethod;
 use pi_rpc::protocol::UiReply;
 mod metrics;
@@ -441,7 +441,11 @@ impl HomeView {
             let resource = self.resource_context(&key, cx);
             let token_owner = cx.weak_entity();
             let paste_owner = cx.weak_entity();
-            let cards = view.quote_attachments.downgrade();
+            let token_state = self.state.clone();
+            let invalid_quotes = match session.draft_rejection() {
+                Some(DraftRejection::InvalidQuoteBoundary(ids)) => ids.clone(),
+                _ => Vec::new(),
+            };
             let input = editor::Surface {
                 entity: self.input.clone(),
                 readonly,
@@ -509,9 +513,30 @@ impl HomeView {
                         }
                     });
                 }),
-                quote_click: Rc::new(move |id, anchor, window, cx| {
-                    _ = cards.update(cx, |cards, cx| cards.open_floating(id, anchor, window, cx));
+                token_tooltip: std::sync::Arc::new(move |token, cx| {
+                    use gupi_resources::composer_resources;
+                    let Some(session) = token_state.read(cx).current() else {
+                        return token.label().to_string();
+                    };
+                    let path = composer_resources::file_path(token).or_else(|| {
+                        let commands = session.commands().data()?;
+                        let command = composer_resources::command(token.text(), commands)?;
+                        command
+                            .source_info
+                            .get("path")?
+                            .as_str()
+                            .map(std::path::Path::new)
+                    });
+                    path.map(|path| {
+                        path.strip_prefix(&session.info().cwd)
+                            .unwrap_or(path)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .unwrap_or_else(|| token.label().to_string())
                 }),
+                cards: view.quote_attachments.clone(),
+                invalid_quotes,
                 paste: Rc::new(move |item, window, cx| {
                     paste_owner
                         .update(cx, |this, cx| {
@@ -522,41 +547,36 @@ impl HomeView {
                 }),
             };
             let file_owner = cx.weak_entity();
-            let mut actions = h_flex().flex_none().items_center().gap_2().child(
-                InputGroupButton::new("attach-files")
-                    .small()
-                    .icon(IconName::Plus)
-                    .tooltip(t(cx, "attachment-add"))
-                    .accessibility_label(t(cx, "attachment-add"))
-                    .disabled(!session.can_edit_draft() || session.is_reading_attachments())
-                    .dropdown_menu(move |menu, _, cx| {
-                        let search = file_owner.clone();
-                        let choose = file_owner.clone();
-                        menu.item(PopupMenuItem::new(t(cx, "resource-search-files")).on_click(
+            let add = InputGroupButton::new("attach-files")
+                .small()
+                .outline()
+                .border_color(cx.theme().input)
+                .icon(IconName::Plus)
+                .tooltip(t(cx, "attachment-add"))
+                .accessibility_label(t(cx, "attachment-add"))
+                .disabled(!session.can_edit_draft() || session.is_reading_attachments())
+                .dropdown_menu(move |menu, _, cx| {
+                    let search = file_owner.clone();
+                    let choose = file_owner.clone();
+                    menu.item(PopupMenuItem::new(t(cx, "resource-search-files")).on_click(
+                        move |_, window, cx| {
+                            let search = search.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ =
+                                    search.update(cx, |home, cx| home.open_files(None, window, cx));
+                            });
+                        },
+                    ))
+                    .item(
+                        PopupMenuItem::new(t(cx, "resource-choose-files")).on_click(
                             move |_, window, cx| {
-                                let search = search.clone();
-                                window.defer(cx, move |window, cx| {
-                                    let _ = search
-                                        .update(cx, |home, cx| home.open_files(None, window, cx));
-                                });
+                                let _ = choose
+                                    .update(cx, |home, cx| home.choose_attachments(window, cx));
                             },
-                        ))
-                        .item(
-                            PopupMenuItem::new(t(cx, "resource-choose-files")).on_click(
-                                move |_, window, cx| {
-                                    let _ = choose
-                                        .update(cx, |home, cx| home.choose_attachments(window, cx));
-                                },
-                            ),
-                        )
-                    }),
-            );
-            if session.stats().data().is_some()
-                || session.stats().running()
-                || session.stats().error().is_some()
-            {
-                actions = actions.child(metrics::context(session, cx));
-            }
+                        ),
+                    )
+                });
+            let mut actions = h_flex().flex_none().items_center().gap_2();
             let running = session.busy() && !session.submitting();
             if running {
                 actions = actions.child(
@@ -644,25 +664,58 @@ impl HomeView {
                     );
                 }
             }
-            let mut composer =
-                Composer::new("conversation-composer", input, view.model_picker.clone())
-                    .actions(actions);
-            if let Some(attachments) = attachments {
-                composer = composer.attachments(attachments);
-            }
-            if session.stats().data().is_some() {
-                composer = composer.leading(div().flex_none().child(metrics::tokens(session, cx)));
-            }
-            if session.stats().running() || session.stats().error().is_some() {
-                composer = composer.leading(metrics::status(
+            let rejection = session.draft_rejection();
+            let rejection_alert = rejection.map(|rejection| {
+                let label = match rejection {
+                    DraftRejection::QuotedCommandUnsupported => "quote-command-unavailable",
+                    DraftRejection::InvalidQuoteBoundary(_) => "quote-invalid-boundary",
+                };
+                let target = key.clone();
+                gpui_kit::component::alert::Alert::error("draft-rejection", t(cx, label))
+                    .small()
+                    .icon(IconName::CircleAlert)
+                    .on_close(cx.listener(move |this, _, _, cx| {
+                        this.state
+                            .update(cx, |state, cx| state.dismiss_draft_rejection(&target, cx));
+                    }))
+            });
+            let rich = view.input.read(cx);
+            let available_width = if self.state.read(cx).is_temporary() {
+                window.viewport_size().width
+            } else {
+                px(self.pane_layout.body_width)
+            } - window.rem_size() * (2. * panes::geometry::BODY_GUTTER_REM);
+            let has_usage = session.stats().data().is_some()
+                && available_width.min(max_width) >= window.rem_size() * 30.;
+            let context = if session.stats().running() || session.stats().error().is_some() {
+                Some(metrics::status(
                     session,
                     self.state.clone(),
                     key.clone(),
                     cx,
-                ));
-            }
-            editor = div()
+                ))
+            } else {
+                session
+                    .stats()
+                    .data()
+                    .map(|_| metrics::context(session, cx))
+            };
+            let composer = Composer {
+                input: input.into_any_element(),
+                picker: view.model_picker.clone().into_any_element(),
+                add: add.into_any_element(),
+                usage: has_usage.then(|| metrics::tokens(session, cx)),
+                context,
+                actions: actions.into_any_element(),
+                attachments,
+                editing_comment: view.quote_attachments.read(cx).is_editing(),
+            };
+            let frame_focus = rich.frame_focus.clone();
+            let frame_bounds = rich.frame_bounds.clone();
+            let invalid = rejection.is_some();
+            editor = v_flex()
                 .relative()
+                .gap_2()
                 .key_context("GupiComposer")
                 .on_action(cx.listener(|this, _: &super::shell::Bang, window, cx| {
                     this.shell_bang(window, cx);
@@ -692,7 +745,8 @@ impl HomeView {
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                     this.attach_paths(paths.paths().to_vec(), window, cx)
                 }))
-                .child(composer.build(cx));
+                .children(rejection_alert)
+                .child(composer.build(&frame_focus, frame_bounds, invalid, window, cx));
         }
         if session.pending_count() > 0 {
             shell = shell.child(self.render_queue(&key, preview, cx));

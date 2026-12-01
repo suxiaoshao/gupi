@@ -524,6 +524,61 @@ pub(in crate::home) mod tests {
         (home, visual)
     }
 
+    #[gpui_kit::test]
+    fn draft_caret_blinks_on_focus_and_stays_visible_while_typing(cx: &mut TestAppContext) {
+        use std::time::Duration;
+
+        let (home, visual) = setup(cx);
+        let input = visual.update(|window, cx| {
+            home.update(cx, |home, cx| {
+                home.state.update(cx, |state, _| {
+                    *state
+                        .sessions_for_test()
+                        .get_mut("empty")
+                        .unwrap()
+                        .state_for_test() = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "sessionId": "caret",
+                            "isStreaming": false,
+                            "isCompacting": false,
+                        }))
+                        .unwrap(),
+                    );
+                });
+                home.sync(false, window, cx);
+                let input = home.input.clone();
+                window.activate_window();
+                input.update(cx, |input, cx| input.focus(window, cx));
+                input
+            })
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.run_until_parked();
+        let visible = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| input.read(cx).paints_caret(window))
+        };
+        assert!(visible(visual));
+        visual.executor().advance_clock(Duration::from_millis(499));
+        assert!(visible(visual));
+        visual.executor().advance_clock(Duration::from_millis(1));
+        assert!(!visible(visual));
+        visual.update(|window, cx| window.input("你", cx));
+        visual.run_until_parked();
+        assert!(visible(visual));
+        visual.executor().advance_clock(Duration::from_millis(299));
+        visual.update(|window, cx| window.input("好", cx));
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(299));
+        assert!(visible(visual));
+        visual.executor().advance_clock(Duration::from_millis(1));
+        assert!(!visible(visual));
+        visual.executor().advance_clock(Duration::from_millis(500));
+        assert!(visible(visual));
+        visual.deactivate_window();
+        assert!(!visible(visual));
+        visual.update(|_, cx| assert_eq!(input.read(cx).value(cx), "你好"));
+    }
+
     // Opening the palette captures the source before focus changes; adding a
     // session attachment must leave the existing editor content untouched.
     #[gpui_kit::test]
@@ -759,7 +814,7 @@ pub(in crate::home) mod tests {
                 home.read(cx).views["empty"]
                     .quote_attachments
                     .read(cx)
-                    .floating()
+                    .is_editing()
             );
             let markdown = home.update(cx, |home, cx| {
                 let view = &home.views["empty"];

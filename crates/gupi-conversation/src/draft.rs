@@ -60,8 +60,8 @@ impl DraftNode {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct InvalidQuoteBoundary;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidQuoteBoundary(pub Vec<String>);
 
 impl Draft {
     pub fn nodes(&self) -> &[DraftNode] {
@@ -283,10 +283,16 @@ impl Draft {
             .filter(|node| matches!(node, Node::Blockquote(_)))
             .filter_map(quotes::span)
             .collect::<Vec<_>>();
-        if ranges.iter().all(|range| quote_spans.contains(range)) {
+        let invalid: Vec<_> = self
+            .quotes()
+            .zip(ranges)
+            .filter(|(_, range)| !quote_spans.contains(range))
+            .map(|(quote, _)| quote.id.clone())
+            .collect();
+        if invalid.is_empty() {
             Ok(text)
         } else {
-            Err(InvalidQuoteBoundary)
+            Err(InvalidQuoteBoundary(invalid))
         }
     }
 

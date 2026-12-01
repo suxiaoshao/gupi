@@ -267,103 +267,152 @@ impl Render for Panel {
             }))
             .w_full()
             .gap_1()
-            .px_3()
+            .px(px(10.))
             .py_2()
+            .rounded_t(cx.theme().radius_2xl() - px(1.))
             .bg(cx.theme().popover)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
                 h_flex()
                     .w_full()
+                    .items_start()
                     .gap_2()
                     .child(
-                        Input::new(&self.query)
-                            .small()
-                            .focus_bordered(false)
-                            .shadow_none()
+                        v_flex()
                             .flex_1()
-                            .aria_label(t(cx, "composer-find"))
-                            .suffix(
-                                button(
-                                    "case-sensitive",
-                                    IconName::CaseSensitive,
-                                    t(cx, "composer-match-case"),
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                Input::new(&self.query)
+                                    .small()
+                                    .focus_bordered(false)
+                                    .shadow_none()
+                                    .w_full()
+                                    .aria_label(t(cx, "composer-find"))
+                                    .suffix(
+                                        button(
+                                            "case-sensitive",
+                                            IconName::CaseSensitive,
+                                            t(cx, "composer-match-case"),
+                                        )
+                                        .selected(self.case_sensitive)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.case_sensitive = !this.case_sensitive;
+                                                this.update_query(window, cx);
+                                            }),
+                                        ),
+                                    ),
+                            )
+                            .when(self.replace && editable, |column| {
+                                column.child(
+                                    Input::new(&self.replacement)
+                                        .small()
+                                        .focus_bordered(false)
+                                        .shadow_none()
+                                        .w_full()
+                                        .aria_label(t(cx, "composer-replace")),
                                 )
-                                .selected(self.case_sensitive)
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.case_sensitive = !this.case_sensitive;
-                                        this.update_query(window, cx);
-                                    },
-                                )),
-                            ),
-                    )
-                    .when(editable, |row| {
-                        row.child(
-                            button("replace-mode", IconName::Replace, t(cx, "composer-replace"))
-                                .selected(self.replace)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_replace(window, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        button(
-                            "previous",
-                            IconName::ChevronLeft,
-                            t(cx, "conversation-find-previous"),
-                        )
-                        .disabled(matches == 0)
-                        .on_click(cx.listener(|this, _, window, cx| this.step(true, window, cx))),
+                            }),
                     )
                     .child(
-                        button(
-                            "next",
-                            IconName::ChevronRight,
-                            t(cx, "conversation-find-next"),
-                        )
-                        .disabled(matches == 0)
-                        .on_click(cx.listener(|this, _, window, cx| this.step(false, window, cx))),
-                    )
-                    .child(div().text_sm().min_w_10().text_color(tint).child(count))
-                    .child(
-                        button("close", IconName::Close, t(cx, "conversation-find-close"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                        v_flex()
+                            .flex_none()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .h_6()
+                                    .gap_2()
+                                    .items_center()
+                                    .when(editable, |row| {
+                                        row.child(
+                                            button(
+                                                "replace-mode",
+                                                IconName::Replace,
+                                                t(cx, "composer-replace"),
+                                            )
+                                            .selected(self.replace)
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.toggle_replace(window, cx);
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .child(
+                                        button(
+                                            "previous",
+                                            IconName::ChevronLeft,
+                                            t(cx, "conversation-find-previous"),
+                                        )
+                                        .disabled(matches == 0)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.step(true, window, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        button(
+                                            "next",
+                                            IconName::ChevronRight,
+                                            t(cx, "conversation-find-next"),
+                                        )
+                                        .disabled(matches == 0)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.step(false, window, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .flex_1()
+                                            .min_w_10()
+                                            .text_color(tint)
+                                            .child(count),
+                                    )
+                                    .child(
+                                        button(
+                                            "close",
+                                            IconName::Close,
+                                            t(cx, "conversation-find-close"),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.close(window, cx)
+                                            }),
+                                        ),
+                                    ),
+                            )
+                            .when(self.replace && editable, |column| {
+                                column.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("replace-one")
+                                                .small()
+                                                .label(t(cx, "composer-replace"))
+                                                .disabled(matches == 0)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.replace(false, window, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("replace-all")
+                                                .small()
+                                                .label(t(cx, "composer-replace-all"))
+                                                .disabled(matches == 0)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.replace(true, window, cx)
+                                                })),
+                                        ),
+                                )
+                            }),
                     ),
             )
-            .when(self.replace && editable, |panel| {
-                panel.child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            Input::new(&self.replacement)
-                                .small()
-                                .focus_bordered(false)
-                                .shadow_none()
-                                .flex_1()
-                                .aria_label(t(cx, "composer-replace")),
-                        )
-                        .child(
-                            Button::new("replace-one")
-                                .small()
-                                .label(t(cx, "composer-replace"))
-                                .disabled(matches == 0)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.replace(false, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("replace-all")
-                                .small()
-                                .label(t(cx, "composer-replace-all"))
-                                .disabled(matches == 0)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.replace(true, window, cx)
-                                })),
-                        ),
-                )
-            })
     }
 }
 

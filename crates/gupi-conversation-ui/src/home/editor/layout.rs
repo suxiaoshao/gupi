@@ -11,7 +11,7 @@ use gpui_kit::base::text::{
     markdown_ast,
 };
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Sizable,
+    ActiveTheme, Icon,
     button::{Button, ButtonVariants},
     menu::{ContextMenuExt as _, PopupMenuItem},
 };
@@ -21,7 +21,7 @@ use std::{collections::HashMap, sync::Arc};
 
 type Decorations = HashMap<u64, Vec<(Range<usize>, Hsla)>>;
 type TokenClick = dyn Fn(&InlineToken, &ClickEvent, &mut Window, &mut App) + Send + Sync;
-type QuoteClick = dyn Fn(&str, Bounds<Pixels>, &mut Window, &mut App);
+type TokenTooltip = dyn Fn(&InlineToken, &App) -> String + Send + Sync;
 type Paste = dyn Fn(&ClipboardItem, &mut Window, &mut App) -> bool;
 
 #[derive(Default)]
@@ -61,6 +61,11 @@ impl Geometry {
     }
 
     pub(super) fn caret(&self, caret: Caret) -> Option<Bounds<Pixels>> {
+        let (leaf, origin) = self.caret_position(caret)?;
+        Some(Bounds::new(origin, size(px(1.), leaf.caret_height())))
+    }
+
+    fn caret_position(&self, caret: Caret) -> Option<(&LeafGeometry, Point<Pixels>)> {
         self.pieces.iter().find_map(|(range, piece)| {
             let Piece::Text(text) = piece else {
                 return None;
@@ -70,9 +75,47 @@ impl Geometry {
                     index: caret.index - range.start,
                     ..caret
                 });
-                Bounds::new(origin, size(px(1.), text.caret_height()))
+                (text, origin)
             })
         })
+    }
+
+    fn painted_caret(&self, caret: Caret, scale: f32) -> Option<Bounds<Pixels>> {
+        let (leaf, origin) = self.caret_position(caret)?;
+        let line_height = leaf.line_height();
+        let height = leaf.caret_height();
+        let x = (origin.x * scale).round() / scale;
+        let width = (px(1.) * scale).round().max(px(1.)) / scale;
+        let y = origin.y + (line_height - height) / 2.;
+        Some(Bounds::new(point(x, y), size(width, height)))
+    }
+
+    fn marked_underlines(&self, marked: Range<usize>, text: &str) -> Vec<Bounds<Pixels>> {
+        let mut lines: Vec<Bounds<Pixels>> = Vec::new();
+        for (range, piece) in &self.pieces {
+            let Piece::Text(leaf) = piece else { continue };
+            let start = range.start.max(marked.start);
+            let end = range.end.min(marked.end);
+            if start >= end {
+                continue;
+            }
+            for (offset, glyph) in text[start..end].grapheme_indices(true) {
+                let index = start - range.start + offset;
+                let first = leaf.position_for_caret(Caret::new(index));
+                let last = leaf.position_for_caret(Caret::upstream(index + glyph.len()));
+                let left = first.x.min(last.x);
+                let right = first.x.max(last.x);
+                let y = first.y + (leaf.line_height() + leaf.caret_height()) / 2. - px(1.);
+                if let Some(line) = lines.last_mut().filter(|line| line.top() == y) {
+                    let start = line.left().min(left);
+                    line.size.width = line.right().max(right) - start;
+                    line.origin.x = start;
+                } else {
+                    lines.push(Bounds::new(point(left, y), size(right - left, px(1.))));
+                }
+            }
+        }
+        lines
     }
 
     fn positions(&self, text: &str) -> Vec<(Caret, Bounds<Pixels>, Pixels)> {
@@ -147,7 +190,10 @@ impl Geometry {
     }
 }
 
-struct TokenRenderer(Arc<TokenClick>);
+struct TokenRenderer {
+    click: Arc<TokenClick>,
+    hint: Arc<TokenTooltip>,
+}
 impl MarkdownPlugin for TokenRenderer {
     fn name(&self) -> &str {
         "gupi-composer-token"
@@ -162,9 +208,9 @@ impl MarkdownPlugin for TokenRenderer {
         node: &MarkdownNode,
         _: &InlineRenderContext,
         _: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Option<InlineElement> {
-        let (offset, token) = node.data::<(usize, InlineToken)>()?;
+        let (offset, token, selected) = node.data::<(usize, InlineToken, bool)>()?;
         let icon = if token.id().starts_with("skill:") {
             IconName::BookOpen
         } else if token.id().starts_with("directory:") {
@@ -172,15 +218,36 @@ impl MarkdownPlugin for TokenRenderer {
         } else {
             IconName::FileText
         };
-        let click = self.0.clone();
+        let click = self.click.clone();
         let reference = token.clone();
+        let hint = (self.hint)(token, cx);
+        let theme = cx.theme();
         Some(InlineElement::new(
             Button::new(("composer-reference", *offset))
                 .ghost()
-                .xsmall()
-                .icon(icon)
-                .label(token.label().to_string())
-                .accessibility_label(token.label().to_string())
+                .h(px(20.))
+                .px_1()
+                .py_0()
+                .border_1()
+                .border_color(if *selected {
+                    theme.selection.alpha(1.)
+                } else {
+                    theme.border
+                })
+                .bg(if *selected {
+                    theme.selection
+                } else {
+                    theme.muted
+                })
+                .text_xs()
+                .accessibility_label(token.label().clone())
+                .tooltip(hint)
+                .child(
+                    gpui_kit::component::h_flex()
+                        .gap_1()
+                        .child(Icon::new(icon).size_3())
+                        .child(token.label().clone()),
+                )
                 .on_click(move |event, window, cx| click(&reference, event, window, cx)),
         ))
     }
@@ -194,7 +261,8 @@ struct Frame {
     quote_bounds: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
     decorations: Decorations,
     caret: Caret,
-    color: Hsla,
+    caret_color: Hsla,
+    underline: Option<(Range<usize>, String, Hsla)>,
 }
 
 impl Element for Frame {
@@ -258,12 +326,26 @@ impl Element for Frame {
         cx: &mut App,
     ) {
         child.paint(window, cx);
+        if let Some((marked, text, color)) = &self.underline {
+            for underline in self
+                .geometry
+                .borrow()
+                .marked_underlines(marked.clone(), text)
+            {
+                window.paint_quad(fill(underline, *color));
+            }
+        }
         if let Some(target) = &self.target {
             let focus = target.focus_handle(cx);
             if focus.is_focused(window) {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, target.clone()), cx);
-                if let Some(caret) = self.geometry.borrow().caret(self.caret) {
-                    window.paint_quad(fill(caret, self.color));
+                if target.read(cx).paints_caret(window)
+                    && let Some(caret) = self
+                        .geometry
+                        .borrow()
+                        .painted_caret(self.caret, window.scale_factor())
+                {
+                    window.paint_quad(fill(caret, self.caret_color));
                 }
             }
         }
@@ -329,7 +411,9 @@ pub(in crate::home) struct Surface {
     pub entity: Entity<Editor>,
     pub readonly: bool,
     pub token_click: Arc<TokenClick>,
-    pub quote_click: Rc<QuoteClick>,
+    pub token_tooltip: Arc<TokenTooltip>,
+    pub cards: Entity<super::super::quote::attachments::Attachments>,
+    pub invalid_quotes: Vec<String>,
     pub paste: Rc<Paste>,
 }
 
@@ -345,7 +429,7 @@ impl RenderOnce for Surface {
         let marked = editor
             .composition
             .as_ref()
-            .map(|composition| composition.marked.clone());
+            .map(|composition| (composition.marked.clone(), editor.value(cx)));
         let focus = editor.focus.clone();
         let scroll = editor.scroll.clone();
         let caret = editor.selection.caret;
@@ -356,6 +440,7 @@ impl RenderOnce for Surface {
             .search_ranges(cx)
             .map(|(ranges, index)| (ranges.to_vec(), index));
         let panel = editor.search_view(cx);
+        let search_open = editor.search_open(cx);
         let mut blocks = Vec::new();
         let mut paragraph = Paragraph::default();
         let mut start = 0;
@@ -382,7 +467,15 @@ impl RenderOnce for Surface {
                 DraftNode::Reference { .. } => {
                     if let Some(token) = node.token() {
                         paragraph.push(InlineNode::custom(
-                            MarkdownNode::new("gupi-composer-token", (pos, token)).text("\u{fffc}"),
+                            MarkdownNode::new(
+                                "gupi-composer-token",
+                                (
+                                    pos,
+                                    token,
+                                    !search_open && selected.start <= pos && pos < selected.end,
+                                ),
+                            )
+                            .text("\u{fffc}"),
                         ));
                     }
                     pos += node.editing_len();
@@ -398,16 +491,18 @@ impl RenderOnce for Surface {
         }
         blocks.push((start..pos, Block::Paragraph(paragraph)));
         let theme = cx.theme();
-        let selection = theme.primary.opacity(0.24);
-        let composition = theme.ring.opacity(0.28);
+        let selection = theme.selection;
+        let caret_color = theme.caret;
         let foreground = theme.foreground;
-        let quote_background = theme.muted;
         let secondary_foreground = theme.muted_foreground;
-        let match_bg = theme.warning.opacity(0.22);
-        let current_match = theme.warning.opacity(0.45);
-        let search_open = editor.search_open(cx);
-        let extensions =
-            MarkdownExtensions::default().plugin(TokenRenderer(self.token_click.clone()));
+        let match_bg = Hsla {
+            s: 0.1,
+            ..selection
+        };
+        let extensions = MarkdownExtensions::default().plugin(TokenRenderer {
+            click: self.token_click.clone(),
+            hint: self.token_tooltip.clone(),
+        });
         let context = RenderContext::from_app(cx)
             .with_style(TextViewStyle::default().with_paragraph_gap(rems(0.)))
             .with_markdown_extensions(Arc::new(extensions))
@@ -429,11 +524,7 @@ impl RenderOnce for Surface {
                             .enumerate()
                             .filter(|(_, found)| intersects(found))
                         {
-                            let color = if i == *current {
-                                current_match
-                            } else {
-                                match_bg
-                            };
+                            let color = if i == *current { selection } else { match_bg };
                             decorations.entry(key).or_default().push((
                                 range.start.max(found.start) - range.start
                                     ..range.end.min(found.end) - range.start,
@@ -441,15 +532,10 @@ impl RenderOnce for Surface {
                             ));
                         }
                     }
-                    for (draw, color) in [
-                        ((!search_open).then_some(&selected), selection),
-                        (marked.as_ref(), composition),
-                    ] {
-                        if let Some(draw) = draw.filter(|draw| intersects(draw)) {
-                            let a = range.start.max(draw.start) - range.start;
-                            let b = range.end.min(draw.end) - range.start;
-                            decorations.entry(key).or_default().push((a..b, color));
-                        }
+                    if !search_open && intersects(&selected) {
+                        let a = range.start.max(selected.start) - range.start;
+                        let b = range.end.min(selected.end) - range.start;
+                        decorations.entry(key).or_default().push((a..b, selection));
                     }
                     BlockNode::Paragraph(paragraph.with_leaf_key(key))
                         .render_with_id(
@@ -462,70 +548,48 @@ impl RenderOnce for Surface {
                         .into_any_element()
                 }
                 Block::Quote(quote) => {
-                    let id = quote.id.clone();
-                    let click = self.quote_click.clone();
-                    let measure = quote_bounds.clone();
-                    let should_highlight = intersects(&selected);
-                    let body = quote
-                        .selection
-                        .text
-                        .lines()
-                        .take(2)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let button = Button::new(SharedString::from(format!("quote-card-{id}")))
-                        .ghost()
-                        .xsmall()
-                        .label(quote.short_title.clone())
-                        .accessibility_label(quote.title.clone())
-                        .disabled(!writable)
-                        .on_click(move |_, window, cx| {
-                            let bounds = measure.borrow().get(&key).copied();
-                            if let Some(bounds) = bounds {
-                                click(&id, bounds, window, cx);
-                            }
-                        });
-                    MeasureQuote {
-                        key,
-                        bounds: quote_bounds.clone(),
-                        child: div()
-                            .id(("composer-quote", index))
-                            .w_full()
-                            .min_w_0()
-                            .bg(if should_highlight {
-                                selection
-                            } else {
-                                quote_background
-                            })
-                            .rounded_md()
-                            .p_2()
-                            .text_xs()
-                            .child(button)
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .text_color(secondary_foreground)
-                                    .child(body),
-                            )
-                            .children(
-                                (!quote.comment.is_empty())
-                                    .then(|| div().truncate().child(quote.comment.clone())),
-                            )
-                            .into_any_element(),
-                    }
-                    .into_any_element()
+                    let selected = !search_open && intersects(&selected);
+                    let invalid = self.invalid_quotes.contains(&quote.id);
+                    let card = self.cards.update(cx, |cards, cx| {
+                        cards.card(&quote, selected, invalid, writable, window, cx)
+                    });
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .py_1()
+                        .child(MeasureQuote {
+                            key,
+                            bounds: quote_bounds.clone(),
+                            child: card,
+                        })
+                        .into_any_element()
                 }
             };
             ranges.push((key, range, is_quote));
             children.push(child);
         }
+        let placeholder = draft.is_empty().then(|| t(cx, "composer-placeholder"));
         let frame = Frame {
             child: Some(
                 div()
                     .w_full()
                     .min_w_0()
+                    .relative()
+                    .px(px(10.))
+                    .pt(px(10.))
                     .flex()
                     .flex_col()
+                    .children(placeholder.map(|label| {
+                        div()
+                            .absolute()
+                            .top(px(10.))
+                            .left(px(10.))
+                            .right(px(10.))
+                            .line_height(px(20.))
+                            .truncate()
+                            .text_color(secondary_foreground)
+                            .child(label)
+                    }))
                     .children(children)
                     .into_any_element(),
             ),
@@ -535,7 +599,8 @@ impl RenderOnce for Surface {
             quote_bounds,
             decorations,
             caret,
-            color: foreground,
+            caret_color,
+            underline: marked.map(|(range, text)| (range, text, foreground)),
         };
         let label = t(cx, "conversation-input");
         let field = div()
@@ -547,11 +612,12 @@ impl RenderOnce for Surface {
             .relative()
             .min_w_0()
             .w_full()
-            .min_h(px(42.))
-            .max_h(px(176.))
+            .min_h(px(50.))
+            .max_h(px(170.))
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .text_sm()
+            .line_height(px(20.))
             .text_color(foreground)
             .child(frame);
         let cut = !selected.is_empty() && writable;
@@ -584,7 +650,16 @@ impl RenderOnce for Surface {
             .min_w_0()
             .w_full()
             .children(panel)
-            .child(div().w_full().min_w_0().px_3().pt_2().child(context))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .relative()
+                    .rounded_t(cx.theme().radius_2xl() - px(1.))
+                    .overflow_hidden()
+                    .child(context)
+                    .child(gpui_kit::component::scroll::Scrollbar::vertical(&scroll)),
+            )
     }
 }
 
@@ -839,6 +914,125 @@ impl Editor {
                 caret.index
             };
             self.change_selection(Selection { anchor, caret }, window, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::home::{layout, panes::tests::setup_initialized};
+    use core::prelude::v1::test;
+    use gupi_conversation::quotes::{Origin, Selection as QuoteSelection};
+
+    #[gpui_kit::test]
+    fn draft_caret_snaps_at_atom_edges_and_keeps_wrap_affinity(cx: &mut TestAppContext) {
+        let plain_end = "你好 Latin!".len();
+        let mut draft = Draft::from("你好 Latin!\ncompare ");
+        let file_start = draft.editing_len();
+        draft.push(DraftNode::reference(&InlineToken::new(
+            "file:src/editor.rs",
+            "@src/editor.rs",
+        )));
+        let file_end = draft.editing_len();
+        draft.push(DraftNode::Text {
+            text: " with ".into(),
+        });
+        let skill_start = draft.editing_len();
+        draft.push(DraftNode::reference(&InlineToken::new(
+            "skill:review",
+            "/skill:review",
+        )));
+        let skill_end = draft.editing_len();
+        let quote_start = skill_end;
+        draft.push(DraftNode::quote(QuoteAttachment::new(
+            QuoteSelection::new(
+                Origin::Message {
+                    role: "assistant".into(),
+                },
+                "Snapshot".into(),
+            ),
+            "Assistant".into(),
+            "Assistant".into(),
+            "Comment: ".into(),
+        )));
+        let quote_end = draft.editing_len();
+        draft.push(DraftNode::Text {
+            text: "mixed 中文 text wraps here ".repeat(12),
+        });
+        let (home, visual) = setup_initialized(
+            cx,
+            layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                    home.state.update(cx, |state, _| {
+                        *state
+                            .sessions_for_test()
+                            .get_mut("empty")
+                            .unwrap()
+                            .state_for_test() = Some(
+                            serde_json::from_value(serde_json::json!({
+                                "sessionId": "caret-geometry",
+                                "isStreaming": false,
+                                "isCompacting": false,
+                            }))
+                            .unwrap(),
+                        );
+                    });
+                    home.sync(false, window, cx);
+                    home.input.update(cx, |editor, cx| {
+                        editor.replace_draft(draft, 0..0, window, cx);
+                    });
+                });
+            },
+        );
+        visual.simulate_resize(size(px(880.), px(760.)));
+        for scale in [1., 2.] {
+            visual.simulate_scale_factor_change(scale);
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                assert_eq!(window.scale_factor(), scale);
+                let editor = home.read(cx).input.read(cx);
+                let geometry = editor.geometry.borrow();
+                let positions = geometry.positions(&editor.value(cx));
+                let wrap = positions
+                    .windows(2)
+                    .find(|pair| {
+                        pair[0].0.index == pair[1].0.index && pair[0].1.top() > pair[1].1.top()
+                    })
+                    .expect("the draft wraps across two visual rows");
+                let mut carets = [
+                    plain_end,
+                    file_start,
+                    file_end,
+                    skill_start,
+                    skill_end,
+                    quote_start,
+                    quote_end,
+                ]
+                .map(Caret::new)
+                .to_vec();
+                carets.extend([wrap[0].0, wrap[1].0]);
+                for caret in carets {
+                    let (leaf, line_start) = geometry.caret_position(caret).unwrap();
+                    let painted = geometry
+                        .painted_caret(caret, window.scale_factor())
+                        .unwrap();
+                    let x = f32::from(painted.left()) * scale;
+                    assert_eq!(x.fract(), 0., "{caret:?} at {scale}x");
+                    assert!((painted.left() - line_start.x).abs() <= px(0.5 / scale));
+                    assert!(painted.size.width * scale >= px(1.));
+                    assert_eq!(painted.size.height, leaf.caret_height());
+                    let leading = painted.top() - line_start.y;
+                    let trailing = line_start.y + leaf.line_height() - painted.bottom();
+                    assert!(
+                        (leading - trailing).abs() < px(0.001),
+                        "{caret:?} at {scale}x"
+                    );
+                }
+            });
         }
     }
 }

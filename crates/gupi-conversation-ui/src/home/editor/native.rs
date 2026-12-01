@@ -110,6 +110,7 @@ impl EntityInputHandler for Editor {
         }
         if text.is_empty() && self.is_composing() {
             self.cancel_composition(cx);
+            self.reset_caret(true, window, cx);
             window.notify_text_input_changed(&self.focus);
             return;
         }

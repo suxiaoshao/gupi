@@ -18,6 +18,9 @@ fn run() -> std::io::Result<()> {
     use std::process::Command;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::OpenProcess;
     use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
@@ -25,6 +28,9 @@ fn run() -> std::io::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR;
     use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
     use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     let mut input = std::io::stdin().lock();
     let mut line = String::new();
     input.read_line(&mut line)?;
@@ -63,9 +69,7 @@ fn run() -> std::io::Result<()> {
         if length == 0 || length as usize >= system.len() {
             return Err(std::io::Error::last_os_error());
         }
-        let installer =
-            std::path::PathBuf::from(String::from_utf16_lossy(&system[..length as usize]))
-                .join("msiexec.exe");
+        let system = std::path::PathBuf::from(String::from_utf16_lossy(&system[..length as usize]));
         // MSI owns elevation and rollback. The helper stays unelevated and relaunches
         // the installed app itself, including the old version after cancellation.
         // MSI parses properties itself: quote the value, not the whole assignment.
@@ -77,15 +81,24 @@ fn run() -> std::io::Result<()> {
                 .ok_or_else(|| std::io::Error::other("missing install directory"))?,
         );
         destination.push("\"");
-        Command::new(installer)
-            .arg("/i")
-            .arg(&plan.installer)
-            .raw_arg(destination)
-            .args(["/passive", "/norestart", "/L*v"])
-            .arg(&plan.log)
-            .status()
+        plan.with_verified_installer(|installer| {
+            Command::new(system.join("msiexec.exe"))
+                .current_dir(&system)
+                .arg("/i")
+                .arg(installer)
+                .raw_arg(destination)
+                .args(["/passive", "/norestart", "/L*v"])
+                .arg(&plan.log)
+                .status()
+        })
     })();
     let success = matches!(status.as_ref().ok().and_then(|s| s.code()), Some(0 | 3010));
+    if let Err(error) = &status {
+        log_failure(
+            &plan.log,
+            format_args!("Gupi installer was not completed: {error}"),
+        );
+    }
     let _ = std::fs::remove_file(&plan.installer);
     let relaunched = Command::new(&plan.executable)
         .arg(plan::CLEANUP_ARGUMENT)
@@ -94,11 +107,7 @@ fn run() -> std::io::Result<()> {
         .spawn();
     if !success || relaunched.is_err() {
         if let Err(error) = &relaunched {
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&plan.log)
-                .and_then(|mut log| writeln!(log, "Gupi relaunch failed: {error}"));
+            log_failure(&plan.log, format_args!("Gupi relaunch failed: {error}"));
         }
         let text: Vec<_> = std::ffi::OsStr::new(&plan.failure_message)
             .encode_wide()
@@ -116,4 +125,14 @@ fn run() -> std::io::Result<()> {
     }
     relaunched?;
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn log_failure(path: &std::path::Path, message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut log| writeln!(log, "{message}"));
 }

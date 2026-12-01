@@ -1,6 +1,9 @@
 mod installation;
 use super::Event;
+use super::appcast::download_signature;
+use super::locked_file::{stage_helper, stage_installer};
 use super::plan::InstallPlan;
+use crate::releases::Release;
 use installation::installed_culture;
 use std::ffi::CString;
 use std::ffi::OsString;
@@ -53,7 +56,8 @@ extern "C" fn installer(path: *const u16) -> i32 {
             .prefix("gupi-update-")
             .tempdir()
             .map_err(|e| e.to_string())?;
-        std::fs::copy(path, directory.path().join("update.msi")).map_err(|e| e.to_string())?;
+        stage_installer(&path, &directory.path().join("update.msi"))
+            .map_err(|error| error.to_string())?;
         EVENTS
             .get()
             .ok_or("updater stopped")?
@@ -66,6 +70,13 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
+pub(super) fn update_public_key() -> Result<&'static str, &'static str> {
+    option_env!("GUPI_UPDATE_PUBLIC_KEY")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or("update signing key is not configured")
+}
+
 pub struct Driver {
     library: libloading::Library,
     culture: String,
@@ -75,10 +86,7 @@ impl Driver {
         if !cfg!(feature = "bundled") {
             return Err("source build".into());
         }
-        let key = option_env!("GUPI_UPDATE_PUBLIC_KEY")
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
-            .ok_or("update signing key is not configured")?;
+        let key = update_public_key()?;
         let culture =
             installed_culture().ok_or("Gupi is not running from a recognized MSI installation")?;
         let dll = std::env::current_exe()
@@ -150,6 +158,9 @@ impl Driver {
     pub fn feed_name(&self) -> String {
         format!("appcast-windows-{}.xml", self.culture)
     }
+    pub fn culture(&self) -> &str {
+        &self.culture
+    }
     pub fn show(&self) {
         if let Ok(show) =
             unsafe { self.symbol::<unsafe extern "C" fn()>(b"win_sparkle_check_update_with_ui\0") }
@@ -202,22 +213,30 @@ impl PreparedInstall {
 }
 pub async fn prepare_install(
     directory: tempfile::TempDir,
+    release: Release,
+    culture: String,
     failure_message: String,
     log: std::path::PathBuf,
 ) -> Result<PreparedInstall, String> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let helper = directory.path().join("gupi-update-helper.exe");
-    tokio::fs::copy(executable.with_file_name("gupi-update-helper.exe"), &helper)
+    let signature = download_signature(&release, &culture)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| format!("retrieve update signature: {error}"))?;
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let source = executable.with_file_name("gupi-update-helper.exe");
+    let destination = directory.path().join("gupi-update-helper.exe");
+    let helper = tokio::task::spawn_blocking(move || stage_helper(&source, &destination))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|error| format!("stage update helper: {error}"))?;
     let plan = InstallPlan {
         parent: std::process::id(),
         executable,
         installer: directory.path().join("update.msi"),
         log,
         failure_message,
+        signature,
     };
-    let mut child = tokio::process::Command::new(helper)
+    let mut child = tokio::process::Command::new(&helper.path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -228,23 +247,34 @@ pub async fn prepare_install(
         child: Some(child),
         directory: Some(directory),
     };
-    let mut bytes = serde_json::to_vec(&plan).map_err(|e| e.to_string())?;
-    bytes.push(b'\n');
-    prepared
-        .input
-        .write_all(&bytes)
+    let ready = async {
+        let mut bytes = serde_json::to_vec(&plan).map_err(|e| e.to_string())?;
+        bytes.push(b'\n');
+        prepared
+            .input
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut ready = String::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            output.read_line(&mut ready),
+        )
         .await
+        .map_err(|_| "update helper timed out".to_owned())?
         .map_err(|e| e.to_string())?;
-    let mut ready = String::new();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        output.read_line(&mut ready),
-    )
-    .await
-    .map_err(|_| "update helper timed out")?
-    .map_err(|e| e.to_string())?;
-    if ready.trim() != "ready" {
-        return Err("update helper did not acknowledge preparation".into());
+        if ready.trim() != "ready" {
+            return Err("update helper did not acknowledge preparation".to_owned());
+        }
+        Ok(())
+    }
+    .await;
+    drop(helper);
+    if let Err(error) = ready {
+        if let Some(mut child) = prepared.child.take() {
+            let _ = child.kill().await;
+        }
+        return Err(error);
     }
     Ok(prepared)
 }

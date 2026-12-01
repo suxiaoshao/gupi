@@ -390,11 +390,9 @@ mod tests {
         cx.update(|window, cx| {
             let input = home.read(cx).input.clone();
             let token = gupi_resources::composer_resources::file_token(&file, false);
-            let range = 0..token.text().len();
+            let range = 0..'\u{fffc}'.len_utf8();
             input.update(cx, |input, cx| {
-                input
-                    .replace_range_with_token(0..0, token, window, cx)
-                    .unwrap();
+                input.insert_token(0..0, token, window, cx);
             });
             window.render_frame(cx);
             let bounds = input.read(cx).range_to_bounds(&range).unwrap();

@@ -1,211 +1,111 @@
-//! Shared input surface. Callers own draft state and business actions.
-use gpui_kit::component::h_flex;
-use gpui_kit::component::input::InputGroup;
-use gpui_kit::component::input::InputGroupAddon;
-use gpui_kit::component::input::InputGroupAddonAlignment;
-use gpui_kit::component::input::Textarea;
+//! Layout for the conversation's rich composer.
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::{ActiveTheme, h_flex, separator::Separator, v_flex};
 use gpui_kit::*;
+use std::{cell::Cell, rc::Rc};
 
-pub struct Composer {
-    id: ElementId,
-    input: Textarea,
-    picker: AnyElement,
-    leading: Vec<AnyElement>,
-    actions: Option<AnyElement>,
-    attachments: Option<AnyElement>,
+pub(crate) struct Composer {
+    pub input: AnyElement,
+    pub picker: AnyElement,
+    pub add: AnyElement,
+    pub usage: Option<AnyElement>,
+    pub context: Option<AnyElement>,
+    pub actions: AnyElement,
+    pub attachments: Option<AnyElement>,
+    pub editing_comment: bool,
 }
 
 impl Composer {
-    pub fn new(id: impl Into<ElementId>, input: Textarea, picker: impl IntoElement) -> Self {
-        Self {
-            id: id.into(),
-            input,
-            picker: picker.into_any_element(),
-            leading: vec![],
-            actions: None,
-            attachments: None,
-        }
-    }
-
-    pub fn leading(mut self, element: impl IntoElement) -> Self {
-        self.leading.push(element.into_any_element());
-        self
-    }
-
-    pub fn actions(mut self, element: impl IntoElement) -> Self {
-        self.actions = Some(element.into_any_element());
-        self
-    }
-
-    pub fn attachments(mut self, element: impl IntoElement) -> Self {
-        self.attachments = Some(element.into_any_element());
-        self
-    }
-
-    pub fn build(self) -> InputGroup {
-        let mut group = InputGroup::new(self.id).input(self.input);
-        if let Some(attachments) = self.attachments {
-            group = group.addon(
-                InputGroupAddon::new("attachments")
-                    .align(InputGroupAddonAlignment::BlockStart)
-                    .child(attachments),
-            );
-        }
-        group.addon(
-            InputGroupAddon::new("footer")
-                .align(InputGroupAddonAlignment::BlockEnd)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(self.leading)
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w(px(300.))
-                                .justify_end()
-                                .items_center()
-                                .gap_2()
-                                .child(div().min_w_0().max_w(px(340.)).child(self.picker))
-                                .children(self.actions),
-                        ),
+    pub(crate) fn build(
+        self,
+        focus: &FocusHandle,
+        bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+        invalid: bool,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let focused = !self.editing_comment
+            && window.is_window_active()
+            && focus.contains_focused(window, cx);
+        let (border, ring) = if invalid {
+            (
+                theme.danger,
+                Some(
+                    theme
+                        .danger
+                        .opacity(if theme.is_dark() { 0.4 } else { 0.2 }),
                 ),
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Composer;
-    use gpui_kit::AppContext;
-    use gpui_kit::ClipboardItem;
-    use gpui_kit::Context;
-    use gpui_kit::Entity;
-    use gpui_kit::Focusable;
-    use gpui_kit::InteractiveElement;
-    use gpui_kit::IntoElement;
-    use gpui_kit::Modifiers;
-    use gpui_kit::Render;
-    use gpui_kit::TestAppContext;
-    use gpui_kit::Window;
-    use gpui_kit::component::Root;
-    use gpui_kit::component::button::Button;
-    use gpui_kit::component::input::Textarea;
-    use gpui_kit::component::input::TextareaState;
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    struct Fixture {
-        input: Entity<TextareaState>,
-        clicks: Rc<Cell<usize>>,
-        file_pastes: Rc<Cell<usize>>,
-        readonly: bool,
-        disabled: bool,
-    }
-    impl Render for Fixture {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let clicks = self.clicks.clone();
-            let file_pastes = self.file_pastes.clone();
-            Composer::new(
-                "fixture",
-                Textarea::new(&self.input).on_paste(move |item, _, _| {
-                    if item
-                        .entries()
-                        .iter()
-                        .any(|entry| matches!(entry, gpui_kit::ClipboardEntry::ExternalPaths(_)))
-                    {
-                        file_pastes.set(file_pastes.get() + 1);
-                        true
-                    } else {
-                        false
-                    }
-                }),
-                Button::new("model")
-                    .label("Model")
-                    .debug_selector(|| "model".into())
-                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
             )
-            .build()
-            .readonly(self.readonly)
-            .disabled(self.disabled)
-        }
-    }
-
-    #[gpui_kit::test]
-    fn readonly_composer_preserves_actions_and_editable_paste_runs_once(cx: &mut TestAppContext) {
-        exercise_composer(cx);
-    }
-
-    fn exercise_composer(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let mut fixture = None;
-        let (_, visual) = cx.add_window_view(|window, cx| {
-            let input = cx.new(|cx| TextareaState::new(window, cx).default_value("draft"));
-            let view = cx.new(|_| Fixture {
-                input,
-                clicks: Rc::new(Cell::new(0)),
-                file_pastes: Rc::new(Cell::new(0)),
-                readonly: true,
-                disabled: false,
-            });
-            fixture = Some(view.clone());
-            Root::new(view, window, cx)
-        });
-        let fixture = fixture.unwrap();
-        visual.run_until_parked();
-        let bounds = visual.debug_bounds("model").unwrap();
-        visual.simulate_click(bounds.center(), Modifiers::default());
-        visual.update(|window, cx| {
-            assert_eq!(fixture.read(cx).clicks.get(), 1);
-            fixture.read(cx).input.focus_handle(cx).focus(window, cx);
-            cx.write_to_clipboard(ClipboardItem::new_string(" appended".into()));
-        });
-        visual.dispatch_action(gpui_kit::component::input::Paste);
-        visual.simulate_input("blocked");
-        visual.update(|_, cx| {
-            assert_eq!(fixture.read(cx).input.read(cx).value(), "draft");
-            fixture.update(cx, |view, cx| {
-                view.readonly = false;
-                cx.notify();
-            });
-        });
-        visual.run_until_parked();
-        visual.update(|_, cx| {
-            cx.write_to_clipboard(
-                gpui_kit::ClipboardEntry::ExternalPaths(gpui_kit::ExternalPaths(
-                    [std::path::PathBuf::from("/tmp/fixture.txt")]
-                        .into_iter()
-                        .collect(),
-                ))
-                .into(),
+        } else if focused {
+            (theme.ring, Some(theme.ring.opacity(0.5)))
+        } else {
+            (theme.input, None)
+        };
+        let background = if theme.is_dark() {
+            theme.input.opacity(0.3)
+        } else {
+            theme.transparent
+        };
+        let ring_width = window.rem_size() * 0.1875;
+        div()
+            .w_full()
+            .min_w_0()
+            .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
+            .child(
+                v_flex()
+                    .id("conversation-composer")
+                    .test_support()
+                    .track_focus(focus)
+                    .w_full()
+                    .min_w_0()
+                    .bg(background)
+                    .border_1()
+                    .border_color(border)
+                    .rounded(theme.radius_2xl())
+                    .relative()
+                    .children(ring.filter(|_| theme.focus_ring).map(|color| {
+                        div()
+                            .absolute()
+                            .inset(-(ring_width + px(1.)))
+                            .rounded(theme.radius_2xl() + ring_width)
+                            .border(ring_width)
+                            .border_color(color)
+                    }))
+                    .children(
+                        self.attachments
+                            .map(|attachments| div().px(rems(0.625)).pt_2().child(attachments)),
+                    )
+                    .child(self.input)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px(rems(0.625))
+                            .pt_2()
+                            .pb(rems(0.625))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(self.add)
+                                    .child(div().min_w_0().max_w(rems(16.)).child(self.picker)),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_2()
+                                    .children(self.usage)
+                                    .children(self.context)
+                                    .child(div().h_4().child(Separator::vertical()))
+                                    .child(self.actions),
+                            ),
+                    ),
             )
-        });
-        visual.dispatch_action(gpui_kit::component::input::Paste);
-        visual.update(|_, cx| {
-            assert_eq!(fixture.read(cx).file_pastes.get(), 1);
-            assert_eq!(
-                fixture.read(cx).input.read(cx).value(),
-                "draft",
-                "handled attachment must not also insert a path"
-            );
-            cx.write_to_clipboard(ClipboardItem::new_string(" appended".into()));
-        });
-        visual.dispatch_action(gpui_kit::component::input::MoveToEnd);
-        visual.dispatch_action(gpui_kit::component::input::Paste);
-        visual.run_until_parked();
-        visual.update(|_, cx| {
-            assert_eq!(fixture.read(cx).input.read(cx).value(), "draft appended");
-            fixture.update(cx, |view, cx| {
-                view.disabled = true;
-                cx.notify();
-            });
-        });
-        visual.run_until_parked();
-        let bounds = visual.debug_bounds("model").unwrap();
-        visual.simulate_click(bounds.center(), Modifiers::default());
-        visual.update(|_, cx| assert_eq!(fixture.read(cx).clicks.get(), 1));
     }
 }

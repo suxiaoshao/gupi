@@ -61,7 +61,7 @@ impl ConversationState {
     }
 }
 
-fn restored_content(queue: protocol::ClearedQueue, current: &InputContent) -> Option<InputContent> {
+fn restored_content(queue: protocol::ClearedQueue, current: &Draft) -> Option<Draft> {
     let queued = queue
         .steering
         .into_iter()
@@ -71,22 +71,13 @@ fn restored_content(queue: protocol::ClearedQueue, current: &InputContent) -> Op
     if queued.trim().is_empty() {
         return None;
     }
-    Some(if current.text().trim().is_empty() {
-        queued.into()
-    } else {
-        let offset = queued.len() + 2;
-        let mut content = InputContent::new(format!("{queued}\n\n{}", current.text()));
-        for span in current.tokens() {
-            let range = span.range();
-            content = content
-                .with_token(
-                    range.start + offset..range.end + offset,
-                    span.token().clone(),
-                )
-                .expect("prefixing text preserves existing token boundaries");
-        }
-        content
-    })
+    let mut restored = Draft::from_recorded(&queued);
+    if !current.markdown().trim().is_empty() {
+        let separator = Draft::from("\n\n");
+        restored.append(separator);
+        restored.append(current.clone());
+    }
+    Some(restored)
 }
 
 #[cfg(test)]
@@ -119,12 +110,15 @@ mod tests {
             .unwrap();
         let queue = serde_json::from_value(serde_json::json!({"steering":["first"],"followUp":[]}))
             .unwrap();
-        let result = restored_content(queue, &current).unwrap();
+        let result = restored_content(queue, &current.clone().into()).unwrap();
         assert_eq!(
-            result.text().as_ref(),
+            result.command_content().text().as_ref(),
             "first\n\nreview @/tmp/report.md next"
         );
-        assert_eq!(result.tokens()[0].range().start, 14);
-        assert_eq!(result.tokens()[0].token(), current.tokens()[0].token());
+        assert_eq!(result.command_content().tokens()[0].range().start, 14);
+        assert_eq!(
+            result.command_content().tokens()[0].token(),
+            current.tokens()[0].token()
+        );
     }
 }

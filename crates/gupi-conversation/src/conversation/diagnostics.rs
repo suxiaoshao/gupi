@@ -113,7 +113,7 @@ mod tests {
                 session.reject_submission("input_submit", category, display.clone(), cx);
                 assert!(matches!(session.error,
                     Some(SessionError::Runtime(ref text)) if text == &display));
-                assert_eq!(session.draft.text(), "unsent draft");
+                assert_eq!(session.draft.command_content().text(), "unsent draft");
                 assert!(!session.submitting());
                 assert_eq!(result.try_recv(), Ok(false));
                 session.state = Some(

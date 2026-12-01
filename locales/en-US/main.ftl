@@ -147,6 +147,7 @@ conversation-interrupted = Run stopped; existing content is preserved.
 conversation-no = No
 conversation-submit = Submit
 conversation-input = Write a message
+composer-placeholder = Message — / for commands, @ for files
 conversation-model = Model
 conversation-load-options = Connect to Pi to load models
 conversation-thinking = Thinking level
@@ -640,6 +641,10 @@ conversation-find-placeholder = Find in conversation
 conversation-find-count = { $current } of { $total }
 conversation-find-previous = Previous match (Shift+Enter)
 conversation-find-next = Next match (Enter)
+composer-find = Find in draft
+composer-match-case = Match case
+composer-replace = Replace
+composer-replace-all = Replace all
 conversation-find-close = Close find (Esc)
 
 # Composer resources
@@ -1420,6 +1425,8 @@ quote-disabled-menu =
     }
 
 quote-action = Quote
+quote-line-count = { $lines } lines
+quote-more-lines = … { $lines } more lines
 quote-comment-placeholder = Add a comment (optional)…
 quote-comment-prefix = { "Comment: " }
 quote-message-short =
@@ -1433,6 +1440,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] modified side
     } · { $start }–{ $end } lines
 quote-command-unavailable = This command does not support quotes yet. Rewrite it as a normal message, or remove the quotes before sending.
+quote-invalid-boundary = Move the quote outside the surrounding code block, comment, or other Markdown block before sending.
 
 quote-count =
     { $count ->

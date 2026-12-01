@@ -1,5 +1,6 @@
 use super::*;
 use crate::command_palette::CommandPalette;
+use gupi_conversation::draft::DraftNode;
 
 #[derive(Default)]
 pub(super) struct Completion {
@@ -13,7 +14,7 @@ pub(super) struct Completion {
 pub(crate) struct FileInsertion {
     key: String,
     binding: u64,
-    content: gpui_kit::component::input::InputContent,
+    content: gupi_conversation::draft::Draft,
     range: std::ops::Range<usize>,
 }
 impl Completion {
@@ -51,16 +52,25 @@ impl HomeView {
         if !session.can_edit_draft() {
             return;
         }
-        let text = self.input.read(cx).value();
-        let mut range = gupi_resources::composer_resources::replacement(
-            &text,
-            from_composer,
-            session
-                .commands()
-                .data()
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        );
+        let input = self.input.read(cx);
+        let text = input.value(cx);
+        let leading = input.document(cx).and_then(|draft| draft.nodes().first());
+        let mut range = match leading {
+            Some(node @ DraftNode::Reference { id, .. })
+                if matches!(id.split_once(':'), Some(("skill" | "prompt", _))) =>
+            {
+                0..node.editing_len()
+            }
+            _ => gupi_resources::composer_resources::replacement(
+                &text,
+                from_composer,
+                session
+                    .commands()
+                    .data()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            ),
+        };
         // Pi's delimiter belongs to this one insertion transaction. Reuse an
         // existing space instead of adding a separate edit/undo step.
         if text
@@ -69,20 +79,56 @@ impl HomeView {
         {
             range.end += 1;
         }
-        let end = range.start + token.text().len();
         // Dismissal precedes the Change event from this user edit.
         self.slash.leading_slash = true;
         self.slash.dismissed = true;
         self.input.update(cx, |input, cx| {
-            if input
-                .replace_range_with_token(range, token, window, cx)
-                .is_ok()
-            {
-                input.set_selected_range(end..end, cx);
-                input.focus(window, cx);
-            }
+            input.insert_token(range, token, window, cx);
+            input.focus(window, cx);
         });
     }
+    pub(super) fn render_completion(&self, cx: &App) -> Option<AnyElement> {
+        let panel = self.command_panel.as_ref()?;
+        let index = panel.read(cx).trigger_index()?;
+        let input = self.input.clone();
+        let panel = panel.clone();
+        Some(
+            canvas(
+                move |_, window, cx| {
+                    let input = input.read(cx);
+                    let frame = input.frame_bounds.get()?;
+                    let trigger = input
+                        .anchor_at(index)
+                        .map_or(frame.left(), |bounds| bounds.left());
+                    let width = (window.rem_size() * 28.).min(frame.size.width);
+                    let x = trigger.clamp(frame.left(), frame.right() - width);
+                    let y = frame.top() - window.rem_size() * 0.25;
+                    let mut popup = anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .position(point(x, y))
+                        .snap_to_window()
+                        .child(div().w(width).child(panel))
+                        .into_any_element();
+                    popup.layout_as_root(
+                        size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
+                        window,
+                        cx,
+                    );
+                    popup.prepaint_at(point(x, y), window, cx);
+                    Some(popup)
+                },
+                |_, popup, window, cx| {
+                    if let Some(mut popup) = popup {
+                        popup.paint(window, cx);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn open_slash_if_needed(
         &mut self,
         text: &str,
@@ -90,12 +136,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         let input = self.input.read(cx);
-        let query = file_query(text, input.cursor()).filter(|range| {
-            !input
-                .tokens()
-                .iter()
-                .any(|token| token.range().start < range.end && token.range().end > range.start)
-        });
+        let query = file_query(text, input.cursor());
         if query.is_none() {
             self.slash.file_dismissed = false;
         }
@@ -108,13 +149,6 @@ impl HomeView {
             return;
         }
         if self.slash.changed(text)
-            && !self
-                .input
-                .read(cx)
-                .content()
-                .tokens()
-                .iter()
-                .any(|token| token.range().start == 0)
             && self.input.read(cx).focus_handle(cx).is_focused(window)
             && !(window.has_active_dialog(cx) || self.has_image_preview(cx))
             && self.command_input_allowed(cx)
@@ -150,7 +184,7 @@ impl HomeView {
     pub fn commands_closed(&mut self, from_composer: bool, cx: &mut Context<Self>) {
         self.command_panel = None;
         if from_composer {
-            self.slash.leading_slash = self.input.read(cx).value().starts_with('/');
+            self.slash.leading_slash = self.input.read(cx).value(cx).starts_with('/');
             self.slash.dismissed = self.slash.leading_slash;
         }
         self.slash.file_dismissed = true;
@@ -159,7 +193,7 @@ impl HomeView {
     pub fn close_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = self.command_panel.take() {
             let from_composer = panel.read(cx).opened_from_composer();
-            window.close_dialog(cx);
+            panel.update(cx, |panel, cx| panel.dismiss(window, cx));
             self.commands_closed(from_composer, cx);
         }
     }
@@ -183,12 +217,13 @@ impl HomeView {
             Some((cx.weak_entity(), self.state.clone())),
             from_composer,
             if from_composer {
-                self.input.read(cx).value().to_string()
+                self.input.read(cx).value(cx).to_string()
             } else {
                 String::new()
             },
             insertion,
             Some(quote),
+            from_composer.then_some(0),
             window,
             cx,
         ));
@@ -209,13 +244,19 @@ impl HomeView {
         if !session.can_edit_draft() || !session.pending_ui().is_empty() {
             return;
         }
+        let anchor = range.as_ref().map(|range| range.start);
         let insertion = self.capture_file_insertion(range, cx);
         let query = insertion
             .as_ref()
-            .and_then(|insertion| insertion.content.text().get(insertion.range.clone()))
+            .and_then(|insertion| {
+                insertion
+                    .content
+                    .editing_text()
+                    .get(insertion.range.clone())
+                    .map(ToOwned::to_owned)
+            })
             .filter(|text| text.starts_with('@'))
-            .unwrap_or("@")
-            .to_owned();
+            .unwrap_or_else(|| "@".into());
         self.slash.file_dismissed = true;
         let quote = self.capture_quote(window, cx);
         self.command_panel = Some(CommandPalette::open_with_context(
@@ -224,6 +265,7 @@ impl HomeView {
             query,
             insertion,
             Some(quote),
+            anchor,
             window,
             cx,
         ));
@@ -239,8 +281,8 @@ impl HomeView {
         let session = state.current()?;
         let input = self.input.read(cx);
         let range = range.unwrap_or_else(|| input.selected_range());
-        let content = input.content();
-        content.text().get(range.clone())?;
+        let content = input.document(cx)?.clone();
+        input.value(cx).get(range.clone())?;
         Some(FileInsertion {
             key: key.clone(),
             binding: session.binding(),
@@ -261,7 +303,7 @@ impl HomeView {
             || !state
                 .current()
                 .is_some_and(|session| session.binding() == insertion.binding)
-            || self.input.read(cx).content() != insertion.content
+            || self.input.read(cx).document(cx) != Some(&insertion.content)
         {
             return;
         }
@@ -283,7 +325,7 @@ impl HomeView {
         {
             return;
         }
-        let text = self.input.read(cx).value();
+        let text = self.input.read(cx).value(cx);
         let leading_space = range.start > 0 && !text[..range.start].ends_with(char::is_whitespace);
         if text[range.end..].starts_with(' ') {
             range.end += 1;
@@ -291,16 +333,7 @@ impl HomeView {
         let token = gupi_resources::composer_resources::file_token(path, leading_space);
         self.slash.file_dismissed = true;
         self.input.update(cx, |input, cx| {
-            // Paths containing line breaks cannot be atomic tokens. Preserve
-            // their exact reference as editable text instead of losing the file.
-            match input.replace_range_with_token(range.clone(), token.clone(), window, cx) {
-                Ok(()) => {}
-                Err(gpui_kit::component::input::InlineTokenError::InvalidToken) => {
-                    input.set_selected_range(range, cx);
-                    input.replace(token.text(), window, cx);
-                }
-                Err(_) => return,
-            }
+            input.insert_token(range, token, window, cx);
             input.focus(window, cx);
         });
     }
@@ -338,6 +371,7 @@ fn file_query(text: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
 
 fn reference_boundary(c: char) -> bool {
     c.is_whitespace()
+        || c == '\u{fffc}'
         || matches!(
             c,
             '，' | '。'
@@ -403,6 +437,82 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn selecting_a_resource_replaces_the_leading_resource_in_one_edit(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::*;
+        use crate::home::panes::tests::setup_initialized;
+        use gupi_conversation::draft::{Draft, DraftNode};
+        use pi_rpc::protocol::SlashCommand;
+
+        let command = |name: &str, source: &str| SlashCommand {
+            name: name.into(),
+            description: None,
+            source: source.into(),
+            source_info: serde_json::Value::Null,
+            extra: Default::default(),
+        };
+        let (home, visual) = setup_initialized(
+            cx,
+            layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                    home.state.update(cx, |state, _| {
+                        *state
+                            .sessions_for_test()
+                            .get_mut("empty")
+                            .unwrap()
+                            .state_for_test() = Some(
+                            serde_json::from_value(serde_json::json!({
+                                "sessionId": "resource-replacement",
+                                "isStreaming": false,
+                                "isCompacting": false,
+                            }))
+                            .unwrap(),
+                        );
+                    });
+                    home.sync(false, window, cx);
+                });
+            },
+        );
+        for (source, separator, arguments) in [("skill", true, "参数"), ("prompt", false, " 参数")]
+        {
+            let mut draft = Draft::default();
+            let old = gupi_resources::composer_resources::token(&command("old", source), separator)
+                .unwrap();
+            draft.push(DraftNode::reference(&old));
+            draft.push(DraftNode::Text {
+                text: arguments.into(),
+            });
+            visual.update(|window, cx| {
+                home.update(cx, |home, cx| {
+                    home.input.update(cx, |input, cx| {
+                        input.set_value(draft, window, cx);
+                        input.focus(window, cx);
+                    });
+                    home.select_resource(command("new", "prompt"), false, window, cx);
+                });
+            });
+            let prompt = |visual: &mut VisualTestContext| {
+                visual.update(|_, cx| {
+                    home.read(cx)
+                        .state
+                        .read(cx)
+                        .current()
+                        .unwrap()
+                        .draft()
+                        .text()
+                        .to_owned()
+                })
+            };
+            assert_eq!(prompt(visual), "/new 参数");
+            visual.dispatch_action(gpui_kit::component::input::Undo);
+            assert_eq!(prompt(visual), "/old 参数");
+        }
+    }
+
+    #[gpui_kit::test]
     fn file_palette_directory_tab_accept_escape_and_stale_range(cx: &mut gpui_kit::TestAppContext) {
         use super::*;
         use gpui_kit::component::Root;
@@ -451,7 +561,7 @@ mod tests {
                 home.slash.file_dismissed = true;
                 home.input.update(cx, |input, cx| {
                     input.set_value(original, window, cx);
-                    input.set_selected_range(9..9, cx);
+                    input.set_selected_range(9..9, window, cx);
                     input.focus(window, cx);
                 });
                 home.open_files(Some(4..10), window, cx);
@@ -486,7 +596,7 @@ mod tests {
         visual.simulate_keystrokes("tab");
         visual.update(|_, cx| {
             assert!(home.read(cx).command_panel.is_some());
-            assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original);
+            assert_eq!(home.read(cx).input.read(cx).value(cx), original);
         });
         settle(&home, visual);
         visual.update(|window, cx| {
@@ -503,13 +613,22 @@ mod tests {
             let home = home.read(cx);
             assert!(home.command_panel.is_none());
             let input = home.input.read(cx);
-            assert_eq!(input.content().tokens().len(), 1);
-            assert!(input.value().starts_with("see "));
-            assert!(input.value().ends_with(" suffix"));
+            assert_eq!(
+                input
+                    .document(cx)
+                    .unwrap()
+                    .nodes()
+                    .iter()
+                    .filter_map(gupi_conversation::draft::DraftNode::token)
+                    .count(),
+                1
+            );
+            assert!(input.value(cx).starts_with("see "));
+            assert!(input.document(cx).unwrap().markdown().ends_with(" suffix"));
             assert!(input.focus_handle(cx).is_focused(window));
         });
         visual.dispatch_action(gpui_kit::component::input::Undo);
-        visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original));
+        visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value(cx), original));
         visual.update(|window, cx| {
             home.update(cx, |home, cx| home.open_files(Some(4..10), window, cx))
         });
@@ -518,7 +637,7 @@ mod tests {
         visual.update(|window, cx| {
             let home = home.read(cx);
             assert!(home.command_panel.is_none());
-            assert_eq!(home.input.read(cx).value().as_ref(), original);
+            assert_eq!(home.input.read(cx).value(cx), original);
             assert!(home.input.read(cx).focus_handle(cx).is_focused(window));
         });
         // The previous cancelled picker cannot lend its range to either
@@ -527,7 +646,7 @@ mod tests {
             visual.update(|window, cx| {
                 home.update(cx, |home, cx| {
                     home.input
-                        .update(cx, |input, cx| input.set_selected_range(0..0, cx));
+                        .update(cx, |input, cx| input.set_selected_range(0..0, window, cx));
                     home.open_commands(from_composer, window, cx);
                 })
             });
@@ -543,7 +662,7 @@ mod tests {
             if !from_composer {
                 visual.update(|_, cx| {
                     assert!(home.read(cx).command_panel.is_some());
-                    assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original);
+                    assert_eq!(home.read(cx).input.read(cx).value(cx), original);
                 });
                 settle(&home, visual);
                 visual.update(|window, _| {
@@ -555,16 +674,13 @@ mod tests {
             }
             visual.update(|_, cx| {
                 let home = home.read(cx);
-                let content = home.input.read(cx).content();
+                let content = home.input.read(cx).document(cx).unwrap().clone();
                 assert!(home.command_panel.is_none());
-                assert_eq!(content.tokens().len(), 1);
-                assert_eq!(content.tokens()[0].range().start, 0);
-                assert!(content.text().ends_with(original));
+                assert!(content.nodes()[0].token().is_some());
+                assert!(content.markdown().ends_with(original));
             });
             visual.dispatch_action(gpui_kit::component::input::Undo);
-            visual.update(|_, cx| {
-                assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original)
-            });
+            visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value(cx), original));
         }
         // A changed source range must not fall back to replacing the new selection.
         visual.update(|window, cx| {
@@ -575,17 +691,17 @@ mod tests {
                     input.set_value("new @\"src\" suffix", window, cx)
                 });
                 home.select_file(file.clone(), insertion, window, cx);
-                assert_eq!(home.input.read(cx).value().as_ref(), "new @\"src\" suffix");
+                assert_eq!(home.input.read(cx).value(cx), "new @\"src\" suffix");
                 home.close_commands(window, cx);
                 home.input
-                    .update(cx, |input, cx| input.set_selected_range(0..0, cx));
+                    .update(cx, |input, cx| input.set_selected_range(0..0, window, cx));
                 let empty = home.capture_file_insertion(None, cx).unwrap();
                 home.open_files(None, window, cx);
                 home.input.update(cx, |input, cx| {
                     input.set_value("replacement draft", window, cx)
                 });
                 home.select_file(file, empty, window, cx);
-                assert_eq!(home.input.read(cx).value().as_ref(), "replacement draft");
+                assert_eq!(home.input.read(cx).value(cx), "replacement draft");
                 home.close_commands(window, cx);
             })
         });

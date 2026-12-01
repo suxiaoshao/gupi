@@ -147,6 +147,7 @@ conversation-interrupted = 本次執行已停止；已保留現有內容。
 conversation-no = 否
 conversation-submit = 提交
 conversation-input = 輸入消息
+composer-placeholder = 輸入訊息，/ 使用指令，@ 新增檔案
 conversation-model = 模型
 conversation-load-options = 連接 Pi 以加載可用模型
 conversation-thinking = 思考等級
@@ -640,6 +641,10 @@ conversation-find-placeholder = 尋找對話內文
 conversation-find-count = { $current } / { $total }
 conversation-find-previous = 上一處（Shift+Enter）
 conversation-find-next = 下一處（Enter）
+composer-find = 在草稿中尋找
+composer-match-case = 區分大小寫
+composer-replace = 取代
+composer-replace-all = 全部取代
 conversation-find-close = 關閉尋找（Esc）
 
 # Composer resources
@@ -1401,6 +1406,8 @@ quote-disabled-menu =
     }
 
 quote-action = 引用
+quote-line-count = { $lines } 行
+quote-more-lines = … 還有 { $lines } 行
 quote-comment-placeholder = 新增評論（選填）…
 quote-comment-prefix = { "評論：" }
 quote-message-short =
@@ -1414,6 +1421,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] 新側
     } · { $start }–{ $end } 行
 quote-command-unavailable = 此命令暫不支援附帶引用。請改寫為一般訊息，或移除引用後傳送。
+quote-invalid-boundary = 請將引用移到包住它的程式碼區塊、註解或其他 Markdown 區塊之外，再傳送。
 
 quote-count =
     { $count ->

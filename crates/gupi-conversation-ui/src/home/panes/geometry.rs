@@ -1,6 +1,7 @@
 //! Two-level allocation: workspace first, then history inside the conversation.
 //! All inputs and outputs are resolved pixels; preferences remain in rem.
 pub(in crate::home) const BODY_MAX_REM: f32 = 51.25;
+pub(in crate::home) const BODY_GUTTER_REM: f32 = 1.25;
 pub(in crate::home) const BODY_MIN_REM: f32 = 24.;
 pub(in crate::home) const CONVERSATION_MIN_REM: f32 = 24.;
 pub(in crate::home) const WORKSPACE_MIN_REM: f32 = 20.;
@@ -50,7 +51,7 @@ impl History {
     pub fn new(conversation: f32, requested: f32, pinned: bool, rem: f32) -> Self {
         let width = clamp(requested, HISTORY_MIN_REM * rem, conversation);
         let dockable = conversation - width - HISTORY_GAP_REM * rem >= BODY_MIN_REM * rem;
-        let body = (BODY_MAX_REM * rem)
+        let body = ((BODY_MAX_REM + 2. * BODY_GUTTER_REM) * rem)
             .min(if pinned && dockable {
                 conversation - width - HISTORY_GAP_REM * rem
             } else {
@@ -104,7 +105,8 @@ mod tests {
     fn history_shift_is_continuous_and_rechecks_after_workspace_undocks() {
         let rem = 16.;
         let requested = 20. * rem;
-        let boundary = BODY_MAX_REM * rem + 2. * (requested + HISTORY_GAP_REM * rem);
+        let boundary =
+            (BODY_MAX_REM + 2. * BODY_GUTTER_REM) * rem + 2. * (requested + HISTORY_GAP_REM * rem);
         let before = History::new(boundary - 0.01, requested, true, rem);
         let after = History::new(boundary + 0.01, requested, true, rem);
         assert!((before.origin - after.origin).abs() < 0.02);

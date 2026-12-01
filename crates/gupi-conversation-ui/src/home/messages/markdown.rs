@@ -9,7 +9,6 @@ use gpui_kit::InteractiveElement as _;
 use gpui_kit::IntoElement;
 use gpui_kit::ParentElement as _;
 use gpui_kit::RenderOnce;
-use gpui_kit::Styled;
 use gpui_kit::Subscription;
 use gpui_kit::WeakEntity;
 use gpui_kit::Window;
@@ -20,6 +19,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::text::{RangeHighlight, RenderedText};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{StyleRefinement, Styled};
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -351,6 +351,9 @@ impl RenderOnce for Markdown {
         // MessageContent aligns children instead of stretching them. Give the
         // Markdown root the available width before its list items are measured.
         let content = TextView::new(&view)
+            .blockquote_style(
+                StyleRefinement::default().border_color(crate::home::quote::attachments::rule(cx)),
+            )
             .when_some(self.resource, |view, context| {
                 let base = context.cwd.clone();
                 let link_context = context.clone();

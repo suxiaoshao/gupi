@@ -1383,14 +1383,7 @@ fn diff_comment_highlight_ends_with_editing_or_source_owner(cx: &mut TestAppCont
                 .id
                 .clone();
             let cards = home.views["fixture"].quote_attachments.clone();
-            cards.update(cx, |cards, cx| {
-                cards.open_floating(
-                    &id,
-                    Bounds::new(point(px(60.), px(100.)), size(px(150.), px(30.))),
-                    window,
-                    cx,
-                )
-            });
+            cards.update(cx, |cards, cx| cards.open(&id, window, cx));
             (state, source, id, selection)
         })
     });
@@ -1429,14 +1422,7 @@ fn diff_comment_highlight_ends_with_editing_or_source_owner(cx: &mut TestAppCont
         home.read(cx).views["fixture"]
             .quote_attachments
             .clone()
-            .update(cx, |cards, cx| {
-                cards.open_floating(
-                    &id,
-                    Bounds::new(point(px(60.), px(100.)), size(px(150.), px(30.))),
-                    window,
-                    cx,
-                )
-            });
+            .update(cx, |cards, cx| cards.open(&id, window, cx));
     });
     visual.run_until_parked();
     visual.update(|window, cx| {
@@ -1472,14 +1458,7 @@ fn diff_comment_highlight_ends_with_editing_or_source_owner(cx: &mut TestAppCont
         home.read(cx).views["fixture"]
             .quote_attachments
             .clone()
-            .update(cx, |cards, cx| {
-                cards.open_floating(
-                    &id,
-                    Bounds::new(point(px(60.), px(100.)), size(px(150.), px(30.))),
-                    window,
-                    cx,
-                )
-            });
+            .update(cx, |cards, cx| cards.open(&id, window, cx));
     });
     visual.run_until_parked();
     visual.update(|window, cx| {

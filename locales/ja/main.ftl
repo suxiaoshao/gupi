@@ -147,6 +147,7 @@ conversation-interrupted = 実行を停止しました。既存の内容は保�
 conversation-no = いいえ
 conversation-submit = 送信
 conversation-input = メッセージを入力
+composer-placeholder = メッセージを入力、/ でコマンド、@ でファイル
 conversation-model = モデル
 conversation-load-options = モデルを読み込むには Pi に接続してください
 conversation-thinking = 思考レベル
@@ -633,6 +634,10 @@ conversation-find-placeholder = 会話内を検索
 conversation-find-count = { $current } / { $total }
 conversation-find-previous = 前の一致（Shift+Enter）
 conversation-find-next = 次の一致（Enter）
+composer-find = 下書き内を検索
+composer-match-case = 大文字と小文字を区別
+composer-replace = 置換
+composer-replace-all = すべて置換
 conversation-find-close = 検索を閉じる（Esc）
 
 # Composer resources
@@ -1394,6 +1399,8 @@ quote-disabled-menu =
     }
 
 quote-action = 引用
+quote-line-count = { $lines } 行
+quote-more-lines = … 残り { $lines } 行
 quote-comment-placeholder = コメントを追加（任意）…
 quote-comment-prefix = { "コメント：" }
 quote-message-short =
@@ -1407,6 +1414,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] 変更後
     } · { $start }–{ $end } 行
 quote-command-unavailable = このコマンドにはまだ引用を添付できません。通常のメッセージに書き直すか、引用を削除してから送信してください。
+quote-invalid-boundary = 引用を囲んでいるコードブロックやコメントなどの Markdown ブロックの外に移動してから送信してください。
 
 quote-count =
     { $count ->

@@ -9,6 +9,7 @@ publish = false
 performance = []
 
 [dependencies]
+unicode-segmentation = "1.13.3"
 regex = "1.13.2"
 similar = "3.2.1"
 # UI and workspace services.

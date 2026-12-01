@@ -920,12 +920,12 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_keystrokes("secondary-f");
         cx.update(|_, cx| {
-            assert!(home.read(cx).input.read(cx).search_session().open);
+            assert!(home.read(cx).input.read(cx).search_open(cx));
             assert!(home.read(cx).find.is_none());
         });
         cx.simulate_keystrokes("escape");
         cx.update(|window, cx| {
-            assert!(!home.read(cx).input.read(cx).search_session().open);
+            assert!(!home.read(cx).input.read(cx).search_open(cx));
             assert!(
                 home.read(cx)
                     .input
@@ -977,7 +977,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_keystrokes("secondary-f");
         cx.update(|_, cx| {
-            assert!(home.read(cx).input.read(cx).search_session().open);
+            assert!(home.read(cx).input.read(cx).search_open(cx));
             assert!(home.read(cx).find.is_none());
         });
     }

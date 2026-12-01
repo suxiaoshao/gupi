@@ -147,6 +147,7 @@ conversation-interrupted = Execução interrompida; o conteúdo existente foi pr
 conversation-no = Não
 conversation-submit = Enviar
 conversation-input = Escreva uma mensagem
+composer-placeholder = Mensagem — / para comandos, @ para arquivos
 conversation-model = Modelo
 conversation-load-options = Conecte-se ao Pi para carregar modelos
 conversation-thinking = Nível de raciocínio
@@ -639,6 +640,10 @@ conversation-find-placeholder = Buscar na conversa
 conversation-find-count = { $current } de { $total }
 conversation-find-previous = Resultado anterior (Shift+Enter)
 conversation-find-next = Próximo resultado (Enter)
+composer-find = Buscar no rascunho
+composer-match-case = Diferenciar maiúsculas e minúsculas
+composer-replace = Substituir
+composer-replace-all = Substituir tudo
 conversation-find-close = Fechar busca (Esc)
 
 # Composer resources
@@ -1419,6 +1424,8 @@ quote-disabled-menu =
     }
 
 quote-action = Citar
+quote-line-count = { $lines } linhas
+quote-more-lines = … mais { $lines } linhas
 quote-comment-placeholder = Adicionar comentário (opcional)…
 quote-comment-prefix = { "Comentário: " }
 quote-message-short =
@@ -1432,6 +1439,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] lado modificado
     } · { $start }–{ $end } linhas
 quote-command-unavailable = Este comando ainda não aceita citações. Reescreva-o como uma mensagem normal ou remova as citações antes de enviar.
+quote-invalid-boundary = Antes de enviar, mova a citação para fora do bloco de código, comentário ou outro bloco Markdown que a contém.
 
 quote-count =
     { $count ->

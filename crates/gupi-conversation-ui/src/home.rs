@@ -2,6 +2,8 @@ pub mod actions;
 mod attachments;
 mod composer;
 mod content;
+mod editor;
+pub use editor::Editor;
 mod files;
 mod find;
 mod git;
@@ -67,10 +69,8 @@ struct SessionView {
     source: Option<Entity<source::Preview>>,
     source_subscription: Option<Subscription>,
     workspace: workspace::Tabs,
-    input: Entity<TextareaState>,
+    input: Entity<Editor>,
     shell: shell::Input,
-    // Last persisted/external snapshot, excluding the editor's uncommitted IME text.
-    input_draft: gpui_kit::component::input::InputContent,
     input_browse: Option<input_history::Browse>,
     quote_attachments: Entity<quote::attachments::Attachments>,
     attachment_scroll: ScrollHandle,
@@ -99,7 +99,7 @@ struct SessionView {
 pub struct HomeView {
     pub(crate) state: Entity<ConversationState>,
     // Handle to the selected session editor; SessionView owns its lifetime and subscriptions.
-    pub(crate) input: Entity<TextareaState>,
+    pub(crate) input: Entity<Editor>,
     extension_input: Entity<TextareaState>,
     extension_line: Entity<InputState>,
     input_questionnaire: Option<Entity<gpui_kit::component::questionnaire::QuestionnaireState>>,
@@ -156,7 +156,7 @@ impl HomeView {
     pub fn state(&self) -> &Entity<ConversationState> {
         &self.state
     }
-    pub fn input(&self) -> &Entity<TextareaState> {
+    pub fn input(&self) -> &Entity<Editor> {
         &self.input
     }
     fn sync_commands(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -381,9 +381,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.input.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        }) {
+        if self.input.read(cx).is_composing() {
             return;
         }
         if window.has_active_dialog(cx) || self.has_image_preview(cx) {
@@ -431,13 +429,14 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> Self {
         actions::init(cx);
+        editor::init(cx);
         shell::init(cx);
         input_history::init(cx);
         quote::attachments::init(cx);
         messages::navigator::init(cx);
         files::init(cx);
         for context in [
-            "GupiComposer > Input && !GupiQuoteComment",
+            "GupiComposer > Input && ComposerDocument",
             "GupiPalette > Input",
         ] {
             cx.bind_keys([
@@ -459,12 +458,7 @@ impl HomeView {
                 ),
             ]);
         }
-        let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .searchable(true)
-                .submit_on_enter(true)
-        });
+        let input = cx.new(|cx| Editor::new(state.clone(), None, window, cx));
         let extension_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 10)
@@ -597,7 +591,7 @@ impl HomeView {
             history_view: Default::default(),
             history_detail: Default::default(),
             history_scope: Default::default(),
-            show_sidebar: true,
+            show_sidebar: cx.global::<layout::LayoutState>().sidebar_visible,
             history_button_focus: cx.focus_handle(),
             workspace_button_focus: cx.focus_handle(),
             panel_button_bounds: [Rc::default(), Rc::default()],
@@ -666,18 +660,6 @@ impl HomeView {
                     } else if this.pane_drag.is_some() {
                         this.finish_pane_drag(window, cx);
                         cx.stop_active_drag(window);
-                        cx.stop_propagation();
-                    } else if !window.has_active_dialog(cx)
-                        && !this.has_image_preview(cx)
-                        && this
-                            .shown_key
-                            .as_ref()
-                            .and_then(|key| this.views.get(key))
-                            .is_some_and(|view| {
-                                view.quote_attachments
-                                    .update(cx, |quotes, cx| quotes.dismiss_on_escape(window, cx))
-                            })
-                    {
                         cx.stop_propagation();
                     }
                 });
@@ -879,56 +861,45 @@ impl HomeView {
                     });
                 },
             ));
-            let draft = self.state.read(cx).sessions()[&key].draft().clone();
-            let input = cx.new(|cx| {
-                let mut input = TextareaState::new(window, cx)
-                    .auto_grow(2, 8)
-                    .searchable(true)
-                    .submit_on_enter(true);
-                input.set_value(draft.clone(), window, cx);
-                input
-            });
+            let input = cx.new(|cx| Editor::new(self.state.clone(), Some(key.clone()), window, cx));
             let input_key = key.clone();
-            let mut input_subscriptions = vec![
-                cx.observe(&input, |_, _, cx| cx.notify()),
-                cx.subscribe_in(
-                    &input,
-                    window,
-                    move |this, input, event, window, cx| match event {
-                        InputEvent::Change => {
-                            let Some(session) = this.state.read(cx).sessions().get(&input_key)
-                            else {
-                                return;
-                            };
-                            if session.submitting() {
-                                let draft = session.draft().clone();
-                                input.update(cx, |input, cx| input.set_value(draft, window, cx));
-                                return;
+            let mut input_subscriptions =
+                vec![
+                    cx.observe(&input, |_, _, cx| cx.notify()),
+                    cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+                        match event {
+                            InputEvent::Change => {
+                                let editor = input.read(cx);
+                                let value = editor.value(cx);
+                                let markdown = editor.document(cx).map_or_else(
+                                    String::new,
+                                    gupi_conversation::draft::Draft::markdown,
+                                );
+                                this.input_edited(&input_key, &markdown);
+                                if this.shown_key.as_ref() == Some(&input_key) {
+                                    let owner = cx.weak_entity();
+                                    let session = input_key.clone();
+                                    window.on_next_frame(move |window, cx| {
+                                        _ = owner.update(cx, |this, cx| {
+                                            if this.shown_key.as_ref() == Some(&session)
+                                                && this.input.read(cx).value(cx) == value
+                                            {
+                                                this.open_slash_if_needed(&value, window, cx);
+                                            }
+                                        });
+                                    });
+                                }
                             }
-                            let content = input.read(cx).content();
-                            let value = content.text().to_string();
-                            this.input_edited(&input_key, &value);
-                            this.state.update(cx, |state, cx| {
-                                state.set_draft_content(&input_key, content, cx);
-                            });
-                            if let Some(view) = this.views.get_mut(&input_key) {
-                                view.input_draft =
-                                    this.state.read(cx).sessions()[&input_key].draft().clone();
+                            InputEvent::PressEnter {
+                                secondary,
+                                shift: false,
+                            } if this.shown_key.as_ref() == Some(&input_key) => {
+                                this.submit_or_paste(*secondary, window, cx);
                             }
-                            if this.shown_key.as_ref() == Some(&input_key) {
-                                this.open_slash_if_needed(&value, window, cx);
-                            }
+                            _ => {}
                         }
-                        InputEvent::PressEnter {
-                            secondary,
-                            shift: false,
-                        } if this.shown_key.as_ref() == Some(&input_key) => {
-                            this.submit_or_paste(*secondary, window, cx);
-                        }
-                        _ => {}
-                    },
-                ),
-            ];
+                    }),
+                ];
             let shell = shell::Input::new(window, cx);
             let shell_key = key.clone();
             input_subscriptions.push(cx.observe(&shell.editor, |_, _, cx| cx.notify()));
@@ -981,7 +952,6 @@ impl HomeView {
                     quote_attachments,
                     attachment_scroll: ScrollHandle::new(),
                     input,
-                    input_draft: draft,
                     input_browse: None,
                     shell,
                     _input_subscriptions: input_subscriptions,
@@ -1040,7 +1010,7 @@ impl HomeView {
         let Some(session) = self.state.read(cx).sessions().get(&key) else {
             return;
         };
-        let draft = session.draft().clone();
+        let draft = session.document().clone();
         let request = session.pending_ui().front().map(|p| {
             (
                 p.request.id.clone(),
@@ -1183,13 +1153,17 @@ impl HomeView {
                 .update(cx, |state, cx| state.read_visible_history(&key, cx));
         }
         let view = self.views.get_mut(&key).unwrap();
-        if view.input_draft != draft {
+        let readonly = !self.state.read(cx).sessions()[&key].can_edit_draft()
+            || view.preview.as_ref().is_some_and(|preview| {
+                !self.state.read(cx).sessions()[&key]
+                    .history()
+                    .on_current_path(preview)
+            });
+        if view.input.update(cx, |input, cx| {
+            input.set_readonly(readonly, window, cx);
+            input.sync_external(draft, window, cx)
+        }) {
             view.input_browse = None;
-            // Only a changed external snapshot replaces editor content. Ordinary
-            // refreshes must preserve selection, undo history and IME composition.
-            view.input
-                .update(cx, |input, cx| input.set_value(draft.clone(), window, cx));
-            view.input_draft = draft;
         }
         if let Some((id, text, method, selection)) = request {
             let request_key = (key, id);
@@ -1398,6 +1372,7 @@ impl HomeView {
             return;
         }
         let mut layout = layout::capture(window, cx.global::<layout::LayoutState>());
+        layout.sidebar_visible = self.show_sidebar;
         if let Some(width) = left {
             layout.sidebar_width_rem = width / f32::from(window.rem_size());
         }
@@ -1499,6 +1474,7 @@ impl Render for HomeView {
                 .child(content)
                 .child(quote::toolbar::events(cx.weak_entity()))
                 .child(quote_tools)
+                .children(self.render_completion(cx))
                 .child(self.image_preview.clone())
                 .key_context("Gupi")
                 .on_action(cx.listener(Self::quote))
@@ -1587,6 +1563,7 @@ impl Render for HomeView {
             .child(quote::toolbar::events(cx.weak_entity()))
             .child(quote_tools)
             .children(self.render_session_search(window, cx))
+            .children(self.render_completion(cx))
             .child(self.image_preview.clone())
             .into_any_element();
         #[cfg(feature = "performance")]

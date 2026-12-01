@@ -11,7 +11,6 @@ use gpui_kit::component::Disableable;
 use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable;
-use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::command::Command;
@@ -26,6 +25,7 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
+use gpui_kit::component::{ThemeStyled as _, WindowExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use gupi_conversation::conversation::ConversationState;
@@ -79,6 +79,7 @@ type Home = (WeakEntity<HomeView>, Entity<ConversationState>);
 pub struct CommandPalette {
     home: Option<Home>,
     from_composer: bool,
+    trigger_index: Option<usize>,
     target: Option<(String, u64)>,
     input: Entity<TextareaState>,
     list: Entity<CommandState>,
@@ -175,6 +176,10 @@ impl CommandPalette {
     pub fn opened_from_composer(&self) -> bool {
         self.from_composer
     }
+    pub(crate) fn trigger_index(&self) -> Option<usize> {
+        self.trigger_index.filter(|_| self.is_open)
+    }
+
     pub fn open(
         home: Option<Home>,
         from_composer: bool,
@@ -191,15 +196,26 @@ impl CommandPalette {
             home.read_with(cx, |home, cx| home.capture_quote(window, cx))
                 .unwrap_or(Err(quote::Unavailable::Composer))
         });
-        Self::open_with_context(home, from_composer, initial, insertion, quote, window, cx)
+        Self::open_with_context(
+            home,
+            from_composer,
+            initial,
+            insertion,
+            quote,
+            None,
+            window,
+            cx,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_with_context(
         home: Option<Home>,
         from_composer: bool,
         initial: String,
         file_insertion: Option<FileInsertion>,
         quote: Option<quote::Capture>,
+        trigger_index: Option<usize>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -259,6 +275,7 @@ impl CommandPalette {
                 Self {
                     home,
                     from_composer,
+                    trigger_index,
                     target,
                     input: input.clone(),
                     list: cx.new(|cx| CommandState::new(window, cx)),
@@ -275,19 +292,21 @@ impl CommandPalette {
                 }
             });
         panel.update(cx, |panel, cx| panel.sync_files(cx));
-        let shown = panel.clone();
-        let weak = panel.downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let weak = weak.clone();
-            dialog
-                .close_button(false)
-                .p_0()
-                .w(px(640.))
-                .child(shown.clone())
-                .on_close(move |_, window, cx| {
-                    let _ = weak.update(cx, |panel, cx| panel.finished(window, cx));
-                })
-        });
+        if trigger_index.is_none() {
+            let shown = panel.clone();
+            let weak = panel.downgrade();
+            window.open_dialog(cx, move |dialog, _, _| {
+                let weak = weak.clone();
+                dialog
+                    .close_button(false)
+                    .p_0()
+                    .w(px(640.))
+                    .child(shown.clone())
+                    .on_close(move |_, window, cx| {
+                        let _ = weak.update(cx, |panel, cx| panel.finished(window, cx));
+                    })
+            });
+        }
         input.update(cx, |input, cx| input.focus(window, cx));
         panel
     }
@@ -297,6 +316,9 @@ impl CommandPalette {
         cx.notify();
     }
     fn finished(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open {
+            return;
+        }
         self.is_open = false;
         self.files = None;
         if let Some((owner, _)) = &self.home {
@@ -315,8 +337,21 @@ impl CommandPalette {
             let _ = home.update(cx, |home, cx| home.focus_composer(window, cx));
         }
     }
+    pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.trigger_index.is_none() {
+            window.close_dialog(cx);
+        }
+        self.is_open = false;
+        self.files = None;
+        if let Some(focus) = &self.original_focus {
+            focus.focus(window, cx);
+        }
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.close_dialog(cx);
+        if self.trigger_index.is_none() {
+            window.close_dialog(cx);
+        }
         self.finished(window, cx);
     }
     fn target_valid(&self, cx: &App) -> bool {
@@ -738,9 +773,19 @@ impl CommandPalette {
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rows = self.candidates(cx);
+        let completion = self.trigger_index.is_some();
         let mut content = v_flex()
+            .id("command-palette-content")
             .min_w_0()
             .key_context("GupiPalette")
+            .when(completion, |this| {
+                this.w_full()
+                    .max_w(rems(28.))
+                    .overflow_hidden()
+                    .occlude()
+                    .popover_style(cx)
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            })
             .capture_action(cx.listener(|this, a: &input::Enter, w, cx| {
                 if a.shift || !this.key(if a.secondary { "followup" } else { "enter" }, w, cx) {
                     cx.propagate();
@@ -864,14 +909,29 @@ impl Render for CommandPalette {
         let mut command = Command::new(&self.list)
             .searchable(false)
             .bordered(false)
-            .max_h(px(320.))
+            .max_h(if completion {
+                window.rem_size() * 17.5
+            } else {
+                px(320.)
+            })
             .header(move |_, _, cx| {
-                div().border_b_1().border_color(cx.theme().border).child(
-                    Textarea::new(&input)
-                        .appearance(false)
-                        .readonly(busy)
-                        .aria_label(t(cx, "command-search-placeholder")),
-                )
+                div()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .when(completion, |header| {
+                        header.flex().items_center().pl_3().child(
+                            Icon::new(IconName::Search)
+                                .size_4()
+                                .flex_none()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    })
+                    .child(
+                        Textarea::new(&input)
+                            .appearance(false)
+                            .readonly(busy)
+                            .aria_label(t(cx, "command-search-placeholder")),
+                    )
             });
         let mut paths = Vec::new();
         for group in 0..6 {
@@ -897,6 +957,7 @@ impl Render for CommandPalette {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
+                                        .when(completion, |text| text.text_xs())
                                         .text_color(cx.theme().muted_foreground)
                                         .child(row.description.clone()),
                                 );
@@ -965,7 +1026,7 @@ impl Render for CommandPalette {
         let selected = self.selected(cx);
         let resource_mode =
             matches!(selected, Some(Id::Resource(_))) || self.typed_resource(cx).is_some();
-        if resource_mode {
+        if resource_mode && !completion {
             content = content.child(
                 div()
                     .px_3()
@@ -1000,9 +1061,24 @@ impl Render for CommandPalette {
                 .border_color(cx.theme().border)
                 .justify_end()
                 .items_center()
+                .when(
+                    completion && (resource_mode || self.input.read(cx).value().starts_with('@')),
+                    |footer| {
+                        footer.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(cx, "resource-edit-in-composer")),
+                        )
+                    },
+                )
                 .child(
                     Button::new("command-dismiss")
-                        .small()
+                        .when(completion, |button| button.xsmall())
+                        .when(!completion, |button| button.small())
                         .ghost()
                         .label(t(cx, "command-dismiss"))
                         .when_some(
@@ -1014,11 +1090,13 @@ impl Render for CommandPalette {
                         })),
                 )
                 .when(
-                    matches!(selected, Some(Id::Pi(_) | Id::Resource(_))),
+                    matches!(selected, Some(Id::Pi(_) | Id::Resource(_)))
+                        || completion && matches!(selected, Some(Id::File(_))),
                     |footer| {
                         footer.child(
                             Button::new("command-complete")
-                                .small()
+                                .when(completion, |button| button.xsmall())
+                                .when(!completion, |button| button.small())
                                 .ghost()
                                 .label(t(cx, "command-complete"))
                                 .when_some(
@@ -1038,7 +1116,8 @@ impl Render for CommandPalette {
                 )
                 .child(
                     Button::new("command-send")
-                        .small()
+                        .when(completion, |button| button.xsmall())
+                        .when(!completion, |button| button.small())
                         .ghost()
                         .label(t(cx, execute_label))
                         .when_some(

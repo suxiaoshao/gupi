@@ -1,4 +1,4 @@
-//! One-shot displayed selections become session-owned draft attachments.
+//! One-shot displayed selections become session-owned draft quotations.
 use super::*;
 pub(super) mod attachments;
 pub(super) mod highlight;
@@ -94,6 +94,7 @@ fn attachment(selection: &Selection, cwd: &std::path::Path, cx: &App) -> QuoteAt
                 &args,
             )
         }
+        Origin::Restored { .. } => unreachable!("only live selections are captured"),
     };
     let short_title = match &selection.origin {
         Origin::Message { role } => {
@@ -132,6 +133,7 @@ fn attachment(selection: &Selection, cwd: &std::path::Path, cx: &App) -> QuoteAt
                 &args,
             )
         }
+        Origin::Restored { .. } => unreachable!("only live selections are captured"),
     };
     QuoteAttachment::new(
         selection.clone(),
@@ -243,10 +245,11 @@ impl HomeView {
             cx,
         );
         let id = quote.id.clone();
-        let added = self
-            .state
-            .update(cx, |state, cx| state.add_quote(&snapshot.key, quote, cx));
-        if !added {
+        let view = self.views.get(&snapshot.key)?;
+        if !view
+            .input
+            .update(cx, |editor, cx| editor.insert_quote(quote, window, cx))
+        {
             return None;
         }
         if let Some(source) = &snapshot.source
@@ -257,22 +260,6 @@ impl HomeView {
             });
         }
         self.show_conversation(window, cx);
-        if let Some(view) = self.views.get(&snapshot.key) {
-            let session = &self.state.read(cx).sessions()[&snapshot.key];
-            // All quote IDs share one visible slot, at the first quote's place.
-            let index = session
-                .attachment_order()
-                .iter()
-                .take_while(|id| !session.quotes().iter().any(|quote| &quote.id == *id))
-                .filter(|id| {
-                    session
-                        .attachments()
-                        .iter()
-                        .any(|attachment| &attachment.id == *id)
-                })
-                .count();
-            view.attachment_scroll.scroll_to_item(index);
-        }
         Some(id)
     }
 }

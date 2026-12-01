@@ -115,7 +115,7 @@ impl ConversationState {
                     if s.draft_revision == 0
                         && let Some(commands) = s.commands.data()
                     {
-                        s.draft = gupi_resources::composer_resources::restore(&s.draft, commands);
+                        s.draft.restore_first_reference(commands);
                     }
                     notify_controls(&target, cx);
                 }

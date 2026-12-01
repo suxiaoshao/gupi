@@ -698,7 +698,7 @@ impl HomeView {
                 session
                     .stats()
                     .data()
-                    .map(|_| metrics::context(session, cx))
+                    .map(|_| metrics::context(session, window, cx))
             };
             let composer = Composer {
                 input: input.into_any_element(),

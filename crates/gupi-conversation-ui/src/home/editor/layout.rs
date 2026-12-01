@@ -225,7 +225,7 @@ impl MarkdownPlugin for TokenRenderer {
         Some(InlineElement::new(
             Button::new(("composer-reference", *offset))
                 .ghost()
-                .h(px(20.))
+                .h_5()
                 .px_1()
                 .py_0()
                 .border_1()
@@ -506,7 +506,7 @@ impl RenderOnce for Surface {
         let context = RenderContext::from_app(cx)
             .with_style(TextViewStyle::default().with_paragraph_gap(rems(0.)))
             .with_markdown_extensions(Arc::new(extensions))
-            .with_body_font_size(px(14.));
+            .with_body_font_size(window.rem_size() * 0.875);
         let quote_bounds = Rc::new(RefCell::new(HashMap::new()));
         let mut decorations = Decorations::new();
         let mut ranges = Vec::new();
@@ -575,17 +575,17 @@ impl RenderOnce for Surface {
                     .w_full()
                     .min_w_0()
                     .relative()
-                    .px(px(10.))
-                    .pt(px(10.))
+                    .px(rems(0.625))
+                    .pt(rems(0.625))
                     .flex()
                     .flex_col()
                     .children(placeholder.map(|label| {
                         div()
                             .absolute()
-                            .top(px(10.))
-                            .left(px(10.))
-                            .right(px(10.))
-                            .line_height(px(20.))
+                            .top(rems(0.625))
+                            .left(rems(0.625))
+                            .right(rems(0.625))
+                            .line_height(rems(1.25))
                             .truncate()
                             .text_color(secondary_foreground)
                             .child(label)
@@ -612,12 +612,12 @@ impl RenderOnce for Surface {
             .relative()
             .min_w_0()
             .w_full()
-            .min_h(px(50.))
-            .max_h(px(170.))
+            .min_h(rems(3.125))
+            .max_h(rems(10.625))
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .text_sm()
-            .line_height(px(20.))
+            .line_height(rems(1.25))
             .text_color(foreground)
             .child(frame);
         let cut = !selected.is_empty() && writable;

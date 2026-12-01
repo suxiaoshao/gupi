@@ -267,7 +267,7 @@ impl Render for Panel {
             }))
             .w_full()
             .gap_1()
-            .px(px(10.))
+            .px(rems(0.625))
             .py_2()
             .rounded_t(cx.theme().radius_2xl() - px(1.))
             .bg(cx.theme().popover)

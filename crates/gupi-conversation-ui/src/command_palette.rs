@@ -909,7 +909,11 @@ impl Render for CommandPalette {
         let mut command = Command::new(&self.list)
             .searchable(false)
             .bordered(false)
-            .max_h(if completion { px(280.) } else { px(320.) })
+            .max_h(if completion {
+                window.rem_size() * 17.5
+            } else {
+                px(320.)
+            })
             .header(move |_, _, cx| {
                 div()
                     .border_b_1()

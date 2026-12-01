@@ -47,6 +47,7 @@ impl Composer {
         } else {
             theme.transparent
         };
+        let ring_width = window.rem_size() * 0.1875;
         div()
             .w_full()
             .min_w_0()
@@ -66,14 +67,14 @@ impl Composer {
                     .children(ring.filter(|_| theme.focus_ring).map(|color| {
                         div()
                             .absolute()
-                            .inset(-px(4.))
-                            .rounded(theme.radius_2xl() + px(3.))
-                            .border(px(3.))
+                            .inset(-(ring_width + px(1.)))
+                            .rounded(theme.radius_2xl() + ring_width)
+                            .border(ring_width)
                             .border_color(color)
                     }))
                     .children(
                         self.attachments
-                            .map(|attachments| div().px(px(10.)).pt_2().child(attachments)),
+                            .map(|attachments| div().px(rems(0.625)).pt_2().child(attachments)),
                     )
                     .child(self.input)
                     .child(
@@ -83,9 +84,9 @@ impl Composer {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .px(px(10.))
+                            .px(rems(0.625))
                             .pt_2()
-                            .pb(px(10.))
+                            .pb(rems(0.625))
                             .child(
                                 h_flex()
                                     .min_w_0()

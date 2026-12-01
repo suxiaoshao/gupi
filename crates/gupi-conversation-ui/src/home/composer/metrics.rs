@@ -16,7 +16,7 @@ fn details_text(title: String, fields: Vec<(String, String)>) -> String {
         .join("\n")
 }
 
-pub(super) fn context(session: &Session, cx: &App) -> AnyElement {
+pub(super) fn context(session: &Session, window: &Window, cx: &App) -> AnyElement {
     let usage = session
         .stats()
         .data()
@@ -62,7 +62,7 @@ pub(super) fn context(session: &Session, cx: &App) -> AnyElement {
     let label = t(cx, "conversation-context");
     let trigger = h_flex()
         .id("context-stats")
-        .size(px(24.))
+        .size_6()
         .justify_center()
         .items_center()
         .role(Role::Image)
@@ -72,7 +72,7 @@ pub(super) fn context(session: &Session, cx: &App) -> AnyElement {
         .child(if let Some(percent) = percent {
             ProgressCircle::new("context-ring")
                 .value(percent.clamp(0., 100.) as f32)
-                .size(px(16.))
+                .size(window.rem_size())
                 .into_any_element()
         } else {
             Icon::new(IconName::CircleDashed)

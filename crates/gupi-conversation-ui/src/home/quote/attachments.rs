@@ -266,7 +266,7 @@ impl Attachments {
                         h_flex()
                             .min_w_0()
                             .gap_1()
-                            .line_height(px(16.))
+                            .line_height(rems(1.))
                             .when(invalid, |title| {
                                 title.child(
                                     Icon::new(IconName::CircleAlert)
@@ -299,7 +299,7 @@ impl Attachments {
                     .child(
                         v_flex()
                             .min_w_0()
-                            .line_height(px(18.))
+                            .line_height(rems(1.125))
                             .when(code, |text| {
                                 text.font_family(theme.mono_font_family.clone())
                             })
@@ -419,7 +419,7 @@ impl Attachments {
                 div()
                     .id("quote-snapshot")
                     .text_xs()
-                    .line_height(px(18.))
+                    .line_height(rems(1.125))
                     .when(code, |text| {
                         text.font_family(cx.theme().mono_font_family.clone())
                             .overflow_x_scroll()

@@ -175,6 +175,7 @@ impl HomeView {
                 }
                 self.fit_layout(window, cx);
                 self.sync_worktree(window, cx);
+                self.save_layout(None, None, window, cx);
             }
             Kind::History => self.toggle_history(window, cx),
             Kind::ProjectFiles => {

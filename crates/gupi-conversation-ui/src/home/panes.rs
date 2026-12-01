@@ -972,6 +972,46 @@ pub(in crate::home) mod tests {
     }
 
     #[gpui_kit::test]
+    async fn sidebar_visibility_restores_on_first_frame_and_saves_on_toggle(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("state.toml");
+        std::fs::write(&path, "sidebar_visible = false\nsidebar_width_rem = 18\n").unwrap();
+        let (home, visual) = setup_with_preferences(cx, layout::load(&path));
+        visual.update(|window, cx| {
+            assert_eq!(
+                home.read(cx).pane_layout.available(),
+                f32::from(window.viewport_size().width)
+            );
+        });
+        let path = visual
+            .update(|_, cx| HomeView::layout_directory(cx).unwrap())
+            .join("state.toml");
+        for visible in [true, false] {
+            let save = visual.update(|window, cx| {
+                window.click("toggle-sidebar", cx);
+                home.update(cx, |home, _| {
+                    let viewport = f32::from(window.viewport_size().width);
+                    let expected = if visible {
+                        viewport - home.pane_layout.left
+                    } else {
+                        viewport
+                    };
+                    assert_eq!(home.pane_layout.available(), expected);
+                    home.layout_save
+                        .take()
+                        .expect("sidebar toggle saves layout")
+                })
+            });
+            save.await;
+            let saved = layout::load(&path);
+            assert_eq!(saved.sidebar_visible, visible);
+            assert_eq!(saved.sidebar_width_rem, 18.);
+        }
+    }
+
+    #[gpui_kit::test]
     fn saved_source_ratio_is_applied_before_first_frame(cx: &mut TestAppContext) {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("state.toml");

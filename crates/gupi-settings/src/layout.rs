@@ -29,6 +29,8 @@ pub struct LayoutState {
     #[serde(default)]
     pub git_view: GitView,
     pub main_window: Option<WindowPlacement>,
+    #[serde(default = "default_sidebar_visible")]
+    pub sidebar_visible: bool,
     #[serde(
         default = "default_sidebar_width_rem",
         deserialize_with = "read_number"
@@ -60,6 +62,7 @@ impl Default for LayoutState {
         Self {
             git_view: GitView::List,
             main_window: None,
+            sidebar_visible: default_sidebar_visible(),
             sidebar_width_rem: default_sidebar_width_rem(),
             navigator_width_rem: default_navigator_width_rem(),
             workspace_pinned: false,
@@ -68,6 +71,9 @@ impl Default for LayoutState {
             source_split_ratio: default_source_split_ratio(),
         }
     }
+}
+fn default_sidebar_visible() -> bool {
+    true
 }
 fn default_sidebar_width_rem() -> f32 {
     14.
@@ -221,6 +227,7 @@ pub fn capture(window: &Window, previous: &LayoutState) -> LayoutState {
             height: bounds.size.height.into(),
             maximized,
         }),
+        sidebar_visible: previous.sidebar_visible,
         sidebar_width_rem: previous.sidebar_width_rem,
         navigator_width_rem: previous.navigator_width_rem,
         workspace_pinned: previous.workspace_pinned,
@@ -256,12 +263,14 @@ mod tests {
     fn panel_preferences_default_validate_and_round_trip() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.toml");
+        assert!(load(&path).sidebar_visible);
         fs::write(
             &path,
             "workspace_pinned = 'invalid'\nhistory_pinned = true\nhistory_width_rem = -2\n",
         )
         .unwrap();
         let mut value = read(&path).unwrap();
+        assert!(value.sidebar_visible);
         assert!(!value.workspace_pinned);
         assert!(value.history_pinned);
         assert_eq!(value.history_width_rem, 20.);

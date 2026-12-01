@@ -591,7 +591,7 @@ impl HomeView {
             history_view: Default::default(),
             history_detail: Default::default(),
             history_scope: Default::default(),
-            show_sidebar: true,
+            show_sidebar: cx.global::<layout::LayoutState>().sidebar_visible,
             history_button_focus: cx.focus_handle(),
             workspace_button_focus: cx.focus_handle(),
             panel_button_bounds: [Rc::default(), Rc::default()],
@@ -1372,6 +1372,7 @@ impl HomeView {
             return;
         }
         let mut layout = layout::capture(window, cx.global::<layout::LayoutState>());
+        layout.sidebar_visible = self.show_sidebar;
         if let Some(width) = left {
             layout.sidebar_width_rem = width / f32::from(window.rem_size());
         }

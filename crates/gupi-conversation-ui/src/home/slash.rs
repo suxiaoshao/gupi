@@ -1,5 +1,6 @@
 use super::*;
 use crate::command_palette::CommandPalette;
+use gupi_conversation::draft::DraftNode;
 
 #[derive(Default)]
 pub(super) struct Completion {
@@ -51,16 +52,25 @@ impl HomeView {
         if !session.can_edit_draft() {
             return;
         }
-        let text = self.input.read(cx).value(cx);
-        let mut range = gupi_resources::composer_resources::replacement(
-            &text,
-            from_composer,
-            session
-                .commands()
-                .data()
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        );
+        let input = self.input.read(cx);
+        let text = input.value(cx);
+        let leading = input.document(cx).and_then(|draft| draft.nodes().first());
+        let mut range = match leading {
+            Some(node @ DraftNode::Reference { id, .. })
+                if matches!(id.split_once(':'), Some(("skill" | "prompt", _))) =>
+            {
+                0..node.editing_len()
+            }
+            _ => gupi_resources::composer_resources::replacement(
+                &text,
+                from_composer,
+                session
+                    .commands()
+                    .data()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            ),
+        };
         // Pi's delimiter belongs to this one insertion transaction. Reuse an
         // existing space instead of adding a separate edit/undo step.
         if text
@@ -424,6 +434,82 @@ mod tests {
         let range = super::file_query(text, cursor).unwrap();
         assert_eq!(&text[range.clone()], "@\"path with spaces\"");
         assert_eq!(&text[range.end..], " suffix");
+    }
+
+    #[gpui_kit::test]
+    fn selecting_a_resource_replaces_the_leading_resource_in_one_edit(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::*;
+        use crate::home::panes::tests::setup_initialized;
+        use gupi_conversation::draft::{Draft, DraftNode};
+        use pi_rpc::protocol::SlashCommand;
+
+        let command = |name: &str, source: &str| SlashCommand {
+            name: name.into(),
+            description: None,
+            source: source.into(),
+            source_info: serde_json::Value::Null,
+            extra: Default::default(),
+        };
+        let (home, visual) = setup_initialized(
+            cx,
+            layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                    home.state.update(cx, |state, _| {
+                        *state
+                            .sessions_for_test()
+                            .get_mut("empty")
+                            .unwrap()
+                            .state_for_test() = Some(
+                            serde_json::from_value(serde_json::json!({
+                                "sessionId": "resource-replacement",
+                                "isStreaming": false,
+                                "isCompacting": false,
+                            }))
+                            .unwrap(),
+                        );
+                    });
+                    home.sync(false, window, cx);
+                });
+            },
+        );
+        for (source, separator, arguments) in [("skill", true, "参数"), ("prompt", false, " 参数")]
+        {
+            let mut draft = Draft::default();
+            let old = gupi_resources::composer_resources::token(&command("old", source), separator)
+                .unwrap();
+            draft.push(DraftNode::reference(&old));
+            draft.push(DraftNode::Text {
+                text: arguments.into(),
+            });
+            visual.update(|window, cx| {
+                home.update(cx, |home, cx| {
+                    home.input.update(cx, |input, cx| {
+                        input.set_value(draft, window, cx);
+                        input.focus(window, cx);
+                    });
+                    home.select_resource(command("new", "prompt"), false, window, cx);
+                });
+            });
+            let prompt = |visual: &mut VisualTestContext| {
+                visual.update(|_, cx| {
+                    home.read(cx)
+                        .state
+                        .read(cx)
+                        .current()
+                        .unwrap()
+                        .draft()
+                        .text()
+                        .to_owned()
+                })
+            };
+            assert_eq!(prompt(visual), "/new 参数");
+            visual.dispatch_action(gpui_kit::component::input::Undo);
+            assert_eq!(prompt(visual), "/old 参数");
+        }
     }
 
     #[gpui_kit::test]

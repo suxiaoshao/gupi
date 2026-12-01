@@ -1012,6 +1012,54 @@ pub(in crate::home) mod tests {
     }
 
     #[gpui_kit::test]
+    fn copying_a_selection_inside_ime_preedit_copies_displayed_text(cx: &mut TestAppContext) {
+        let (home, visual) = setup_initialized(
+            cx,
+            layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                    let ready = serde_json::from_value(serde_json::json!({
+                        "sessionId": "ime-copy",
+                        "isStreaming": false,
+                        "isCompacting": false,
+                    }))
+                    .unwrap();
+                    home.state.update(cx, |state, _| {
+                        *state
+                            .sessions_for_test()
+                            .get_mut("empty")
+                            .unwrap()
+                            .state_for_test() = Some(ready);
+                    });
+                    home.sync(false, window, cx);
+                });
+            },
+        );
+        visual.update(|window, cx| {
+            home.read(cx).input.clone().update(cx, |input, cx| {
+                input.set_value("你好", window, cx);
+                input.set_selected_range(0..0, window, cx);
+                input.focus(window, cx);
+                input.replace_and_mark_text_in_range(None, "ab", Some(0..1), window, cx);
+            });
+            window.render_frame(cx);
+        });
+        visual.dispatch_action(gpui_kit::component::input::Copy);
+        visual.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("a")
+            );
+            let input = home.read(cx).input.read(cx);
+            assert_eq!(input.document(cx).unwrap().markdown(), "你好");
+            assert_eq!(input.value(cx), "ab你好");
+        });
+    }
+
+    #[gpui_kit::test]
     fn saved_source_ratio_is_applied_before_first_frame(cx: &mut TestAppContext) {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("state.toml");

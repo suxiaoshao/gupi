@@ -517,7 +517,7 @@ impl Editor {
     fn copy(&mut self, cx: &mut Context<Self>) {
         let selection = self.selected_range();
         if !selection.is_empty()
-            && let Some(draft) = self.document(cx)
+            && let Some(draft) = self.displayed(cx)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 draft.edit_slice(selection).markdown(),

@@ -12,7 +12,7 @@ actions!(gupi, [Bang, EmptyShellBackspace, EscapeShell]);
 
 pub(super) fn init(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("!", Bang, Some("GupiComposer > Input && !GupiQuoteComment")),
+        KeyBinding::new("!", Bang, Some("GupiComposer > Input && ComposerDocument")),
         KeyBinding::new("!", Bang, Some("GupiShell > Input")),
         KeyBinding::new("backspace", EmptyShellBackspace, Some("GupiShell > Input")),
         KeyBinding::new("escape", EscapeShell, Some("GupiShell")),
@@ -74,11 +74,9 @@ impl HomeView {
     fn shell_entry_allowed(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.shown_key.as_ref() == self.state.read(cx).selected().as_ref()
             && self.input.focus_handle(cx).is_focused(window)
-            && self.input.update(cx, |input, cx| {
-                input.presentation().is_editable()
-                    && input.selected_range() == (0..0)
-                    && input.marked_text_range(window, cx).is_none()
-            })
+            && self.input.read(cx).editable(cx)
+            && self.input.read(cx).selected_range() == (0..0)
+            && !self.input.read(cx).is_composing()
     }
     pub(super) fn shell_bang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shell_open() {

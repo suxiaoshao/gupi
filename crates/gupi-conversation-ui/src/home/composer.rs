@@ -6,7 +6,6 @@ use gpui_kit::component::button::DropdownButton;
 use gpui_kit::component::group_box::GroupBox;
 use gpui_kit::component::group_box::GroupBoxVariants as _;
 use gpui_kit::component::input::InputGroupButton;
-use gpui_kit::component::input::InputToken;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -435,37 +434,30 @@ impl HomeView {
         } else if self.shell_open() {
             editor = editor.child(self.render_shell_composer(window, cx));
         } else {
-            let owner = cx.entity().downgrade();
+            let Some(view) = self.views.get(&key) else {
+                return div().into_any_element();
+            };
+            let readonly = preview || !session.can_edit_draft();
             let resource = self.resource_context(&key, cx);
-            let input = Textarea::new(&self.input)
-                .aria_label(t(cx, "conversation-input"))
-                .token(|context, _, _| {
-                    InputToken::new(context).icon(if context.token().id().starts_with("skill:") {
-                        IconName::BookOpen
-                    } else if context.token().id().starts_with("directory:") {
-                        IconName::Folder
-                    } else {
-                        IconName::FileText
-                    })
-                })
-                .on_token_click(cx.listener(
-                    move |this,
-                          event: &gpui_kit::component::input::InlineTokenClickEvent,
-                          window,
-                          cx| {
+            let token_owner = cx.weak_entity();
+            let paste_owner = cx.weak_entity();
+            let cards = view.quote_attachments.downgrade();
+            let input = editor::Surface {
+                entity: self.input.clone(),
+                readonly,
+                token_click: std::sync::Arc::new(move |token, event, window, cx| {
+                    _ = token_owner.update(cx, |this, cx| {
                         let Some(resource) = resource
                             .as_ref()
                             .filter(|resource| resource.is_current(this, cx))
                         else {
                             return;
                         };
-                        if let Some(path) =
-                            gupi_resources::composer_resources::file_path(event.token())
-                        {
+                        if let Some(path) = gupi_resources::composer_resources::file_path(token) {
                             this.open_resource(
                                 resource.clone(),
                                 path.to_path_buf(),
-                                matches!(event.click(), ClickEvent::Keyboard(_)),
+                                matches!(event, ClickEvent::Keyboard(_)),
                                 window,
                                 cx,
                             );
@@ -477,10 +469,7 @@ impl HomeView {
                             .current()
                             .and_then(|s| s.commands().data())
                             .and_then(|commands| {
-                                gupi_resources::composer_resources::command(
-                                    event.token().text(),
-                                    commands,
-                                )
+                                gupi_resources::composer_resources::command(token.text(), commands)
                             })
                             .cloned();
                         if let Some(command) = command {
@@ -518,18 +507,19 @@ impl HomeView {
                                     })
                             });
                         }
-                    },
-                ))
-                .on_paste(move |item, window, cx| {
-                    owner
+                    });
+                }),
+                quote_click: Rc::new(move |id, anchor, window, cx| {
+                    _ = cards.update(cx, |cards, cx| cards.open_floating(id, anchor, window, cx));
+                }),
+                paste: Rc::new(move |item, window, cx| {
+                    paste_owner
                         .update(cx, |this, cx| {
                             this.paste_shell_entry(item, window, cx)
                                 || this.paste_attachments(item, window, cx)
                         })
                         .unwrap_or(false)
-                });
-            let Some(view) = self.views.get(&key) else {
-                return div().into_any_element();
+                }),
             };
             let file_owner = cx.weak_entity();
             let mut actions = h_flex().flex_none().items_center().gap_2().child(
@@ -702,11 +692,7 @@ impl HomeView {
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                     this.attach_paths(paths.paths().to_vec(), window, cx)
                 }))
-                .child(
-                    composer
-                        .build()
-                        .readonly(preview || !session.can_edit_draft()),
-                );
+                .child(composer.build(cx));
         }
         if session.pending_count() > 0 {
             shell = shell.child(self.render_queue(&key, preview, cx));

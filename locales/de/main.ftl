@@ -640,6 +640,10 @@ conversation-find-placeholder = In Unterhaltung suchen
 conversation-find-count = { $current } von { $total }
 conversation-find-previous = Vorheriger Treffer (Umschalt+Enter)
 conversation-find-next = Nächster Treffer (Enter)
+composer-find = Im Entwurf suchen
+composer-match-case = Groß-/Kleinschreibung beachten
+composer-replace = Ersetzen
+composer-replace-all = Alle ersetzen
 conversation-find-close = Suche schließen (Esc)
 
 # Composer resources
@@ -1433,6 +1437,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] geänderte Seite
     } · { $start }–{ $end } Zeilen
 quote-command-unavailable = Dieser Befehl unterstützt noch keine Zitate. Formuliere ihn als normale Nachricht oder entferne die Zitate vor dem Senden.
+quote-invalid-boundary = Verschiebe das Zitat vor dem Senden aus dem Codeblock, Kommentar oder anderen Markdown-Block.
 
 quote-count =
     { $count ->

@@ -633,6 +633,10 @@ conversation-find-placeholder = 会話内を検索
 conversation-find-count = { $current } / { $total }
 conversation-find-previous = 前の一致（Shift+Enter）
 conversation-find-next = 次の一致（Enter）
+composer-find = 下書き内を検索
+composer-match-case = 大文字と小文字を区別
+composer-replace = 置換
+composer-replace-all = すべて置換
 conversation-find-close = 検索を閉じる（Esc）
 
 # Composer resources
@@ -1407,6 +1411,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] 変更後
     } · { $start }–{ $end } 行
 quote-command-unavailable = このコマンドにはまだ引用を添付できません。通常のメッセージに書き直すか、引用を削除してから送信してください。
+quote-invalid-boundary = 引用を囲んでいるコードブロックやコメントなどの Markdown ブロックの外に移動してから送信してください。
 
 quote-count =
     { $count ->

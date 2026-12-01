@@ -4795,6 +4795,7 @@ dependencies = [
  "tempfile",
  "time",
  "tracing",
+ "unicode-segmentation",
  "url",
 ]
 

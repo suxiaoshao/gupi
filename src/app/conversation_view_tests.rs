@@ -1109,7 +1109,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
     visual.run_until_parked();
     visual.update(|window, cx| {
         first.update(cx, |input, cx| {
-            input.set_selected_range(2..2, cx);
+            input.set_selected_range(2..2, window, cx);
             input.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
         });
         state.update(cx, |_, cx| {
@@ -1118,7 +1118,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
     });
     visual.run_until_parked();
     visual.update(|window, cx| {
-        assert_eq!(first.read(cx).value().as_ref(), "abnicd");
+        assert_eq!(first.read(cx).value(cx), "abnicd");
         assert_eq!(first.read(cx).cursor(), 4);
         first.update(cx, |input, cx| {
             assert!(input.marked_text_range(window, cx).is_some());
@@ -1146,7 +1146,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
     visual.update(|window, cx| {
         assert_eq!(home.read(cx).input().entity_id(), first.entity_id());
         assert!(other_focus.is_focused(window));
-        assert_eq!(first.read(cx).value().as_ref(), "abnicd");
+        assert_eq!(first.read(cx).value(cx), "abnicd");
         first.update(cx, |input, cx| {
             assert!(input.marked_text_range(window, cx).is_some());
             input.replace_text_in_range(None, "你", window, cx);
@@ -1155,7 +1155,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
     });
     visual.run_until_parked();
     visual.update(|_, cx| {
-        assert_eq!(first.read(cx).value().as_ref(), "ab你cd");
+        assert_eq!(first.read(cx).value(cx), "ab你cd");
         assert_eq!(
             state.read(cx).sessions()["second"].draft().text().as_ref(),
             "second"
@@ -1164,7 +1164,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
     visual.dispatch_action(gpui_kit::component::input::Undo);
     visual.run_until_parked();
     visual.update(|_, cx| {
-        assert_eq!(first.read(cx).value().as_ref(), "abcd");
+        assert_eq!(first.read(cx).value(cx), "abcd");
     });
     // An explicit external edit still replaces the retained editor.
     visual.update(|_, cx| {
@@ -1173,7 +1173,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
         });
     });
     visual.run_until_parked();
-    visual.update(|_, cx| assert_eq!(first.read(cx).value().as_ref(), "external"));
+    visual.update(|_, cx| assert_eq!(first.read(cx).value(cx), "external"));
     // An explicit request resolves the deferred selection before focusing.
     visual.update(|window, cx| {
         other_focus.focus(window, cx);
@@ -1184,7 +1184,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
         home.update(cx, |home, cx| home.focus_composer(window, cx));
         let input = home.read(cx).input().read(cx);
         assert!(input.focus_handle(cx).is_focused(window));
-        assert_eq!(input.value().as_ref(), "second");
+        assert_eq!(input.value(cx), "second");
     });
     visual.simulate_input(" typed");
     visual.update(|_, cx| {
@@ -1192,7 +1192,7 @@ fn session_editors_preserve_composition_selection_and_undo_across_switches(
             state.read(cx).sessions()["second"].draft().text().as_ref(),
             "second typed"
         );
-        assert_eq!(first.read(cx).value().as_ref(), "external");
+        assert_eq!(first.read(cx).value(cx), "external");
     });
 }
 

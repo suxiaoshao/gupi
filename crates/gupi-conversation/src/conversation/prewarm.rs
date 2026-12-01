@@ -20,7 +20,7 @@ impl Session {
             && !self.model_change.unconfirmed()
             && self.pending_ui.is_empty()
             && self.empty_conversation()
-            && self.draft.text().is_empty()
+            && self.draft.is_empty()
             && self.error.is_none()
             && self.core_read.error().is_none()
     }
@@ -69,7 +69,7 @@ impl ConversationState {
                 || session.core_read.error().is_some()
                 || !session.pending_ui.is_empty()
                 || !session.empty_conversation()
-                || !session.draft.text().is_empty()
+                || !session.draft.is_empty()
             {
                 tracing::warn!("Discarding unusable standby conversation");
                 self.discard_standby(cx);

@@ -527,7 +527,7 @@ pub(in crate::home) mod tests {
     // Opening the palette captures the source before focus changes; adding a
     // session attachment must leave the existing editor content untouched.
     #[gpui_kit::test]
-    fn quote_palette_adds_attachment_without_editing_existing_draft(cx: &mut TestAppContext) {
+    fn quote_palette_inserts_at_caret_and_comment_edits_are_undoable(cx: &mut TestAppContext) {
         use gpui_kit::base::input::InlineToken;
         use gupi_conversation::history::DisplayMessage;
         let (home, visual) = setup_initialized(
@@ -557,20 +557,20 @@ pub(in crate::home) mod tests {
                     home.sync(false, window, cx);
                     home.input.update(cx, |input, cx| {
                         input.set_value("draft ", window, cx);
-                        input.replace_range_with_token(
+                        input.insert_token(
                             6..6,
                             InlineToken::new("file-fixture", "@note.txt"),
                             window,
                             cx,
-                        ).unwrap();
-                        input.set_selected_range(0..5, cx);
+                        );
+                        input.set_selected_range(0..5, window, cx);
                     });
                 });
             },
         );
         visual.run_until_parked();
         visual.update(|window, cx| window.render_frame(cx));
-        let (original, original_selection, captured) = visual.update(|window, cx| {
+        let captured = visual.update(|window, cx| {
             home.update(cx, |home, cx| {
                 let view = &home.views[home.shown_key.as_ref().unwrap()];
                 let markdown = view.markdown.get(
@@ -585,10 +585,8 @@ pub(in crate::home) mod tests {
                     text.focus_handle().focus(window, cx);
                 });
                 let captured = home.capture_quote(window, cx).unwrap();
-                let original = home.input.read(cx).content().clone();
-                let original_selection = home.input.read(cx).selected_range();
                 home.open_commands(false, window, cx);
-                (original, original_selection, captured)
+                captured
             })
         });
         visual.run_until_parked();
@@ -597,24 +595,16 @@ pub(in crate::home) mod tests {
             window.press("enter", cx);
         });
         visual.run_until_parked();
-        visual.update(|_, cx| {
+        let id = visual.update(|window, cx| {
             home.update(cx, |home, cx| {
-                assert_eq!(home.input.read(cx).content(), original);
-                assert_eq!(home.input.read(cx).selected_range(), original_selection);
+                let input = home.input.read(cx);
+                assert_eq!(input.value(cx), "draft\u{fffc} \u{fffc}");
+                assert_eq!(input.selected_range(), 8..8);
                 let session = home.state.read(cx).current().unwrap();
                 assert_eq!(session.quotes().len(), 1);
                 assert_eq!(session.quotes()[0].selection.text, "Selected answer.\n");
-                assert_eq!(home.input.read(cx).content().tokens(), original.tokens());
-                assert_eq!(
-                    home.state.read(cx).current().unwrap().attachments().len(),
-                    1
-                );
-            })
-        });
-        visual.update(|window, cx| {
-            home.update(cx, |home, cx| {
-                assert_eq!(home.input.read(cx).content(), original);
-                home.quote(&quote::Quote(Some(captured.clone())), window, cx);
+                assert_eq!(session.attachments().len(), 1);
+                let id = session.quotes()[0].id.clone();
                 home.state.update(cx, |state, _| {
                     *state
                         .sessions_for_test()
@@ -623,73 +613,15 @@ pub(in crate::home) mod tests {
                         .binding_for_test() += 1;
                 });
                 home.quote(&quote::Quote(Some(captured)), window, cx);
-                assert_eq!(home.input.read(cx).content(), original);
-                assert_eq!(home.state.read(cx).current().unwrap().quotes().len(), 2);
+                assert_eq!(home.state.read(cx).current().unwrap().quotes().len(), 1);
+                id
             })
         });
-        let id = visual.update(|_, cx| {
-            home.read(cx).state.read(cx).current().unwrap().quotes()[0]
-                .id
-                .clone()
-        });
+        let card = format!("quote-card-{id}");
         visual.update(|window, cx| {
-            assert_eq!(
-                window
-                    .find("quote-list-open")
-                    .label()
-                    .unwrap()
-                    .replace(['\u{2068}', '\u{2069}'], ""),
-                "2 quotes"
-            );
-            let pill = window.find("quote-list-open").bounds();
-            assert!(pill.size.height <= window.rem_size() * 1.5);
-            assert!(pill.contains(&window.find("quote-clear").bounds().center()));
-            home.read(cx).input.focus_handle(cx).focus(window, cx);
-            window.hover("quote-list-open", cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert!(window.try_find(format!("quote-edit-{id}")).is_some());
-            // A one-line selection ending in a newline must not reserve blank
-            // preview rows before its comment or the next attachment.
-            assert!(
-                window
-                    .find(format!("quote-preview-{id}"))
-                    .bounds()
-                    .size
-                    .height
-                    <= window.rem_size() * 1.75
-            );
-            assert!(
-                home.read(cx)
-                    .input
-                    .focus_handle(cx)
-                    .contains_focused(window, cx)
-            );
-            window.dispatch_event(
-                PlatformInput::KeyDown(KeyDownEvent {
-                    keystroke: Keystroke::parse("escape").unwrap(),
-                    is_held: false,
-                    prefer_character_input: false,
-                }),
-                cx,
-            );
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert!(window.try_find(format!("quote-edit-{id}")).is_none());
-            assert!(
-                home.read(cx)
-                    .input
-                    .focus_handle(cx)
-                    .contains_focused(window, cx)
-            );
-            window.click("quote-list-open", cx);
-            window.click(format!("quote-edit-{id}"), cx);
-            assert!(window.try_find(format!("quote-edit-{id}")).is_none());
-            let card = window.find("quote-comment-group").bounds();
-            let pill = window.find("quote-list-open").bounds();
-            assert!(card.bottom() < pill.top());
+            window.click(card.clone(), cx);
+            assert!(window.try_find("quote-comment-save").is_some());
+            window.click_at("quote-comment-group", point(px(20.), px(16.)), cx);
             window.input("Why this order?", cx);
             window.press("enter", cx);
         });
@@ -699,120 +631,25 @@ pub(in crate::home) mod tests {
                 home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
                 "Why this order?"
             );
-            window.click("quote-list-open", cx);
-            let preview = window.find(format!("quote-preview-{id}")).bounds();
-            let comment = window.find(format!("quote-comment-{id}")).bounds();
-            // The intervening comment label plus two small gaps, with no
-            // reserved preview lines between the actual text and its comment.
-            assert!(comment.top() - preview.bottom() <= window.rem_size() * 2.);
-        });
-        visual.update(|window, cx| {
-            window.click(format!("quote-edit-{id}"), cx);
-            // Existing comments start at the end, without replacing their text.
-            window.input(" + saved at end", cx);
-            window.press("enter", cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert_eq!(
-                home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
-                "Why this order? + saved at end"
-            );
-            window.click("quote-list-open", cx);
-            window.click(format!("quote-edit-{id}"), cx);
+            window.click(card.clone(), cx);
             window.press("secondary-a", cx);
-            window.input("Discard on Escape", cx);
+            window.input("Unsaved", cx);
             window.press("escape", cx);
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
             assert_eq!(
                 home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
-                "Why this order? + saved at end"
+                "Why this order?"
             );
-            window.click("quote-list-open", cx);
-            window.click(format!("quote-edit-{id}"), cx);
-            window.press("secondary-a", cx);
-            window.input("Discard on Cancel", cx);
-            assert!(window.try_find(format!("quote-edit-{id}")).is_none());
-            window.click("quote-comment-cancel", cx);
+            assert!(home.read(cx).input.focus_handle(cx).is_focused(window));
         });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert_eq!(
-                home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
-                "Why this order? + saved at end"
-            );
-            window.click("quote-list-open", cx);
-            window.click(format!("quote-edit-{id}"), cx);
-            window.press("secondary-a", cx);
-            window.input("Discarded by outside click", cx);
-            window.click("conversation-composer", cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert_eq!(
-                home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
-                "Why this order? + saved at end"
-            );
-            window.hover("quote-list-open", cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            window.click(format!("quote-edit-{id}"), cx);
-            assert!(window.try_find(format!("quote-edit-{id}")).is_none());
-            window.click_at("quote-comment-group", point(px(20.), px(16.)), cx);
-            for key in ["left", "right", "up", "down", "shift-enter"] {
-                window.press(key, cx);
-                assert!(window.try_find("quote-comment-save").is_some());
-            }
-            window.input("unsaved floating edit", cx);
-            window.click("conversation-composer", cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert!(window.try_find("quote-comment-save").is_none());
-            assert_eq!(
-                home.read(cx).state.read(cx).current().unwrap().quotes()[0].comment,
-                "Why this order? + saved at end"
-            );
-            window.click("quote-list-open", cx);
-            window.click(format!("quote-remove-{id}"), cx);
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert_eq!(
-                home.read(cx)
-                    .state
-                    .read(cx)
-                    .current()
-                    .unwrap()
-                    .quotes()
-                    .len(),
-                1
-            );
-            assert_eq!(
-                window
-                    .find("quote-list-open")
-                    .label()
-                    .unwrap()
-                    .replace(['\u{2068}', '\u{2069}'], ""),
-                "1 quote"
-            );
-            window.click("quote-clear", cx);
-        });
+        visual.simulate_keystrokes("secondary-z");
         visual.run_until_parked();
         visual.update(|_, cx| {
-            assert!(
-                home.read(cx)
-                    .state
-                    .read(cx)
-                    .current()
-                    .unwrap()
-                    .quotes()
-                    .is_empty()
-            );
-            assert_eq!(home.read(cx).input.read(cx).content(), original);
+            let session = home.read(cx).state.read(cx).current().unwrap();
+            assert!(session.quotes()[0].comment.is_empty());
+            assert_eq!(session.quotes()[0].selection.text, "Selected answer.\n");
         });
     }
 
@@ -916,7 +753,7 @@ pub(in crate::home) mod tests {
                     .len(),
                 1
             );
-            assert!(home.read(cx).input.read(cx).value().is_empty());
+            assert_eq!(home.read(cx).input.read(cx).value(cx), "\u{fffc}");
             assert!(view.read(cx).selected_text().is_empty());
             assert!(
                 home.read(cx).views["empty"]
@@ -1030,6 +867,7 @@ pub(in crate::home) mod tests {
                         .unwrap(),
                     );
                 });
+                home.sync(false, window, cx);
                 gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
                 let block = DiffBlock::patch(
                     "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n-old\n+new\n context\n",
@@ -1047,10 +885,18 @@ pub(in crate::home) mod tests {
                         .unwrap();
                 let capture = home.bind_quote(Ok(selection), cx).unwrap();
                 home.quote(&quote::Quote(Some(capture)), window, cx);
-                let quotes = home.state.read(cx).current().unwrap().quotes();
-                let text = quotes[0].formatted().replace(['\u{2068}', '\u{2069}'], "");
-                assert!(text.starts_with("Git · Staged — Content at selection: src/real.rs, modified side, lines 1–2\n```rust\n"), "{text}");
-                assert!(text.ends_with("new\ncontext\n```"), "{text}");
+                let session = home.state.read(cx).current().unwrap();
+                let quote = &session.quotes()[0];
+                assert_eq!(
+                    quote.title.replace(['\u{2068}', '\u{2069}'], ""),
+                    "Git · Staged — Content at selection: src/real.rs, modified side, lines 1–2"
+                );
+                assert!(
+                    session
+                        .document()
+                        .markdown()
+                        .ends_with("> ```rust\n> new\n> context\n> ```")
+                );
                 diff.update(cx, |state, cx| {
                     state.set_selected_lines(
                         Some(
@@ -1064,7 +910,7 @@ pub(in crate::home) mod tests {
                     quote::diff_selection(diff, "src/real.rs".into(), quote::FileKind::Staged, cx),
                     Err(quote::Unavailable::DiffLines)
                 ));
-                assert!(home.input.read(cx).value().is_empty());
+                assert_eq!(home.input.read(cx).value(cx), "\u{fffc}");
                 assert_eq!(home.state.read(cx).current().unwrap().quotes().len(), 1);
             })
         });

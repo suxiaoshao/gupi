@@ -561,6 +561,7 @@ fn feedback_text(message: &gupi_conversation::feedback::Feedback, cx: &App) -> S
         Feedback::TemplateUnusedFiles => "resource-template-unused-files",
         Feedback::TemplateUnclosedQuote => "resource-template-unclosed-quote",
         Feedback::QuotedCommandUnsupported => "quote-command-unavailable",
+        Feedback::InvalidQuoteBoundary => "quote-invalid-boundary",
     };
     gupi_settings::i18n::t_with_args(cx, key, &args)
 }

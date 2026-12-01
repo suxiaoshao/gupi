@@ -9,6 +9,7 @@ pub enum Feedback {
     TemplateUnusedFiles,
     TemplateUnclosedQuote,
     QuotedCommandUnsupported,
+    InvalidQuoteBoundary,
 }
 impl From<String> for Feedback {
     fn from(value: String) -> Self {

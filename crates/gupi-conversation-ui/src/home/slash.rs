@@ -13,8 +13,9 @@ pub(super) struct Completion {
 pub(crate) struct FileInsertion {
     key: String,
     binding: u64,
-    content: gpui_kit::component::input::InputContent,
+    content: gupi_conversation::draft::Draft,
     range: std::ops::Range<usize>,
+    pub(crate) anchor: Option<Bounds<Pixels>>,
 }
 impl Completion {
     pub(super) fn dismiss_file_query(&mut self) {
@@ -51,7 +52,7 @@ impl HomeView {
         if !session.can_edit_draft() {
             return;
         }
-        let text = self.input.read(cx).value();
+        let text = self.input.read(cx).value(cx);
         let mut range = gupi_resources::composer_resources::replacement(
             &text,
             from_composer,
@@ -69,18 +70,12 @@ impl HomeView {
         {
             range.end += 1;
         }
-        let end = range.start + token.text().len();
         // Dismissal precedes the Change event from this user edit.
         self.slash.leading_slash = true;
         self.slash.dismissed = true;
         self.input.update(cx, |input, cx| {
-            if input
-                .replace_range_with_token(range, token, window, cx)
-                .is_ok()
-            {
-                input.set_selected_range(end..end, cx);
-                input.focus(window, cx);
-            }
+            input.insert_token(range, token, window, cx);
+            input.focus(window, cx);
         });
     }
     pub(super) fn open_slash_if_needed(
@@ -90,12 +85,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         let input = self.input.read(cx);
-        let query = file_query(text, input.cursor()).filter(|range| {
-            !input
-                .tokens()
-                .iter()
-                .any(|token| token.range().start < range.end && token.range().end > range.start)
-        });
+        let query = file_query(text, input.cursor());
         if query.is_none() {
             self.slash.file_dismissed = false;
         }
@@ -108,13 +98,6 @@ impl HomeView {
             return;
         }
         if self.slash.changed(text)
-            && !self
-                .input
-                .read(cx)
-                .content()
-                .tokens()
-                .iter()
-                .any(|token| token.range().start == 0)
             && self.input.read(cx).focus_handle(cx).is_focused(window)
             && !(window.has_active_dialog(cx) || self.has_image_preview(cx))
             && self.command_input_allowed(cx)
@@ -150,7 +133,7 @@ impl HomeView {
     pub fn commands_closed(&mut self, from_composer: bool, cx: &mut Context<Self>) {
         self.command_panel = None;
         if from_composer {
-            self.slash.leading_slash = self.input.read(cx).value().starts_with('/');
+            self.slash.leading_slash = self.input.read(cx).value(cx).starts_with('/');
             self.slash.dismissed = self.slash.leading_slash;
         }
         self.slash.file_dismissed = true;
@@ -183,7 +166,7 @@ impl HomeView {
             Some((cx.weak_entity(), self.state.clone())),
             from_composer,
             if from_composer {
-                self.input.read(cx).value().to_string()
+                self.input.read(cx).value(cx).to_string()
             } else {
                 String::new()
             },
@@ -212,10 +195,15 @@ impl HomeView {
         let insertion = self.capture_file_insertion(range, cx);
         let query = insertion
             .as_ref()
-            .and_then(|insertion| insertion.content.text().get(insertion.range.clone()))
+            .and_then(|insertion| {
+                insertion
+                    .content
+                    .editing_text()
+                    .get(insertion.range.clone())
+                    .map(ToOwned::to_owned)
+            })
             .filter(|text| text.starts_with('@'))
-            .unwrap_or("@")
-            .to_owned();
+            .unwrap_or_else(|| "@".into());
         self.slash.file_dismissed = true;
         let quote = self.capture_quote(window, cx);
         self.command_panel = Some(CommandPalette::open_with_context(
@@ -239,13 +227,14 @@ impl HomeView {
         let session = state.current()?;
         let input = self.input.read(cx);
         let range = range.unwrap_or_else(|| input.selected_range());
-        let content = input.content();
-        content.text().get(range.clone())?;
+        let content = input.document(cx)?.clone();
+        input.value(cx).get(range.clone())?;
         Some(FileInsertion {
             key: key.clone(),
             binding: session.binding(),
             content,
             range,
+            anchor: input.anchor(),
         })
     }
 
@@ -261,7 +250,7 @@ impl HomeView {
             || !state
                 .current()
                 .is_some_and(|session| session.binding() == insertion.binding)
-            || self.input.read(cx).content() != insertion.content
+            || self.input.read(cx).document(cx) != Some(&insertion.content)
         {
             return;
         }
@@ -283,7 +272,7 @@ impl HomeView {
         {
             return;
         }
-        let text = self.input.read(cx).value();
+        let text = self.input.read(cx).value(cx);
         let leading_space = range.start > 0 && !text[..range.start].ends_with(char::is_whitespace);
         if text[range.end..].starts_with(' ') {
             range.end += 1;
@@ -291,16 +280,7 @@ impl HomeView {
         let token = gupi_resources::composer_resources::file_token(path, leading_space);
         self.slash.file_dismissed = true;
         self.input.update(cx, |input, cx| {
-            // Paths containing line breaks cannot be atomic tokens. Preserve
-            // their exact reference as editable text instead of losing the file.
-            match input.replace_range_with_token(range.clone(), token.clone(), window, cx) {
-                Ok(()) => {}
-                Err(gpui_kit::component::input::InlineTokenError::InvalidToken) => {
-                    input.set_selected_range(range, cx);
-                    input.replace(token.text(), window, cx);
-                }
-                Err(_) => return,
-            }
+            input.insert_token(range, token, window, cx);
             input.focus(window, cx);
         });
     }
@@ -338,6 +318,7 @@ fn file_query(text: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
 
 fn reference_boundary(c: char) -> bool {
     c.is_whitespace()
+        || c == '\u{fffc}'
         || matches!(
             c,
             '，' | '。'
@@ -451,7 +432,7 @@ mod tests {
                 home.slash.file_dismissed = true;
                 home.input.update(cx, |input, cx| {
                     input.set_value(original, window, cx);
-                    input.set_selected_range(9..9, cx);
+                    input.set_selected_range(9..9, window, cx);
                     input.focus(window, cx);
                 });
                 home.open_files(Some(4..10), window, cx);
@@ -486,7 +467,7 @@ mod tests {
         visual.simulate_keystrokes("tab");
         visual.update(|_, cx| {
             assert!(home.read(cx).command_panel.is_some());
-            assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original);
+            assert_eq!(home.read(cx).input.read(cx).value(cx), original);
         });
         settle(&home, visual);
         visual.update(|window, cx| {
@@ -503,13 +484,22 @@ mod tests {
             let home = home.read(cx);
             assert!(home.command_panel.is_none());
             let input = home.input.read(cx);
-            assert_eq!(input.content().tokens().len(), 1);
-            assert!(input.value().starts_with("see "));
-            assert!(input.value().ends_with(" suffix"));
+            assert_eq!(
+                input
+                    .document(cx)
+                    .unwrap()
+                    .nodes()
+                    .iter()
+                    .filter_map(gupi_conversation::draft::DraftNode::token)
+                    .count(),
+                1
+            );
+            assert!(input.value(cx).starts_with("see "));
+            assert!(input.document(cx).unwrap().markdown().ends_with(" suffix"));
             assert!(input.focus_handle(cx).is_focused(window));
         });
         visual.dispatch_action(gpui_kit::component::input::Undo);
-        visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original));
+        visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value(cx), original));
         visual.update(|window, cx| {
             home.update(cx, |home, cx| home.open_files(Some(4..10), window, cx))
         });
@@ -518,7 +508,7 @@ mod tests {
         visual.update(|window, cx| {
             let home = home.read(cx);
             assert!(home.command_panel.is_none());
-            assert_eq!(home.input.read(cx).value().as_ref(), original);
+            assert_eq!(home.input.read(cx).value(cx), original);
             assert!(home.input.read(cx).focus_handle(cx).is_focused(window));
         });
         // The previous cancelled picker cannot lend its range to either
@@ -527,7 +517,7 @@ mod tests {
             visual.update(|window, cx| {
                 home.update(cx, |home, cx| {
                     home.input
-                        .update(cx, |input, cx| input.set_selected_range(0..0, cx));
+                        .update(cx, |input, cx| input.set_selected_range(0..0, window, cx));
                     home.open_commands(from_composer, window, cx);
                 })
             });
@@ -543,7 +533,7 @@ mod tests {
             if !from_composer {
                 visual.update(|_, cx| {
                     assert!(home.read(cx).command_panel.is_some());
-                    assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original);
+                    assert_eq!(home.read(cx).input.read(cx).value(cx), original);
                 });
                 settle(&home, visual);
                 visual.update(|window, _| {
@@ -555,16 +545,13 @@ mod tests {
             }
             visual.update(|_, cx| {
                 let home = home.read(cx);
-                let content = home.input.read(cx).content();
+                let content = home.input.read(cx).document(cx).unwrap().clone();
                 assert!(home.command_panel.is_none());
-                assert_eq!(content.tokens().len(), 1);
-                assert_eq!(content.tokens()[0].range().start, 0);
-                assert!(content.text().ends_with(original));
+                assert!(content.nodes()[0].token().is_some());
+                assert!(content.markdown().ends_with(original));
             });
             visual.dispatch_action(gpui_kit::component::input::Undo);
-            visual.update(|_, cx| {
-                assert_eq!(home.read(cx).input.read(cx).value().as_ref(), original)
-            });
+            visual.update(|_, cx| assert_eq!(home.read(cx).input.read(cx).value(cx), original));
         }
         // A changed source range must not fall back to replacing the new selection.
         visual.update(|window, cx| {
@@ -575,17 +562,17 @@ mod tests {
                     input.set_value("new @\"src\" suffix", window, cx)
                 });
                 home.select_file(file.clone(), insertion, window, cx);
-                assert_eq!(home.input.read(cx).value().as_ref(), "new @\"src\" suffix");
+                assert_eq!(home.input.read(cx).value(cx), "new @\"src\" suffix");
                 home.close_commands(window, cx);
                 home.input
-                    .update(cx, |input, cx| input.set_selected_range(0..0, cx));
+                    .update(cx, |input, cx| input.set_selected_range(0..0, window, cx));
                 let empty = home.capture_file_insertion(None, cx).unwrap();
                 home.open_files(None, window, cx);
                 home.input.update(cx, |input, cx| {
                     input.set_value("replacement draft", window, cx)
                 });
                 home.select_file(file, empty, window, cx);
-                assert_eq!(home.input.read(cx).value().as_ref(), "replacement draft");
+                assert_eq!(home.input.read(cx).value(cx), "replacement draft");
                 home.close_commands(window, cx);
             })
         });

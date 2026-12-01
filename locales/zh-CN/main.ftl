@@ -640,6 +640,10 @@ conversation-find-placeholder = 查找会话正文
 conversation-find-count = { $current } / { $total }
 conversation-find-previous = 上一处（Shift+Enter）
 conversation-find-next = 下一处（Enter）
+composer-find = 在草稿中查找
+composer-match-case = 区分大小写
+composer-replace = 替换
+composer-replace-all = 全部替换
 conversation-find-close = 关闭查找（Esc）
 
 # Composer resources
@@ -1414,6 +1418,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] 新侧
     } · { $start }–{ $end } 行
 quote-command-unavailable = 此命令暂不支持附带引用。请改写为普通消息，或移除引用后发送。
+quote-invalid-boundary = 请将引用移到包住它的代码块、注释或其他 Markdown 块之外，再发送。
 
 quote-count =
     { $count ->

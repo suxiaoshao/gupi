@@ -99,11 +99,11 @@ impl HomeView {
     }
     pub(super) fn render_attachments(
         &self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let session = self.state.read(cx).current()?;
-        if session.attachments().is_empty() && session.quotes().is_empty() {
+        if session.attachments().is_empty() {
             return None;
         }
         let key = self.shown_key.clone().unwrap_or_default();
@@ -114,13 +114,7 @@ impl HomeView {
                 .and_then(|view| view.preview.as_deref())
                 .is_none_or(|id| session.history().on_current_path(id));
         let attachments = session.attachments().clone();
-        let quotes = session.quotes().to_vec();
-        let quote_ids: Vec<_> = quotes.iter().map(|q| q.id.clone()).collect();
         let order = session.attachment_order().to_vec();
-        if let Some(view) = self.views.get(&key) {
-            view.quote_attachments
-                .update(cx, |cards, cx| cards.set_enabled(editable, cx));
-        }
         let mut cards: HashMap<String, AnyElement> = attachments
             .iter()
             .map(|attachment| {
@@ -196,30 +190,11 @@ impl HomeView {
                 (attachment.id.clone(), card.into_any_element())
             })
             .collect();
-        let mut pill = (!quotes.is_empty()).then(|| {
-            self.views
-                .get(&key)
-                .unwrap()
-                .quote_attachments
-                .update(cx, |quotes, cx| quotes.render_pill(window, cx))
-        });
-        let mut children = Vec::new();
-        for id in order
+        let children = order
             .iter()
             .chain(attachments.iter().map(|a| &a.id))
-            .chain(quote_ids.iter())
-        {
-            if let Some(card) = cards.remove(id) {
-                children.push(card);
-            } else if quote_ids.contains(id)
-                && let Some(pill) = pill.take()
-            {
-                children.push(pill);
-            }
-        }
-        if let Some(pill) = pill {
-            children.push(pill);
-        }
+            .filter_map(|id| cards.remove(id))
+            .collect::<Vec<_>>();
         let view = self.views.get(&key)?;
         let handle = view.attachment_scroll.clone();
         Some(

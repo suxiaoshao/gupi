@@ -18,6 +18,7 @@ mod reconnect;
 mod renaming;
 mod shell;
 mod temporary;
+use crate::draft::{Draft, DraftNode};
 use crate::history::DisplayMessage;
 use crate::session_catalog;
 use crate::session_catalog::Discovery;
@@ -231,10 +232,9 @@ pub struct Session {
     internal: bool,
     replenish: bool,
     directory: Option<Task<()>>,
-    draft: InputContent,
+    draft: Draft,
     preparing: bool,
     attachments: Vec<crate::attachments::Attachment>,
-    quotes: Vec<Arc<crate::quotes::QuoteAttachment>>,
     attachment_order: Vec<String>,
     attachments_read: Option<Task<()>>,
     pending_template: Option<gupi_resources::composer_resources::PendingTemplate>,
@@ -290,17 +290,67 @@ pub struct Session {
 }
 const INPUT_HISTORY_LIMIT: usize = 100;
 impl Session {
+    fn set_editor_text(&mut self, text: &str) -> bool {
+        if self.draft.markdown() == text {
+            return false;
+        }
+        let draft = self.draft.with_editor_text(text);
+        if self.draft == draft {
+            return false;
+        }
+        self.draft = draft;
+        self.draft_revision += 1;
+        true
+    }
+
+    /// Produces the actual message sent through the Pi prompt RPC.
+    fn message_for_draft(
+        &self,
+        command_text: &str,
+        known_command: bool,
+    ) -> Result<String, crate::feedback::Feedback> {
+        use crate::feedback::Feedback;
+        if let Some(template) = &self.pending_template {
+            let prefix = gupi_resources::composer_resources::template_message(
+                &template.name,
+                &template.body,
+                "",
+            );
+            if prefix.starts_with('/') {
+                if self.draft.quotes().next().is_some() {
+                    return Err(Feedback::QuotedCommandUnsupported);
+                }
+                return Ok(gupi_resources::composer_resources::template_message(
+                    &template.name,
+                    &template.body,
+                    command_text,
+                ));
+            }
+            return self
+                .draft
+                .prompt_text(&prefix)
+                .map_err(|_| Feedback::InvalidQuoteBoundary);
+        }
+        let dispatch = known_command
+            || command_text.starts_with("/skill:")
+            || (command_text.starts_with('/') && self.commands.data().is_none());
+        if dispatch && self.draft.quotes().next().is_some() {
+            return Err(Feedback::QuotedCommandUnsupported);
+        }
+        self.draft
+            .prompt_text("")
+            .map_err(|_| Feedback::InvalidQuoteBoundary)
+    }
+
     pub fn info(&self) -> &SessionInfo {
         &self.info
     }
     pub fn input_history(&self) -> &[String] {
         self.input_history.as_deref().unwrap_or_default()
     }
-    // Pi records the submitted editor text, trimmed and without consecutive repeats.
     fn record_input(&mut self, text: &str) {
-        let text = text.trim();
         let history = self.input_history.get_or_insert_with(Vec::new);
-        if text.is_empty() || history.last().is_some_and(|last| last == text) {
+        if text.trim().is_empty() || history.last().is_some_and(|last| last == text) {
             return;
         }
         history.push(text.to_owned());
@@ -325,11 +375,14 @@ impl Session {
             self.record_input(&text);
         }
     }
-    pub fn draft(&self) -> &InputContent {
+    pub fn draft(&self) -> InputContent {
+        self.draft.command_content()
+    }
+    pub fn document(&self) -> &Draft {
         &self.draft
     }
-    pub fn quotes(&self) -> &[Arc<crate::quotes::QuoteAttachment>] {
-        &self.quotes
+    pub fn quotes(&self) -> Vec<Arc<crate::quotes::QuoteAttachment>> {
+        self.draft.quotes().cloned().collect()
     }
     pub fn attachment_order(&self) -> &[String] {
         &self.attachment_order
@@ -483,7 +536,6 @@ impl Session {
             draft: draft.into(),
             preparing: false,
             attachments: Vec::new(),
-            quotes: Vec::new(),
             attachment_order: Vec::new(),
             attachments_read: None,
             pending_template: None,
@@ -548,7 +600,7 @@ impl Session {
         revision: Option<u64>,
         used_template: bool,
         attachment_ids: &[String],
-        quotes: &[std::sync::Arc<crate::quotes::QuoteAttachment>],
+        quote_ids: &[String],
     ) -> bool {
         self.finish_submission(true);
         let mut changed = false;
@@ -556,18 +608,18 @@ impl Session {
             self.pending_template = None;
         }
         self.attachments.retain(|a| !attachment_ids.contains(&a.id));
-        let before = self.quotes.len();
-        self.quotes
-            .retain(|q| !quotes.iter().any(|sent| sent.id == q.id));
-        changed |= before != self.quotes.len();
-        self.attachment_order.retain(|id| {
-            self.quotes.iter().any(|q| &q.id == id) || self.attachments.iter().any(|a| &a.id == id)
-        });
+        self.attachment_order
+            .retain(|id| self.attachments.iter().any(|a| &a.id == id));
         // Extension editor updates belong to the next submission.
         if revision == Some(self.draft_revision) {
-            changed |= !self.draft.text().is_empty();
-            self.draft = "".into();
+            changed |= !self.draft.is_empty();
+            self.draft = Draft::default();
             self.draft_revision += 1;
+        } else if !quote_ids.is_empty() {
+            let before = self.draft.quotes().count();
+            self.draft
+                .retain_quotes(|quote| !quote_ids.contains(&quote.id));
+            changed |= before != self.draft.quotes().count();
         }
         changed
     }
@@ -638,8 +690,8 @@ impl Session {
         }
     }
     pub fn composer_empty(&self) -> bool {
-        self.draft.text().trim().is_empty()
-            && self.quotes.is_empty()
+        self.draft.command_content().text().trim().is_empty()
+            && self.draft.quotes().next().is_none()
             && self.attachments.is_empty()
             && self.attachments_read.is_none()
     }
@@ -737,9 +789,18 @@ struct DraftFile {
     session_id: Option<String>,
     cwd: PathBuf,
     path: PathBuf,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     draft: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     quotes: Vec<crate::quotes::QuoteAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<StoredDraft>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "version")]
+enum StoredDraft {
+    #[serde(rename = "1")]
+    V1 { content: Draft },
 }
 struct Snapshot {
     state: protocol::SessionState,
@@ -953,12 +1014,7 @@ impl ConversationState {
         };
         session.state = Some(prepared.snapshot);
         session.preparing = false;
-        session.attachment_order = prepared
-            .attachments
-            .iter()
-            .map(|a| a.id.clone())
-            .chain(session.quotes.iter().map(|q| q.id.clone()))
-            .collect();
+        session.attachment_order = prepared.attachments.iter().map(|a| a.id.clone()).collect();
         session.attachments = prepared.attachments;
         session.pending_template = Some(prepared.template);
         session.info.name = Some(prepared.name);
@@ -1154,11 +1210,9 @@ impl ConversationState {
         notify(cx);
     }
     fn restore_drafts(&mut self, saved: WorkspaceFile) {
-        for draft in saved
-            .drafts
-            .into_iter()
-            .filter(|draft| !draft.draft.is_empty() || !draft.quotes.is_empty())
-        {
+        for draft in saved.drafts.into_iter().filter(|draft| {
+            draft.document.is_some() || !draft.draft.is_empty() || !draft.quotes.is_empty()
+        }) {
             self.sessions.entry(draft.key.clone()).or_insert_with(|| {
                 let mut session = Session::new(
                     SessionInfo {
@@ -1170,10 +1224,12 @@ impl ConversationState {
                         activity: String::new(),
                         parent_session: None,
                     },
-                    draft.draft,
+                    String::new(),
                 );
-                session.attachment_order = draft.quotes.iter().map(|q| q.id.clone()).collect();
-                session.quotes = draft.quotes.into_iter().map(Arc::new).collect();
+                session.draft = match draft.document {
+                    Some(StoredDraft::V1 { content }) => content,
+                    None => Draft::from_legacy(&draft.draft, draft.quotes),
+                };
                 session
             });
         }
@@ -2010,9 +2066,7 @@ impl ConversationState {
         {
             s.content_revision += 1;
         }
-        if (!s.draft.text().is_empty() || !s.quotes.is_empty())
-            && old_identity != (s.info.id.clone(), s.info.path.clone())
-        {
+        if !s.draft.is_empty() && old_identity != (s.info.id.clone(), s.info.path.clone()) {
             self.save_changes(cx);
         }
         if scope == ReadScope::Full {
@@ -2044,8 +2098,7 @@ impl ConversationState {
         else {
             return false;
         };
-        session.attachment_order.push(quote.id.clone());
-        session.quotes.push(Arc::new(quote));
+        session.draft.push(DraftNode::quote(quote));
         session.draft_revision += 1;
         self.save_changes(cx);
         notify_controls(key, cx);
@@ -2066,11 +2119,11 @@ impl ConversationState {
         else {
             return false;
         };
-        let Some(quote) = session.quotes.iter_mut().find(|q| q.id == id) else {
+        let Some(quote) = session.draft.quotes().find(|q| q.id == id) else {
             return false;
         };
         if quote.comment != comment {
-            Arc::make_mut(quote).comment = comment;
+            session.draft.set_comment(id, comment, "Comment: ");
             session.draft_revision += 1;
             self.save_changes(cx);
             notify_controls(key, cx);
@@ -2085,10 +2138,9 @@ impl ConversationState {
         else {
             return;
         };
-        let old = session.quotes.len();
-        session.quotes.retain(|q| q.id != id);
-        session.attachment_order.retain(|item| item != id);
-        if old == session.quotes.len() {
+        let old = session.draft.quotes().count();
+        session.draft.retain_quotes(|q| q.id != id);
+        if old == session.draft.quotes().count() {
             return;
         }
         session.draft_revision += 1;
@@ -2096,11 +2148,14 @@ impl ConversationState {
         notify_controls(key, cx);
     }
     pub fn set_draft_content(&mut self, key: &str, text: InputContent, cx: &mut Context<Self>) {
+        self.set_document(key, text.into(), cx);
+    }
+    pub fn set_document(&mut self, key: &str, draft: Draft, cx: &mut Context<Self>) {
         if let Some(s) = self.sessions.get_mut(key)
             && !s.submitting()
-            && s.draft != text
+            && s.draft != draft
         {
-            s.draft = text;
+            s.draft = draft;
             s.draft_revision += 1;
             self.save_changes(cx);
             notify_controls(key, cx);
@@ -2126,7 +2181,7 @@ impl ConversationState {
         let Some(s) = self.sessions.get(key) else {
             return;
         };
-        let text = s.draft.text().to_string();
+        let text = s.draft.command_content().text().to_string();
         let revision = s.draft_revision;
         self.submit_text(key, text, Some(revision), mode, cx);
     }
@@ -2139,7 +2194,7 @@ impl ConversationState {
         let s = self.sessions.get(key)?;
         self.submit_text(
             key,
-            s.draft.text().to_string(),
+            s.draft.command_content().text().to_string(),
             Some(s.draft_revision),
             StreamingBehavior::Steer,
             cx,
@@ -2168,12 +2223,17 @@ impl ConversationState {
         } else {
             Vec::new()
         };
-        let quotes = if revision.is_some() {
-            self.sessions.get(key)?.quotes.clone()
+        let quote_ids = if revision.is_some() {
+            self.sessions
+                .get(key)?
+                .draft
+                .quotes()
+                .map(|quote| quote.id.clone())
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
-        if (text.trim().is_empty() && attachments.is_empty() && quotes.is_empty())
+        if (text.trim().is_empty() && attachments.is_empty() && quote_ids.is_empty())
             || !self.can_submit(key, cx)
         {
             return None;
@@ -2192,12 +2252,13 @@ impl ConversationState {
             .filter(|_| !used_template)
             .and_then(|commands| gupi_resources::composer_resources::command(&text, commands))
             .cloned();
+        let command_content = s.draft.command_content();
         let template_files = command
             .as_ref()
             .filter(|command| {
                 command.source == "prompt"
                     && revision.is_some()
-                    && s.draft.tokens().iter().any(|span| {
+                    && command_content.tokens().iter().any(|span| {
                         gupi_resources::composer_resources::file_path(span.token()).is_some()
                     })
             })
@@ -2208,35 +2269,24 @@ impl ConversationState {
                         .get("path")
                         .and_then(Value::as_str)
                         .map(PathBuf::from),
-                    gupi_resources::composer_resources::file_positions(&s.draft),
+                    gupi_resources::composer_resources::file_positions(&command_content),
                 )
             });
-        let mut prompt = Prompt::new(text);
-        if used_template {
-            let template = s.pending_template.as_ref().unwrap();
-            prompt.message = gupi_resources::composer_resources::template_message(
-                &template.name,
-                &template.body,
-                &prompt.message,
-            );
-        }
-        // Pi owns command dispatch and template/skill expansion. Quoted text
-        // must never become command arguments or turn a command into prose.
-        let requires_dispatch = if used_template {
-            prompt.message.starts_with('/')
+        let message = if revision.is_some() {
+            match s.message_for_draft(&text, command.is_some()) {
+                Ok(message) => message,
+                Err(message) => {
+                    cx.emit(ConversationEvent::Notify {
+                        message,
+                        error: true,
+                    });
+                    return None;
+                }
+            }
         } else {
-            command.is_some()
-                || prompt.message.starts_with("/skill:")
-                || (prompt.message.starts_with('/') && s.commands.data().is_none())
+            text
         };
-        if !quotes.is_empty() && requires_dispatch {
-            cx.emit(ConversationEvent::Notify {
-                message: crate::feedback::Feedback::QuotedCommandUnsupported,
-                error: true,
-            });
-            return None;
-        }
-        prompt.message = crate::quotes::compose(&quotes, &prompt.message);
+        let mut prompt = Prompt::new(message);
         notify_session(&key, cx);
         let attachment_ids: Vec<_> = attachments.iter().map(|a| a.id.clone()).collect();
         prompt.streaming_behavior = Some(mode);
@@ -2326,8 +2376,12 @@ impl ConversationState {
                                 error: false,
                             });
                         }
-                        draft_changed =
-                            s.accept_submission(revision, used_template, &attachment_ids, &quotes);
+                        draft_changed = s.accept_submission(
+                            revision,
+                            used_template,
+                            &attachment_ids,
+                            &quote_ids,
+                        );
                     }
                     Err((stage, category, error)) => {
                         s.reject_submission(stage, category, error, cx);
@@ -2347,7 +2401,7 @@ impl ConversationState {
             result: reply,
         };
         if revision.is_some() {
-            let text = s.draft.text().to_string();
+            let text = s.draft.markdown();
             s.record_input(&text);
         }
         Some(receiver)
@@ -2519,7 +2573,7 @@ impl ConversationState {
                         session.extension_title = extension_title;
                         session.instance = instance;
                         session.binding = binding + 1;
-                        if !session.draft.text().is_empty() {
+                        if !session.draft.is_empty() {
                             this.save_changes(cx);
                         }
                         this.refresh(&new_key, cx);
@@ -2844,11 +2898,9 @@ impl ConversationState {
                     });
                 }
                 UiMethod::SetEditorText { text } => {
-                    if s.draft == InputContent::new(text) {
+                    if !s.set_editor_text(text) {
                         return;
                     }
-                    s.draft = text.clone().into();
-                    s.draft_revision += 1;
                 }
                 UiMethod::SetTitle { title } => {
                     if s.extension_title.as_ref() == Some(title) {
@@ -2962,14 +3014,17 @@ impl ConversationState {
             drafts: self
                 .sessions
                 .iter()
-                .filter(|(_, s)| !s.draft.text().is_empty() || !s.quotes.is_empty())
+                .filter(|(_, s)| !s.draft.is_empty())
                 .map(|(key, s)| DraftFile {
                     key: key.clone(),
                     session_id: Some(s.info.id.clone()),
                     cwd: s.info.cwd.clone(),
                     path: s.info.path.clone(),
-                    draft: s.draft.text().to_string(),
-                    quotes: s.quotes.iter().map(|q| q.as_ref().clone()).collect(),
+                    draft: String::new(),
+                    quotes: Vec::new(),
+                    document: Some(StoredDraft::V1 {
+                        content: s.draft.clone(),
+                    }),
                 })
                 .collect(),
         }
@@ -3119,7 +3174,7 @@ impl Session {
     pub fn info_for_test(&mut self) -> &mut SessionInfo {
         &mut self.info
     }
-    pub fn draft_for_test(&mut self) -> &mut InputContent {
+    pub fn draft_for_test(&mut self) -> &mut Draft {
         &mut self.draft
     }
     pub fn attachments_for_test(&mut self) -> &mut Vec<crate::attachments::Attachment> {
@@ -3175,8 +3230,10 @@ impl ConversationState {
 mod tests {
 
     use super::ConversationState;
+    use super::Session;
     use super::WorkspaceFile;
     use super::catalog::CatalogState;
+    use crate::draft::{Draft, DraftNode};
     use crate::session_catalog::Catalog;
     use gpui_kit as gpui;
     use gpui_kit::AppContext;
@@ -3195,18 +3252,20 @@ mod tests {
             ], "leafId":"c"
         })).unwrap());
         session.seed_input_history();
-        assert_eq!(session.input_history(), ["first", "second"]);
+        assert_eq!(session.input_history(), [" first ", " second "]);
         session.record_input(" second ");
         session.record_input("   ");
-        assert_eq!(session.input_history(), ["first", "second"]);
+        assert_eq!(session.input_history(), [" first ", " second "]);
+        session.record_input("second");
+        assert_eq!(session.input_history(), [" first ", " second ", "second"]);
         for index in 0..101 {
             session.record_input(&format!(" input {index} "));
         }
         assert_eq!(session.input_history().len(), 100);
-        assert_eq!(session.input_history().first().unwrap(), "input 1");
-        assert_eq!(session.input_history().last().unwrap(), "input 100");
+        assert_eq!(session.input_history().first().unwrap(), " input 1 ");
+        assert_eq!(session.input_history().last().unwrap(), " input 100 ");
         session.seed_input_history();
-        assert_eq!(session.input_history().last().unwrap(), "input 100");
+        assert_eq!(session.input_history().last().unwrap(), " input 100 ");
     }
 
     #[test]
@@ -3222,7 +3281,10 @@ mod tests {
                 }
                 session.accept_submission(Some(4), false, &[], &[]);
                 assert_eq!(session.running(), running);
-                assert_eq!(session.draft.text(), if newer { "next draft" } else { "" });
+                assert_eq!(
+                    session.draft.command_content().text(),
+                    if newer { "next draft" } else { "" }
+                );
             }
         }
     }
@@ -3329,7 +3391,13 @@ mod tests {
                 "late text".into(),
             );
             assert!(!state.complete_preparation("a", prepared, cx));
-            assert!(state.sessions["a"].draft.text().is_empty());
+            assert!(
+                state.sessions["a"]
+                    .draft
+                    .command_content()
+                    .text()
+                    .is_empty()
+            );
         });
     }
 
@@ -3373,6 +3441,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn resending_unedited_editor_text_sends_identical_pi_bytes() {
+        let original = concat!(
+            "  前文\r\n\r\n",
+            "> **File — Content at selection: source.rs, lines 1–2**\r\n",
+            ">\r\n",
+            "> ~~~~rust\r\n",
+            "> value();  \r\n",
+            "> ~~~~\r\n",
+            ">\r\n",
+            "> **Comment:**  Keep these bytes.  \r\n",
+            "\r\n\r\n",
+            "尾文 \t\r\n",
+        );
+        let mut session = Session::from_rpc_messages(&[]);
+        assert!(session.set_editor_text(original));
+        let quote = session
+            .document()
+            .quotes()
+            .next()
+            .expect("B1 became an editable card");
+        assert_eq!(quote.selection.text, "value();  ");
+        let command_text = session.draft().text().to_string();
+        let prompt = session.message_for_draft(&command_text, false).unwrap();
+        assert_eq!(prompt.as_bytes(), original.as_bytes());
+    }
+
+    #[test]
+    fn pi_prompt_rejects_a_quote_inside_an_open_fence() {
+        use crate::quotes::{Origin, QuoteAttachment, Selection};
+        let mut session = Session::from_rpc_messages(&[]);
+        session.draft = Draft::from("```markdown\nexample");
+        session.draft.push(DraftNode::quote(QuoteAttachment::new(
+            Selection::new(
+                Origin::Message {
+                    role: "assistant".into(),
+                },
+                "captured text".into(),
+            ),
+            "Assistant — Content at selection:".into(),
+            "Assistant reply".into(),
+            "Comment: ".into(),
+        )));
+        let before = session.document().clone();
+        assert!(matches!(
+            session.message_for_draft(session.draft().text(), false),
+            Err(crate::feedback::Feedback::InvalidQuoteBoundary)
+        ));
+        assert_eq!(session.document(), &before);
+    }
+
     #[gpui::test]
     fn quote_only_drafts_restore_snapshots_comments_and_deletion(cx: &mut TestAppContext) {
         use crate::quotes::{Origin, QuoteAttachment, Selection};
@@ -3388,7 +3507,7 @@ mod tests {
             },
             "Assistant — Content at selection:".into(),
             "Assistant reply".into(),
-            "Comment: ".into(),
+            "评论：".into(),
         );
         let id = quote.id.clone();
         state.update(cx, |state, cx| {
@@ -3402,14 +3521,17 @@ mod tests {
             let saved = toml::to_string(&state.file()).unwrap();
             state.sessions.clear();
             state.restore_drafts(toml::from_str(&saved).unwrap());
-            let restored = &state.sessions[&key].quotes[0];
+            let restored = state.sessions[&key].draft.quotes().next().unwrap();
             assert_eq!(restored.id, id);
             assert_eq!(restored.selection, quote.selection);
             assert_eq!(restored.comment, "why?");
-            assert_eq!(
-                crate::quotes::compose(&state.sessions[&key].quotes, "question"),
-                "Assistant — Content at selection:\n> captured answer\n\nComment: why?\n\nquestion"
-            );
+            let sent = state.sessions[&key].message_for_draft("", false).unwrap();
+            assert!(sent.contains("> captured answer"));
+            let mut recalled = Session::from_rpc_messages(&[]);
+            recalled.set_editor_text(&sent);
+            let recalled_quote = recalled.document().quotes().next().expect("localized B1 quote");
+            assert_eq!(recalled_quote.comment, "why?");
+            assert_eq!(recalled.message_for_draft("", false).unwrap().as_bytes(), sent.as_bytes());
             state.sessions.get_mut(&key).unwrap().state = Some(serde_json::from_value(serde_json::json!({"sessionId":"quote", "isStreaming":false, "isCompacting":false})).unwrap());
             state.remove_quote(&key, &id, cx);
             assert!(state.file().drafts.is_empty());
@@ -3445,7 +3567,11 @@ draft = ""
             assert!(state.selected.is_none());
             assert!(state.current().is_none());
             assert_eq!(
-                state.sessions["old-session"].draft.text().as_ref(),
+                state.sessions["old-session"]
+                    .draft
+                    .command_content()
+                    .text()
+                    .as_ref(),
                 "keep this draft"
             );
             assert!(!state.sessions.contains_key("old-empty-page"));
@@ -3496,7 +3622,11 @@ draft = "saved input"
             state.apply_catalog(cx);
             assert_eq!(state.sessions["history"].info.title(), "Restored title");
             assert_eq!(
-                state.sessions["history"].draft.text().as_ref(),
+                state.sessions["history"]
+                    .draft
+                    .command_content()
+                    .text()
+                    .as_ref(),
                 "saved input"
             );
             assert_eq!(state.infos().len(), 2);

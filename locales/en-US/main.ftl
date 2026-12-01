@@ -640,6 +640,10 @@ conversation-find-placeholder = Find in conversation
 conversation-find-count = { $current } of { $total }
 conversation-find-previous = Previous match (Shift+Enter)
 conversation-find-next = Next match (Enter)
+composer-find = Find in draft
+composer-match-case = Match case
+composer-replace = Replace
+composer-replace-all = Replace all
 conversation-find-close = Close find (Esc)
 
 # Composer resources
@@ -1433,6 +1437,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] modified side
     } · { $start }–{ $end } lines
 quote-command-unavailable = This command does not support quotes yet. Rewrite it as a normal message, or remove the quotes before sending.
+quote-invalid-boundary = Move the quote outside the surrounding code block, comment, or other Markdown block before sending.
 
 quote-count =
     { $count ->

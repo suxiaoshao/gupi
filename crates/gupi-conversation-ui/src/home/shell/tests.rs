@@ -35,15 +35,13 @@ fn setup(cx: &mut TestAppContext) -> (Entity<HomeView>, &mut VisualTestContext) 
                 home.sync(false, window, cx);
                 home.input.update(cx, |input, cx| {
                     input.set_value("keep ", window, cx);
-                    input
-                        .replace_range_with_token(
-                            5..5,
-                            InlineToken::new("keep-token", "@keep.txt"),
-                            window,
-                            cx,
-                        )
-                        .unwrap();
-                    input.set_selected_range(0..0, cx);
+                    input.insert_token(
+                        5..5,
+                        InlineToken::new("keep-token", "@keep.txt"),
+                        window,
+                        cx,
+                    );
+                    input.set_selected_range(0..0, window, cx);
                     input.focus(window, cx);
                 });
             });
@@ -60,7 +58,10 @@ fn extension_request_returns_focus_to_visible_shell(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("!");
     let (state, original) = visual.update(|_, cx| {
         let home = home.read(cx);
-        (home.state.clone(), home.input.read(cx).content())
+        (
+            home.state.clone(),
+            home.input.read(cx).document(cx).unwrap().clone(),
+        )
     });
     visual.update(|_, cx| {
         state.update(cx, |state, cx| {
@@ -121,7 +122,7 @@ fn extension_request_returns_focus_to_visible_shell(cx: &mut TestAppContext) {
     visual.update(|_, cx| {
         let home = home.read(cx);
         assert_eq!(home.views["empty"].shell.editor.read(cx).value(), "pwd");
-        assert_eq!(home.input.read(cx).content(), original);
+        assert_eq!(home.input.read(cx).document(cx).unwrap().clone(), original);
     });
 }
 
@@ -129,13 +130,14 @@ fn extension_request_returns_focus_to_visible_shell(cx: &mut TestAppContext) {
 fn shell_key_entry_preserves_rich_draft_and_normal_character_routes(cx: &mut TestAppContext) {
     let (home, visual) = setup(cx);
     visual.run_until_parked();
-    let original = visual.update(|_, cx| home.read(cx).input.read(cx).content());
+    let original =
+        visual.update(|_, cx| home.read(cx).input.read(cx).document(cx).unwrap().clone());
     visual.simulate_keystrokes("!");
     visual.run_until_parked();
     visual.update(|window, cx| {
         let home = home.read(cx);
         assert!(home.shell_open());
-        assert_eq!(home.input.read(cx).content(), original);
+        assert_eq!(home.input.read(cx).document(cx).unwrap().clone(), original);
         assert_eq!(home.input.read(cx).selected_range(), 0..0);
         assert!(
             home.views["empty"]
@@ -183,50 +185,84 @@ fn shell_key_entry_preserves_rich_draft_and_normal_character_routes(cx: &mut Tes
             home.read(cx).views["empty"].shell.editor.read(cx).value(),
             "! echo\npwd"
         );
-        assert_eq!(home.read(cx).input.read(cx).content(), original);
+        assert_eq!(
+            home.read(cx).input.read(cx).document(cx).unwrap().clone(),
+            original
+        );
         window.click("shell-return", cx);
     });
     visual.run_until_parked();
     visual.update(|window, cx| {
         let home = home.read(cx);
         assert!(!home.shell_open());
-        assert_eq!(home.input.read(cx).content(), original);
+        assert_eq!(home.input.read(cx).document(cx).unwrap().clone(), original);
         assert_eq!(home.input.read(cx).selected_range(), 0..0);
         assert!(home.input.focus_handle(cx).is_focused(window));
     });
     // The original token insertion is still undoable after visiting Shell.
     visual.dispatch_action(input::Undo);
     visual.update(|_, cx| {
-        assert!(home.read(cx).input.read(cx).content().tokens().is_empty());
+        assert!(
+            home.read(cx)
+                .input
+                .read(cx)
+                .document(cx)
+                .unwrap()
+                .clone()
+                .nodes()
+                .iter()
+                .filter_map(gupi_conversation::draft::DraftNode::token)
+                .count()
+                == 0
+        );
     });
     visual.dispatch_action(input::Redo);
-    visual.update(|_, cx| {
-        assert_eq!(home.read(cx).input.read(cx).content(), original);
+    visual.update(|window, cx| {
+        assert_eq!(
+            home.read(cx).input.read(cx).document(cx).unwrap().clone(),
+            original
+        );
         let home = home.read(cx);
         let input = home.input.clone();
-        input.update(cx, |input, cx| input.set_selected_range(1..1, cx));
+        input.update(cx, |input, cx| input.set_selected_range(1..1, window, cx));
     });
     visual.simulate_keystrokes("!");
     visual.run_until_parked();
     visual.update(|_, cx| {
         assert!(!home.read(cx).shell_open());
-        assert!(home.read(cx).input.read(cx).value().starts_with("k!eep"));
+        assert!(home.read(cx).input.read(cx).value(cx).starts_with("k!eep"));
     });
     visual.dispatch_action(input::Undo);
     visual.run_until_parked();
-    visual.update(|_, cx| {
-        assert_eq!(home.read(cx).input.read(cx).content(), original);
+    visual.update(|window, cx| {
+        assert_eq!(
+            home.read(cx).input.read(cx).document(cx).unwrap().clone(),
+            original
+        );
         let input = home.read(cx).input.clone();
-        input.update(cx, |input, cx| input.set_selected_range(0..4, cx));
+        input.update(cx, |input, cx| input.set_selected_range(0..4, window, cx));
     });
     visual.simulate_keystrokes("!");
     visual.run_until_parked();
     visual.update(|_, cx| {
         assert!(!home.read(cx).shell_open());
-        assert!(home.read(cx).input.read(cx).value().starts_with("! "));
+        assert!(home.read(cx).input.read(cx).value(cx).starts_with("! "));
         assert_eq!(
-            home.read(cx).input.read(cx).content().tokens().len(),
-            original.tokens().len()
+            home.read(cx)
+                .input
+                .read(cx)
+                .document(cx)
+                .unwrap()
+                .clone()
+                .nodes()
+                .iter()
+                .filter_map(gupi_conversation::draft::DraftNode::token)
+                .count(),
+            original
+                .nodes()
+                .iter()
+                .filter_map(gupi_conversation::draft::DraftNode::token)
+                .count()
         );
     });
 }
@@ -235,7 +271,8 @@ fn shell_key_entry_preserves_rich_draft_and_normal_character_routes(cx: &mut Tes
 fn shell_paste_escape_and_explicit_recall_preserve_each_input(cx: &mut TestAppContext) {
     let (home, visual) = setup(cx);
     visual.run_until_parked();
-    let original = visual.update(|_, cx| home.read(cx).input.read(cx).content());
+    let original =
+        visual.update(|_, cx| home.read(cx).input.read(cx).document(cx).unwrap().clone());
     visual.update(|_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string("!!! echo one\npwd".into()))
     });
@@ -336,10 +373,13 @@ fn shell_paste_escape_and_explicit_recall_preserve_each_input(cx: &mut TestAppCo
     visual.run_until_parked();
     visual.update(|window, cx| {
         assert!(!home.read(cx).shell_open());
-        assert_eq!(home.read(cx).input.read(cx).content(), original);
+        assert_eq!(
+            home.read(cx).input.read(cx).document(cx).unwrap().clone(),
+            original
+        );
         let input = home.read(cx).input.clone();
         input.update(cx, |input, cx| {
-            input.set_selected_range(0..0, cx);
+            input.set_selected_range(0..0, window, cx);
             input.focus(window, cx);
         });
     });
@@ -362,6 +402,9 @@ fn shell_paste_escape_and_explicit_recall_preserve_each_input(cx: &mut TestAppCo
     visual.run_until_parked();
     visual.update(|_, cx| {
         assert!(!home.read(cx).shell_open());
-        assert_eq!(home.read(cx).input.read(cx).content(), original);
+        assert_eq!(
+            home.read(cx).input.read(cx).document(cx).unwrap().clone(),
+            original
+        );
     });
 }

@@ -633,6 +633,10 @@ conversation-find-placeholder = 대화 내용 찾기
 conversation-find-count = { $current } / { $total }
 conversation-find-previous = 이전 일치 항목 (Shift+Enter)
 conversation-find-next = 다음 일치 항목 (Enter)
+composer-find = 초안에서 찾기
+composer-match-case = 대소문자 구분
+composer-replace = 바꾸기
+composer-replace-all = 모두 바꾸기
 conversation-find-close = 찾기 닫기 (Esc)
 
 # Composer resources
@@ -1407,6 +1411,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] 수정 쪽
     } · { $start }–{ $end } 행
 quote-command-unavailable = 이 명령은 아직 인용을 지원하지 않습니다. 일반 메시지로 다시 작성하거나 인용을 제거한 뒤 보내세요.
+quote-invalid-boundary = 인용문을 감싸고 있는 코드 블록, 주석 또는 다른 Markdown 블록 밖으로 옮긴 후 보내세요.
 
 quote-count =
     { $count ->

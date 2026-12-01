@@ -93,10 +93,9 @@ impl ConversationState {
                             .selected
                             .as_ref()
                             .is_some_and(|key| removed.contains(key));
-                        let saved_draft = removed.iter().any(|key| {
-                            !this.sessions[key].draft.text().is_empty()
-                                || !this.sessions[key].quotes.is_empty()
-                        });
+                        let saved_draft = removed
+                            .iter()
+                            .any(|key| !this.sessions[key].draft.is_empty());
                         for key in removed {
                             this.sessions.remove(&key);
                             notify_session(&key, cx);

@@ -215,6 +215,10 @@ impl CommandPalette {
         // Home supplies captures while it owns its update, before the palette
         // takes focus. Do not re-enter that owner from this constructor.
         let original_focus = window.focused(cx);
+        let completion_anchor = file_insertion
+            .as_ref()
+            .filter(|_| from_composer || initial.starts_with('@'))
+            .and_then(|insertion| insertion.anchor);
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
                 .auto_grow(1, 6)
@@ -283,6 +287,9 @@ impl CommandPalette {
                 .close_button(false)
                 .p_0()
                 .w(px(640.))
+                .when_some(completion_anchor, |dialog, caret| {
+                    dialog.margin_top(caret.bottom())
+                })
                 .child(shown.clone())
                 .on_close(move |_, window, cx| {
                     let _ = weak.update(cx, |panel, cx| panel.finished(window, cx));

@@ -639,6 +639,10 @@ conversation-find-placeholder = Buscar en la conversación
 conversation-find-count = { $current } de { $total }
 conversation-find-previous = Coincidencia anterior (Mayús+Intro)
 conversation-find-next = Siguiente coincidencia (Intro)
+composer-find = Buscar en el borrador
+composer-match-case = Distinguir mayúsculas y minúsculas
+composer-replace = Reemplazar
+composer-replace-all = Reemplazar todo
 conversation-find-close = Cerrar búsqueda (Esc)
 
 # Composer resources
@@ -1432,6 +1436,7 @@ quote-diff-short = { $name } · { $side ->
        *[modified] lado modificado
     } · { $start }–{ $end } líneas
 quote-command-unavailable = Este comando aún no admite citas. Reescríbelo como un mensaje normal o elimina las citas antes de enviarlo.
+quote-invalid-boundary = Antes de enviar, mueve la cita fuera del bloque de código, comentario u otro bloque de Markdown que la contiene.
 
 quote-count =
     { $count ->

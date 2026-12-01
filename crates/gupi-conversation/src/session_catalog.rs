@@ -1,4 +1,7 @@
 //! Read-only discovery. Pi remains the authority for loading conversation content.
+#[cfg(test)]
+mod tests;
+
 use gupi_resources::paths::expand;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -64,6 +67,15 @@ pub enum ScanProgress {
 fn at_path(path: &Path, error: impl std::fmt::Display) -> io::Error {
     io::Error::other(format!("{}: {error}", path.display()))
 }
+fn log_skipped_session(stage: &'static str, error: &io::Error) {
+    // Keep private paths and JSONL contents out of diagnostics.
+    tracing::warn!(
+        stage,
+        kind = ?error.kind(),
+        os_error = error.raw_os_error(),
+        "Skipping unreadable Pi session"
+    );
+}
 fn configured_dir(path: &Path) -> io::Result<Option<String>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -126,6 +138,7 @@ fn scan_scope(
     report(ScanProgress::Discovering { files: 0 }, true);
     let mut result = Catalog::default();
     let mut seen_files = BTreeSet::new();
+    let mut files = Vec::new();
     let mut seen_directories = BTreeSet::new();
     let mut seen_projects = BTreeSet::new();
     let mut directories = VecDeque::new();
@@ -191,22 +204,32 @@ fn scan_scope(
             if path.extension().is_none_or(|s| s != "jsonl") {
                 continue;
             }
-            if !path.metadata().map_err(|e| at_path(&path, e))?.is_file() {
-                continue;
-            }
             let path = fs::canonicalize(&path).unwrap_or(path);
             if !seen_files.insert(path.clone()) {
                 continue;
             }
-            let file = fs::File::open(&path).map_err(|e| at_path(&path, e))?;
-            let info =
-                read_header(&path, &mut BufReader::new(file)).map_err(|e| at_path(&path, e))?;
-            if project.is_some_and(|cwd| info.cwd != cwd) {
-                seen_files.remove(&path);
-                continue;
-            }
-            if project.is_none() {
-                projects.push_back(info.cwd);
+            let header = (|| {
+                if !path.metadata()?.is_file() {
+                    return Ok(None);
+                }
+                let file = fs::File::open(&path)?;
+                read_header(&path, &mut BufReader::new(file), cancel).map(Some)
+            })();
+            match header {
+                Ok(Some(info)) if project.is_none_or(|cwd| info.cwd == cwd) => {
+                    if project.is_none() {
+                        projects.push_back(info.cwd);
+                    }
+                    files.push(path);
+                }
+                Ok(_) => {
+                    seen_files.remove(&path);
+                    continue;
+                }
+                Err(error) => {
+                    check_cancel(cancel)?;
+                    log_skipped_session("discovery", &error);
+                }
             }
             report(
                 ScanProgress::Discovering {
@@ -217,8 +240,7 @@ fn scan_scope(
         }
     }
     check_cancel(cancel)?;
-    let files: Vec<_> = seen_files.into_iter().collect();
-    let total = files.len();
+    let total = seen_files.len();
     report(
         ScanProgress::Reading {
             completed: 0,
@@ -226,23 +248,25 @@ fn scan_scope(
         },
         true,
     );
+    // A file rejected during discovery has already been attempted.
+    let mut completed = total - files.len();
+    if completed > 0 {
+        report(ScanProgress::Reading { completed, total }, true);
+    }
     // Keep blocking file reads off the UI thread and bound simultaneous opens.
     let next = AtomicUsize::new(0);
-    let stopped = AtomicBool::new(false);
     std::thread::scope(|scope| -> io::Result<()> {
         let (sender, receiver) = mpsc::sync_channel(8);
         let mut workers = Vec::new();
-        for _ in 0..total.min(8) {
+        for _ in 0..files.len().min(8) {
             let sender = sender.clone();
             let files = &files;
             let next = &next;
-            let stopped = &stopped;
             workers.push(scope.spawn(move || {
-                while !stopped.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                while !cancel.load(Ordering::Relaxed) {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(path) = files.get(index) else { break };
-                    let result = read_metadata_cancelled(path, cancel, stopped)
-                        .map_err(|e| at_path(path, e));
+                    let result = read_metadata_cancelled(path, cancel);
                     if sender.send(result).is_err() {
                         break;
                     }
@@ -250,33 +274,27 @@ fn scan_scope(
             }));
         }
         drop(sender);
-        let mut failure = None;
-        for item in receiver {
+        for item in &receiver {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             match item {
-                Ok(info) if failure.is_none() => {
-                    result.sessions.push(info);
-                    report(
-                        ScanProgress::Reading {
-                            completed: result.sessions.len(),
-                            total,
-                        },
-                        result.sessions.len() == total,
-                    );
-                }
-                Err(error) if failure.is_none() => {
-                    failure = Some(error);
-                    stopped.store(true, Ordering::Relaxed);
-                }
-                _ => {}
+                Ok(info) => result.sessions.push(info),
+                Err(error) => log_skipped_session("reading", &error),
             }
+            completed += 1;
+            report(
+                ScanProgress::Reading { completed, total },
+                completed == total,
+            );
         }
+        drop(receiver);
+        let mut panicked = false;
         for worker in workers {
-            if worker.join().is_err() && failure.is_none() {
-                failure = Some(io::Error::other("session reader panicked"));
-            }
+            panicked |= worker.join().is_err();
         }
-        if let Some(error) = failure {
-            return Err(error);
+        if panicked {
+            return Err(io::Error::other("session reader panicked"));
         }
         check_cancel(cancel)
     })?;
@@ -308,24 +326,48 @@ pub fn summary(text: &str) -> String {
         .collect()
 }
 pub fn read_metadata(path: &Path) -> io::Result<SessionInfo> {
-    read_metadata_cancelled(path, &AtomicBool::new(false), &AtomicBool::new(false))
+    read_metadata_cancelled(path, &AtomicBool::new(false))
 }
-fn read_header(path: &Path, reader: &mut impl BufRead) -> io::Result<SessionInfo> {
-    let mut first = String::new();
-    if reader.read_line(&mut first)? == 0 {
-        return Err(io::Error::other("empty session"));
-    }
-    let header: Value =
-        serde_json::from_str(first.trim_start_matches('\u{feff}')).map_err(io::Error::other)?;
+fn read_header(
+    path: &Path,
+    reader: &mut impl BufRead,
+    cancel: &AtomicBool,
+) -> io::Result<SessionInfo> {
+    let mut line = Vec::new();
+    let header = loop {
+        check_cancel(cancel)?;
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing session header",
+            ));
+        }
+        let bytes = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&line);
+        // Pi ignores malformed lines before the first parsed session entry too.
+        if let Ok(header) = serde_json::from_slice::<Value>(bytes)
+            && !header.is_null()
+            && header != false
+            && header != 0.
+            && header != ""
+        {
+            break header;
+        }
+    };
     if header.get("type").and_then(Value::as_str) != Some("session") {
-        return Err(io::Error::other("invalid session header"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid session header",
+        ));
     }
     let string = |key: &str| {
         header
             .get(key)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| io::Error::other(format!("missing session {key}")))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("missing session {key}"))
+            })
     };
     Ok(SessionInfo {
         path: path.to_path_buf(),
@@ -361,15 +403,11 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for JsonObject<T> 
         deserializer.deserialize_map(Visitor(std::marker::PhantomData))
     }
 }
-fn read_metadata_cancelled(
-    path: &Path,
-    cancel: &AtomicBool,
-    stopped: &AtomicBool,
-) -> io::Result<SessionInfo> {
+fn read_metadata_cancelled(path: &Path, cancel: &AtomicBool) -> io::Result<SessionInfo> {
     check_cancel(cancel)?;
     let file = fs::File::open(path)?;
     let mut reader = BufReader::with_capacity(64 * 1024, file);
-    let mut info = read_header(path, &mut reader)?;
+    let mut info = read_header(path, &mut reader, cancel)?;
     #[derive(serde::Deserialize)]
     struct Record {
         #[serde(rename = "type")]
@@ -385,7 +423,6 @@ fn read_metadata_cancelled(
     let mut line = Vec::new();
     loop {
         check_cancel(cancel)?;
-        check_cancel(stopped)?;
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
@@ -399,7 +436,7 @@ fn read_metadata_cancelled(
         {
             continue;
         }
-        let entry = sonic_rs::from_slice::<JsonObject<Record>>(&line)
+        let Ok(entry) = sonic_rs::from_slice::<JsonObject<Record>>(&line)
             .map(|entry| entry.0)
             .or_else(|_| {
                 // Value accepted non-string fields and duplicate keys. Keep that
@@ -422,7 +459,9 @@ fn read_metadata_cancelled(
                     })),
                 })
             })
-            .map_err(io::Error::other)?;
+        else {
+            continue;
+        };
         match entry.kind.as_deref() {
             Some("session_info") => {
                 info.name = entry.name;
@@ -433,7 +472,11 @@ fn read_metadata_cancelled(
                     .as_ref()
                     .and_then(|message| message.0.role.as_deref());
                 if role == Some("user") && info.first_message.is_empty() {
-                    let value: Value = sonic_rs::from_slice(&line).map_err(io::Error::other)?;
+                    let Ok(value) = sonic_rs::from_slice::<Value>(&line)
+                        .or_else(|_| serde_json::from_slice(&line))
+                    else {
+                        continue;
+                    };
                     info.first_message = summary(&text_content(&value["message"]));
                 }
                 if matches!(role, Some("user" | "assistant"))

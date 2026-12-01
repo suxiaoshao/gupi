@@ -4887,12 +4887,15 @@ dependencies = [
 name = "gupi-updates"
 version = "0.1.13"
 dependencies = [
+ "base64 0.23.1",
  "cc",
+ "ed25519-dalek 3.0.0",
  "gpui-kit",
  "gpui-tokio",
  "http",
  "libloading 0.9.1",
  "reqwest",
+ "roxmltree 0.21.2",
  "semver",
  "serde",
  "serde_json",

@@ -98,10 +98,28 @@ fn handle(event: Event, cx: &mut App) {
             if cx.global::<Updater>().prepare.is_some() {
                 return;
             }
+            let updates::Status::Installing(release) = updates::current(cx).status() else {
+                return;
+            };
+            let release = release.clone();
+            let culture = cx
+                .global::<Updater>()
+                .driver
+                .as_ref()
+                .unwrap()
+                .culture()
+                .to_owned();
             let message = gupi_settings::i18n::t(cx, "updates-install-failed");
             let log = gupi_resources::paths::log_dir().map(|p| p.join("update-install.log"));
             let worker = gpui_tokio::Tokio::spawn(cx, async move {
-                updater::prepare_install(directory, message, log.map_err(|e| e.to_string())?).await
+                updater::prepare_install(
+                    directory,
+                    release,
+                    culture,
+                    message,
+                    log.map_err(|e| e.to_string())?,
+                )
+                .await
             });
             let task = cx.spawn(async move |cx| {
                 let result = worker

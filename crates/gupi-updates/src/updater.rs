@@ -1,5 +1,9 @@
 #[cfg(any(target_os = "windows", test))]
+mod appcast;
+#[cfg(any(target_os = "windows", test))]
 mod cleanup;
+#[cfg(target_os = "windows")]
+mod locked_file;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]

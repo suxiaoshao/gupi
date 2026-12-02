@@ -754,10 +754,7 @@ impl HomeView {
                         preview_host: self.image_preview.clone(),
                         id: format!("user-image-{key}-{}-{index}", m.id),
                         row: images::ImageRow::new(&row.id, view),
-                        source: images::ImageSource {
-                            message: m.value.clone(),
-                            index,
-                        },
+                        source: images::ImageSource::from_message(m, index),
                     })
                     .collect();
                 let skill = resources::skill(&text);

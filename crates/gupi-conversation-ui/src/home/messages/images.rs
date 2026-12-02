@@ -8,6 +8,7 @@ use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
+use gupi_conversation::history::DisplayMessage;
 use gupi_settings::i18n::t;
 use serde_json::Value;
 use std::io::Cursor;
@@ -15,17 +16,45 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(super) struct ImageSource {
-    pub(super) message: Arc<Value>,
-    pub(super) index: usize,
+    message: Arc<Value>,
+    index: usize,
+    history_entry: Option<String>,
 }
 
 impl PartialEq for ImageSource {
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && Arc::ptr_eq(&self.message, &other.message)
+        self.index == other.index
+            && match (&self.history_entry, &other.history_entry) {
+                (Some(entry), Some(other)) => entry == other,
+                (None, None) => Arc::ptr_eq(&self.message, &other.message),
+                _ => false,
+            }
     }
 }
 
 impl ImageSource {
+    pub(super) fn from_message(message: &DisplayMessage, index: usize) -> Self {
+        Self {
+            message: message.value.clone(),
+            index,
+            // Pi's persisted entry is stable across transcript snapshots.
+            // A live update can temporarily replace its payload under the same ID.
+            history_entry: message
+                .entry
+                .as_ref()
+                .filter(|_| message.live_revision() == 0)
+                .cloned(),
+        }
+    }
+
+    pub(super) fn from_tool_result(result: Arc<Value>, index: usize) -> Self {
+        Self {
+            message: result,
+            index,
+            history_entry: None,
+        }
+    }
+
     fn decode(&self) -> Option<LoadedImage> {
         let part = &self.message["content"][self.index];
         let format = ImageFormat::from_mime_type(part["mimeType"].as_str()?)?;
@@ -213,6 +242,100 @@ impl RenderOnce for ToolImage {
 #[cfg(test)]
 mod tests {
     use super::ImageState;
+
+    #[gpui_kit::test]
+    fn appending_a_message_keeps_the_loaded_history_thumbnail(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::super::panes::tests::setup_initialized;
+        use base64::Engine as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use serde_json::json;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(240, 10)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(png.get_ref());
+        let completed = Rc::new(Cell::new(0));
+        // The load completion also requests a row remeasurement.
+        let _watch = cx.update(|cx| {
+            cx.observe_new::<ImageState>({
+                let completed = completed.clone();
+                move |_, _, cx| {
+                    let completed = completed.clone();
+                    cx.observe_self(move |_, _| completed.set(completed.get() + 1))
+                        .detach();
+                }
+            })
+        });
+        let (home, visual) = setup_initialized(
+            cx,
+            Default::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                home.state.update(cx, |state, _| {
+                    let session = state.sessions_for_test().get_mut("empty").unwrap();
+                    session.replace_entries_for_test(serde_json::from_value(json!({
+                        "leafId": "photo",
+                        "entries": [{
+                            "id": "photo",
+                            "parentId": null,
+                            "type": "message",
+                            "timestamp": "2026-12-02T00:00:00Z",
+                            "message": {
+                                "role": "user",
+                                "timestamp": 1,
+                                "content": [{"type": "image", "mimeType": "image/png", "data": data}],
+                            },
+                        }],
+                    })).unwrap());
+                    *session.content_revision_for_test() += 1;
+                });
+                home.sync(false, window, cx);
+            });
+            },
+        );
+        const PHOTO: &str = "user-image-empty-photo-0";
+        visual.run_until_parked();
+        let size = visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(PHOTO).bounds().size
+        });
+        assert_eq!(completed.get(), 1);
+
+        let first_frame = visual.update(|window, cx| {
+            home.update(cx, |home, cx| {
+                home.state.update(cx, |state, _| {
+                    let session = state.sessions_for_test().get_mut("empty").unwrap();
+                    session.receive_message_for_test(
+                        "message_end",
+                        &json!({
+                            "message": {
+                                "role": "user",
+                                "timestamp": 2,
+                                "content": "Following message",
+                            },
+                        }),
+                    );
+                    *session.content_revision_for_test() += 1;
+                });
+                home.sync(false, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("user-text-empty-live-user-2").visible());
+            window
+                .try_find(PHOTO)
+                .map(|thumbnail| thumbnail.bounds().size)
+        });
+        visual.run_until_parked();
+        assert_eq!(
+            (first_frame, completed.get()),
+            (Some(size), 1),
+            "appending a message must keep the old thumbnail ready without completing another load"
+        );
+    }
 
     #[gpui_kit::test]
     fn offscreen_user_image_load_updates_transcript_scroll_geometry(

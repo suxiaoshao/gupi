@@ -238,10 +238,10 @@ fn project(tool: &Tool) -> Vec<Detail> {
                 }
                 Some("image") => {
                     if part["mimeType"].is_string() && part["data"].is_string() {
-                        body.push(Detail::Image(ImageSource {
-                            message: tool.result.clone(),
+                        body.push(Detail::Image(ImageSource::from_tool_result(
+                            tool.result.clone(),
                             index,
-                        }));
+                        )));
                     } else {
                         body.push(Detail::Notice("tool-detail-image-unavailable"));
                     }
@@ -492,10 +492,10 @@ mod tests {
                 Detail::Output,
                 Detail::Notice("tool-detail-output"),
                 Detail::code("json", &pretty(&json!({"count":1}))),
-                Detail::Image(super::ImageSource {
-                    message: custom.result.clone(),
-                    index: 1
-                }),
+                Detail::Image(super::ImageSource::from_tool_result(
+                    custom.result.clone(),
+                    1,
+                )),
                 Detail::code("text", "after"),
                 Detail::Notice("tool-detail-additional"),
                 Detail::code("json", &pretty(&json!({"customResult":true}))),

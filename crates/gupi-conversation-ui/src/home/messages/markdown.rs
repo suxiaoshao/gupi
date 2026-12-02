@@ -27,7 +27,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub(in crate::home) type RowPositions = Rc<RefCell<HashMap<String, usize>>>;
+use super::RowPositions;
+
 type RowTarget = Option<(String, RowPositions)>;
 
 /// Weak lookup shares the mounted Markdown entity with find, without retaining a
@@ -181,14 +182,8 @@ impl MarkdownState {
             this.paint_highlights(cx);
             cx.emit(Parsed);
             // Parsing finishes after the RPC update's initial row measurement.
-            let index = target
-                .borrow()
-                .as_ref()
-                .and_then(|(id, positions)| positions.borrow().get(id).copied());
-            if let Some(index) = index {
-                let _ = scroller.update(cx, |scroller, cx| {
-                    scroller.remeasure_items(index..index + 1, cx);
-                });
+            if let Some((id, positions)) = target.borrow().as_ref() {
+                super::remeasure_row(&scroller, positions, id, cx);
             }
         });
         Self {

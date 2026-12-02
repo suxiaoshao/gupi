@@ -28,6 +28,7 @@ impl HomeView {
                         content = content.child(images::MessageImage {
                             preview_host: self.image_preview.clone(),
                             id: format!("{key}-{id}"),
+                            row: images::ImageRow::new(row, &self.views[key]),
                             source: images::ImageSource {
                                 message: message.value.clone(),
                                 index,

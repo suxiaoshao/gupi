@@ -12,6 +12,7 @@ use gpui_kit::component::message::MessageFooter;
 use gpui_kit::component::message::MessageGroup;
 use gpui_kit::component::message::MessageHeader;
 use gpui_kit::component::message_scroller::MessageScroller;
+use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gupi_conversation::conversation::Session;
 use gupi_conversation::history::DisplayMessage;
@@ -46,6 +47,22 @@ use presentation::Disclosure;
 
 // MessageScroller carries this spacing on the first/last rows, inside its viewport.
 const MESSAGE_INSET_REM: f32 = 0.5;
+
+type RowPositions = Rc<std::cell::RefCell<HashMap<String, usize>>>;
+
+fn remeasure_row(
+    scroller: &WeakEntity<MessageScrollerState>,
+    positions: &RowPositions,
+    row: &str,
+    cx: &mut App,
+) {
+    let index = positions.borrow().get(row).copied();
+    if let Some(index) = index {
+        let _ = scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(index..index + 1, cx);
+        });
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub(super) struct ChatRow {
@@ -724,6 +741,7 @@ impl HomeView {
                             .is_some_and(|id| s.fork_options().iter().any(|m| &m.entry_id == id))
                 });
                 let text = m.text();
+                let view = &self.views[key];
                 let images: Vec<_> = m
                     .value
                     .get("content")
@@ -735,6 +753,7 @@ impl HomeView {
                     .map(|(index, _)| images::MessageImage {
                         preview_host: self.image_preview.clone(),
                         id: format!("user-image-{key}-{}-{index}", m.id),
+                        row: images::ImageRow::new(&row.id, view),
                         source: images::ImageSource {
                             message: m.value.clone(),
                             index,

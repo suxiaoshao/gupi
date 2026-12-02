@@ -103,13 +103,15 @@ fn replace(
 
 /// A backup is retained even if a later commit fails.
 pub fn backup(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut prefix = path
+        .file_stem()
+        .ok_or_else(|| io::Error::other("missing file name"))?
+        .to_os_string();
+    prefix.push("-backup-");
     let mut file = tempfile::Builder::new()
-        .prefix("config-backup-")
+        .prefix(&prefix)
         .suffix(".toml")
-        .tempfile_in(
-            path.parent()
-                .ok_or_else(|| io::Error::other("missing parent"))?,
-        )?;
+        .tempfile_in(parent(path)?)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
     let (_, backup) = file.keep().map_err(|e| e.error)?;

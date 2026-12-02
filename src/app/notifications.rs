@@ -185,9 +185,9 @@ pub fn attach(owner: &Entity<ConversationState>, cx: &mut App) {
                             .is_some_and(|p| p.state.entity_id() == owner.entity_id())
                     })
                 });
-                if let gupi_conversation::feedback::Feedback::WorkspaceBackedUp(path) = message {
+                if let gupi_conversation::feedback::Feedback::WorkspaceBackedUp(backup_path) = message {
                     if let Some(window) = window {
-                        push_workspace_backup_notification(window, feedback_text(message, cx), path.clone(), cx);
+                        push_workspace_backup_notification(window, feedback_text(message, cx), backup_path.clone(), cx);
                     }
                     return;
                 }
@@ -555,20 +555,21 @@ fn delivery_kind(kind: &Kind) -> gupi_settings::notifications::DeliveryKind {
 
 fn push_workspace_backup_notification(
     window: AnyWindowHandle,
-    text: String,
-    path: std::path::PathBuf,
+    message: String,
+    backup_path: std::path::PathBuf,
     cx: &mut App,
 ) {
     cx.defer(move |cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.push_notification(
-                Notification::success(text)
+                Notification::success(message)
+                    .title(t(cx, "conversation-workspace-backup-title"))
                     .delivery(NotificationDelivery::InApp)
                     .action(move |_, _, cx| {
-                        let path = path.clone();
+                        let backup_path = backup_path.clone();
                         Button::new("locate-workspace-backup")
-                            .label(t(cx, "action-locate"))
-                            .on_click(move |_, _, cx| cx.reveal_path(&path))
+                            .label(t(cx, "action-show-in-folder"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&backup_path))
                     }),
                 cx,
             );
@@ -589,8 +590,11 @@ fn feedback_text(message: &gupi_conversation::feedback::Feedback, cx: &App) -> S
             "conversation-exported"
         }
         Feedback::WorkspaceBackedUp(path) => {
-            args.set("path", path.to_string_lossy().into_owned());
-            "conversation-workspace-backed-up"
+            args.set(
+                "filename",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+            );
+            "conversation-workspace-backup-message"
         }
         Feedback::TemplateUnreadable => "resource-template-unreadable",
         Feedback::TemplateUnusedFiles => "resource-template-unused-files",

@@ -725,12 +725,39 @@ fn install_form<M: gpui_form::FormSchema>(
 }
 
 #[cfg(test)]
-mod update_preference_tests {
+mod tests {
+    use super::AppConfig;
     use super::AppLanguage;
     use super::PendingConfig;
     use super::PreferenceChange;
     use super::read_config;
     use super::write_config;
+
+    #[test]
+    fn reset_keeps_the_config_backup_name_and_original_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        let corrupt = b"language =";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let saved = write_config(
+            path,
+            PendingConfig {
+                value: AppConfig::default(),
+                baseline: None,
+                version: None,
+            },
+            true,
+            false,
+            None,
+        )
+        .unwrap();
+
+        let backup = saved.backup.expect("backup created before reset");
+        let name = backup.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("config-backup-") && name.ends_with(".toml"));
+        assert_eq!(std::fs::read(backup).unwrap(), corrupt);
+    }
 
     #[test]
     fn update_preference_preserves_external_edits_and_reads_older_config() {

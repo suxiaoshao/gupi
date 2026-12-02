@@ -3428,10 +3428,8 @@ mod tests {
             .unwrap()
             .map(|file| file.unwrap().path())
             .find(|file| {
-                file.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("config-backup-")
+                let name = file.file_name().unwrap().to_string_lossy();
+                name.starts_with("conversations-backup-") && name.ends_with(".toml")
             })
             .expect("original workspace backup");
         assert_eq!(std::fs::read(&backup).unwrap(), corrupt);

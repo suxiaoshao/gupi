@@ -211,6 +211,10 @@ async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialo
             cx.update_window(window.into(), |_, window, _| {
                 assert!(window.try_find(trigger).is_none());
                 assert!(window.try_find("workspace-recovery-details").is_none());
+                assert_eq!(
+                    window.find("locate-workspace-backup").label(),
+                    Some("在文件夹中显示")
+                );
                 window.remove_window();
             })
             .unwrap();
@@ -218,10 +222,9 @@ async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialo
                 .unwrap()
                 .flatten()
                 .find(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("config-backup-")
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("conversations-backup-") && name.ends_with(".toml")
                 })
                 .expect("backup created by the recovery button");
             assert_eq!(std::fs::read(backup.path()).unwrap(), damaged);

@@ -8,7 +8,6 @@
 //! taken over and recreated is never mistaken for ours.
 use std::fs;
 use std::io;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -62,17 +61,7 @@ impl Lock {
     /// Stage and flush before renewing ownership immediately at the replace
     /// boundary. A slow flush must not allow an expired lock to publish data.
     pub(crate) fn write_atomic(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| io::Error::other("missing parent"))?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        staged.write_all(bytes)?;
-        staged.as_file().sync_all()?;
-        self.renew()?;
-        staged.persist(path).map_err(|error| error.error)?;
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
+        crate::persistence::write_pi_atomic_existing_parent(path, bytes, || self.renew())
     }
 
     /// Locks `file` by creating `file.lock`. A held lock is reported as

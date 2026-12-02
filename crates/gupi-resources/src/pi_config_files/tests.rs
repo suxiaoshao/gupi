@@ -256,3 +256,40 @@ fn credential_keep_restores_key_position_and_unsupported_unchanged_numbers_survi
     entry.set(&["timeout".into()], Some(json!(-1))).unwrap();
     assert!(entry.validate_edit(&original, false).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_linked_models_keeps_the_link_and_target_mode() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("managed.json");
+    fs::write(&target, r#"{"providers":{"old":{}}}"#).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o664)).unwrap();
+    let alias = directory.path().join("models.json");
+    symlink("managed.json", &alias).unwrap();
+
+    File::load(Kind::Models, &alias)
+        .unwrap()
+        .commit(
+            directory.path(),
+            &Scope::Global,
+            &[("old".into(), None)],
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(fs::read_link(&alias).unwrap(), Path::new("managed.json"));
+    assert!(
+        File::load(Kind::Models, &target)
+            .unwrap()
+            .names()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        fs::metadata(target).unwrap().permissions().mode() & 0o777,
+        0o664
+    );
+}

@@ -386,7 +386,7 @@ pub fn save_text(path: &Path, text: &str, create: bool, baseline: &Baseline) -> 
         file.persist_noclobber(path)
             .map_err(|e| Error(e.to_string()))?;
     } else {
-        persistence::write_atomic(path, text.as_bytes())?;
+        persistence::write_pi_atomic(path, text.as_bytes())?;
     }
     Ok(())
 }

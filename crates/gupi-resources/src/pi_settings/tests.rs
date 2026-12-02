@@ -383,3 +383,31 @@ fn runtime_model_keys_keep_siblings_and_conflict_per_token() {
         json!(true)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_linked_settings_keeps_the_link_and_target_mode() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let directory = tempfile::tempdir().unwrap();
+    let agent = directory.path().join("agent");
+    fs::create_dir(&agent).unwrap();
+    let target = directory.path().join("settings-managed.json");
+    fs::write(&target, r#"{"steeringMode":"one-at-a-time"}"#).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    let alias = agent.join("settings.json");
+    symlink("../settings-managed.json", &alias).unwrap();
+    let change = Change::new(STEERING, Some(json!("one-at-a-time")), Some(json!("all")));
+
+    Scope::Global.commit(&agent, &[change]).unwrap();
+
+    assert_eq!(
+        fs::read_link(&alias).unwrap(),
+        Path::new("../settings-managed.json")
+    );
+    assert_eq!(load(&target).unwrap().get(STEERING), Some(&json!("all")));
+    assert_eq!(
+        fs::metadata(target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}

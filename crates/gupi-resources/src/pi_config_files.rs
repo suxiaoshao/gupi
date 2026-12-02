@@ -224,10 +224,10 @@ impl File {
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(_) => return Err(Error::Project),
                 }
-                persistence::write_atomic_existing_parent(&path, &bytes)
+                persistence::write_pi_atomic_existing_parent(&path, &bytes, || Ok(()))
                     .map_err(|_| Error::Write)?;
             } else {
-                persistence::write_atomic(&path, &bytes).map_err(|_| Error::Write)?;
+                persistence::write_pi_atomic(&path, &bytes).map_err(|_| Error::Write)?;
             }
             next.comments = false;
         }

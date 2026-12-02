@@ -130,11 +130,11 @@ References: [GitHub runner labels](https://docs.github.com/en/actions/reference/
 
 3. Follow **Release packages** in Actions. Tag creation triggers all builds, package checks, distribution-manifest generation and a draft Release automatically. No automatic version increment or tag creation is performed.
 4. Download the packages and verify intended-platform launch. After release-workflow changes, complete the [formal draft checks](#verify-the-first-formal-draft-after-a-workflow-change).
-5. Before publishing as Latest, use the maintainer's locally authenticated `gh` with the `workflow` scope to sync the WinGet fork. Confirm that the comparison reports `behind_by=0`. The submission token is deliberately limited to `public_repo`, so the workflow cannot sync a fork or create a version branch when that write would introduce upstream workflow-file changes.
+5. Before publishing as Latest, use the maintainer's locally authenticated `gh` with the `workflow` scope to sync the WinGet fork. With upstream as the comparison head, `ahead_by=0` means upstream has no commits missing from the fork. The submission token is deliberately limited to `public_repo`, so the workflow cannot sync a fork or create a version branch when that write would introduce upstream workflow-file changes.
 
    ```sh
    gh api -X POST repos/suxiaoshao/winget-pkgs/merge-upstream -f branch=master
-   gh api repos/suxiaoshao/winget-pkgs/compare/master...microsoft:master --jq .behind_by
+   gh api repos/suxiaoshao/winget-pkgs/compare/master...microsoft:master --jq .ahead_by
    ```
 
 6. Review the release notes and publish the draft when ready, selecting **Set as the latest release** for the stable version users should receive. Publication starts [WinGet preparation](#winget-prepare-and-submit-later-versions), and Latest controls eligibility for submission. The draft is created with `--latest=false`; the application reads GitHub's `/releases/latest` endpoint, so merely pushing a tag or leaving a draft does not announce an update. Tag automation intentionally stops at the draft.

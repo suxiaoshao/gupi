@@ -141,7 +141,12 @@ async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialo
         crate::app::notifications::init(cx);
         cx.set_reduce_motion(true);
     });
-    for blocked in [false, true] {
+    for (blocked, sidebar_visible) in [(false, true), (false, false), (true, true)] {
+        cx.update(|cx| {
+            let mut layout = gupi_settings::layout::LayoutState::default();
+            layout.sidebar_visible = sidebar_visible;
+            cx.set_global(layout);
+        });
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("conversations.toml");
         let damaged = b"[[drafts";
@@ -160,6 +165,21 @@ async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialo
             });
             Root::new(home, window, cx)
         });
+        let trigger = "workspace-recovery-trigger";
+        cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+            window.try_find(trigger).is_some()
+        })
+        .await;
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.find(trigger).visible());
+            assert_eq!(
+                window.try_find("titlebar-new-conversation").is_none(),
+                sidebar_visible
+            );
+            assert!(window.try_find("workspace-recovery-details").is_none());
+            window.click(trigger, cx);
+        })
+        .unwrap();
         let action = if blocked {
             "locate-workspace-file"
         } else {
@@ -189,6 +209,7 @@ async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialo
             })
             .await;
             cx.update_window(window.into(), |_, window, _| {
+                assert!(window.try_find(trigger).is_none());
                 assert!(window.try_find("workspace-recovery-details").is_none());
                 window.remove_window();
             })

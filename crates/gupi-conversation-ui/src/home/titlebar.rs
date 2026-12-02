@@ -2,13 +2,17 @@ use super::actions::Kind;
 use super::actions::Run;
 use super::*;
 use crate::chrome;
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::base::animation::EffectTransition;
 use gpui_kit::base::animation::ease_in_out_cubic;
+use gpui_kit::component::Icon;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::DropdownMenu;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
+use gupi_conversation::conversation::WorkspaceRecovery;
 use std::time::Duration;
 
 impl HomeView {
@@ -37,10 +41,11 @@ impl HomeView {
             !session.info().path.as_os_str().is_empty() || session.has_instance()
         });
         let leading = chrome::leading_space(window);
+        let recovery = self.render_workspace_recovery(window, cx);
         let target_width = if self.show_sidebar {
             px(self.pane_layout.left)
         } else {
-            leading + px(72.)
+            leading + px(72.) + window.rem_size() * if recovery.is_some() { 1.75 } else { 0. }
         };
         let widths = window.use_keyed_state("titlebar-sidebar-width", cx, |_, _| {
             (target_width, target_width)
@@ -104,7 +109,10 @@ impl HomeView {
                             this.new_conversation(window, cx);
                         })),
                 ))
-                .child(Separator::vertical().relative().w(px(1.)).h_5().ml_1())
+            })
+            .children(recovery)
+            .when(!self.show_sidebar, |view| {
+                view.child(Separator::vertical().relative().w(px(1.)).h_5().ml_1())
             });
         let left = EffectTransition::new(Duration::from_millis(200))
             .ease(ease_in_out_cubic)
@@ -247,6 +255,88 @@ impl HomeView {
                 }),
         )
     }
+    fn render_workspace_recovery(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        self.state.read(cx).workspace_recovery()?;
+        let owner = self.state.clone();
+        let label = t(cx, "conversation-workspace-unsaved");
+        Some(chrome::control(
+            "workspace-recovery-control",
+            Popover::new("workspace-recovery-popover")
+                .anchor(Anchor::TopLeft)
+                .w(rems(25.))
+                .max_w(window.viewport_size().width - window.rem_size())
+                .trigger(
+                    chrome::button("workspace-recovery-trigger")
+                        .icon(
+                            Icon::new(gpui_kit::component::IconName::TriangleAlert)
+                                .text_color(cx.theme().warning),
+                        )
+                        .tooltip(label.clone())
+                        .accessibility_label(label),
+                )
+                .content(move |_, _, cx| Self::workspace_recovery_content(&owner, cx)),
+        ))
+    }
+
+    fn workspace_recovery_content(owner: &Entity<ConversationState>, cx: &App) -> AnyElement {
+        let state = owner.read(cx);
+        let Some(problem) = state.workspace_recovery() else {
+            return div().into_any_element();
+        };
+        let (description, details, action) = match problem {
+            WorkspaceRecovery::Corrupt(error) => {
+                let owner = owner.clone();
+                let ready = state.can_recover_workspace();
+                (
+                    "conversation-workspace-corrupt",
+                    error,
+                    Button::new("backup-and-reset-workspace")
+                        .label(t(cx, "conversation-workspace-recover"))
+                        .loading(!ready)
+                        .disabled(!ready)
+                        .on_click(move |_, _, cx| {
+                            owner.update(cx, |state, cx| state.backup_and_reset_workspace(cx));
+                        }),
+                )
+            }
+            WorkspaceRecovery::Inaccessible(error) => {
+                let path = state.workspace_file().map(std::path::Path::to_path_buf);
+                (
+                    "conversation-workspace-inaccessible",
+                    error,
+                    Button::new("locate-workspace-file")
+                        .label(t(cx, "action-locate"))
+                        .disabled(path.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(path) = &path {
+                                cx.reveal_path(path);
+                            }
+                        }),
+                )
+            }
+        };
+        v_flex()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .font_semibold()
+                    .child(t(cx, "conversation-workspace-unsaved")),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(cx, description)),
+            )
+            .child(crate::diagnostic::details(
+                "workspace-recovery-details",
+                details,
+            ))
+            .child(h_flex().justify_end().child(action.small()))
+            .into_any_element()
+    }
+
     pub(super) fn render_workspace_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let bounds = self.panel_button_bounds[1].clone();
         div()

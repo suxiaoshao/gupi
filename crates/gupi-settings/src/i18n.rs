@@ -134,7 +134,10 @@ pub fn apply(language: AppLanguage, cx: &mut App) {
         english_fallback: build_bundle(&ENGLISH),
         locale: locale.id,
     });
-    gpui_kit::component::set_locale(locale.component_locale);
+    // Test apps run in parallel, while Kit's built-in strings use a process-wide locale.
+    if !cx.is_test() {
+        gpui_kit::component::set_locale(locale.component_locale);
+    }
 }
 
 fn build_bundle(locale: &LocaleSpec) -> FluentBundle<FluentResource> {

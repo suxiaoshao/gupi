@@ -4,9 +4,7 @@
 
 Gupi 使用 GPUI Kit `=0.9.0` / gpui-pre `=0.3.11`。共享服务统一固定到 `c3edcc047d42dd299a089655f0e2ea28b89384d7`；本次升级保留现有功能和数据边界，仅调整所需 API 与已确认的官方实现接点。
 
-[交互评审站](http://127.0.0.1:8715/kit-0.9/review.html) · [设计 hub](http://127.0.0.1:8715/)。源码与网页分别在忽略的 `build/design-src/upgrade-*`、`build/design/kit-0.9/`；网页展示迁移前后、完整审阅表和已确认范围，不能证明原生能力已经验收。
-
-[历史妥协审计](compromise-audit.md) 重新核对 45 项适配、降级与旧文档限制；[交互清单](http://127.0.0.1:8715/kit-0.9/review.html#audit) 可按处置筛选。审计已确认。P1：升级合并后以独立应用布局 PR 修正包页有界列表/详情，固定搜索与分页；S1：本次保持现有高亮后端，单独跟踪具体语种缺口。远程图片默认加载、D1、M2、R1 保持。
+[历史妥协审计](compromise-audit.md) 重新核对 45 项适配、降级与旧文档限制。审计已确认。P1：升级合并后以独立应用布局 PR 修正包页有界列表/详情，固定搜索与分页；S1：本次保持现有高亮后端，单独跟踪具体语种缺口。远程图片默认加载、D1、M2、R1 保持。
 
 ## 依据与目标
 
@@ -107,7 +105,7 @@ Gupi 使用 GPUI Kit `=0.9.0` / gpui-pre `=0.3.11`。共享服务统一固定到
 - Markdown 使用 component TextView，保留本地路径解析与资源链接；远程 inline/reference 图片和加载失败样式由 Kit 拥有。
 - 主窗格保留 R1 的拖动、提交、取消和持久化逻辑；保留 Form 权威值投影、Diff 严格解析、遮罩与后台通知的现有边界。
 
-本地检查直接运行 cargo，通过 MBX 共享缓存，不设置 CARGO_TARGET_DIR。CI 仍为集成结果的依据；不以本机通过代替其它平台。当前命令与日志保存在被忽略的 `build/checks/gpui-kit-0.9-shared-272/`：
+本地检查直接运行 cargo，通过 MBX 共享缓存，不设置 CARGO_TARGET_DIR。CI 仍为集成结果的依据；不以本机通过代替其它平台。该版本运行了以下命令。
 
 ```sh
 cargo fmt --all -- --check
@@ -124,7 +122,7 @@ cargo build --workspace --all-targets --all-features --locked
 
 ### 原生核对
 
-此前 `cargo build -p gupi --locked` 通过，使用 MBX 托管 target。中文浅色 1440×900 的隔离原生核对完成：Files 的 inline/reference HTTP 图片、本地相对路径图片和真实 HTTPS 图片显示；404 沿用 Kit 默认空白失败表现。Git Diff、主窗格拖动释放后持久化、Cmd+, 打开设置、录制/Escape/清除草稿/确认取消，以及 MCP Addition 的 Escape→Add→Enter 回焦均已核对。截图与逐项证据在被忽略的 `build/design/kit-0.9/native/README.md` / `manifest.json`。
+此前 `cargo build -p gupi --locked` 通过，使用 MBX 托管 target。中文浅色 1440×900 的隔离原生核对完成：Files 的 inline/reference HTTP 图片、本地相对路径图片和真实 HTTPS 图片显示；404 沿用 Kit 默认空白失败表现。Git Diff、主窗格拖动释放后持久化、Cmd+, 打开设置、录制/Escape/清除草稿/确认取消，以及 MCP Addition 的 Escape→Add→Enter 回焦均已核对。
 
 全局快捷键录制、保存和注册接受已验证；CUA 注入按键未能证明系统级唤起，因此不将唤起计为通过。临时注册已清除，隔离应用与 loopback 图片服务已停止。本轮没有原生 IME、捏合或 Windows/Linux 的验证结论；对应既有事件回归/CI 不等同于原生验收。
 
@@ -135,6 +133,6 @@ cargo build --workspace --all-targets --all-features --locked
 
 截图激活 refresh 保留：本轮未能在真实应用取得覆盖层首帧证据，不能证明冗余，留给用户本机核对。旧注释的 key-window 假设已去除，不改变刷新或失活取消逻辑。
 
-Form 同帧输入缺口已在共享库 [gpui#272](https://github.com/suxiaoshao/gpui/pull/272) 修复；Gupi 的所有共享 Git 包统一锁定 `c3edcc047d42dd299a089655f0e2ea28b89384d7`。文本、映射文本与整数绑定按 `InputEditsEvent` 中每次修改后的不可变快照顺序入场，整数步进和失焦继续使用各自事件；共享库维护同帧 native edit、映射更新等回归，应用不补 adapter 绕行，也不重跑一次性探针。既有 Pi 设置测试改用 `EntityInputHandler::replace_text_in_range` 驱动真实编辑，替换静默 `set_value` 后手工发送 Change 的旧方式；保存、草稿、继承和冲突断言不变。旧 revision 的失败证据保存在被忽略的 `build/design/kit-0.9/probes/admission/`，不代表当前 revision 的行为。用户自行 cargo run 验收，本轮不补原生截图。
+Form 同帧输入缺口已在共享库 [gpui#272](https://github.com/suxiaoshao/gpui/pull/272) 修复；Gupi 的所有共享 Git 包统一锁定 `c3edcc047d42dd299a089655f0e2ea28b89384d7`。文本、映射文本与整数绑定按 `InputEditsEvent` 中每次修改后的不可变快照顺序入场，整数步进和失焦继续使用各自事件；共享库维护同帧 native edit、映射更新等回归，应用不补 adapter 绕行，也不重跑一次性探针。既有 Pi 设置测试改用 `EntityInputHandler::replace_text_in_range` 驱动真实编辑，替换静默 `set_value` 后手工发送 Change 的旧方式；保存、草稿、继承和冲突断言不变。用户自行 cargo run 验收，本轮不补原生截图。
 
 清理过时的 Settings 空态/导航阻塞、旧 Form Invalid/重复基线说明以及已接入 Pi disposition、嵌套调用、完整 Shell 环境、诊断和管理页面的待办。P1/S1 不实现，#104 不改。

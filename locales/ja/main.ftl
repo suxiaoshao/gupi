@@ -1343,6 +1343,8 @@ diff-invalid-path = ファイル名が有効な UTF-8 ではないため読み�
 diff-no-text-changes = テキストの変更はありません
 
 resource-open-failed = ファイルを開けませんでした。ファイルが存在しないか、対応するアプリがありません。
+link-not-opened = ここではこの種類のリンクを開けません。
+resource-shown-runnable = { $name } はプログラムを実行できるため、フォルダー内に表示しました。
 
 diff-conflict-label = 競合
 diff-read-failed = 変更を読み込めませんでした。再試行してください。

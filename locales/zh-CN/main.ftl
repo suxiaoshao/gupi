@@ -1350,6 +1350,8 @@ diff-invalid-path = 文件名不是有效 UTF-8，无法读取
 diff-no-text-changes = 没有文本改动
 
 resource-open-failed = 无法打开文件。文件可能已不存在，或没有可用的应用。
+link-not-opened = 此处不支持打开这类链接。
+resource-shown-runnable = { $name } 可以运行程序，已在所在文件夹中显示。
 
 diff-conflict-label = 冲突
 diff-read-failed = 读取失败，请重试。

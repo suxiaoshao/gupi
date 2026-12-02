@@ -538,29 +538,29 @@ impl Render for Preview {
                     });
                     let base = self.path.parent().unwrap_or(&self.path).to_owned();
                     let image_base = base.clone();
+                    let link_base = base.clone();
+                    let link_context = context.clone();
                     view.child(
                         div().flex_1().min_w_0().min_h_0().child(
                             gpui_kit::component::text::TextView::new(state)
                                 .px_3()
                                 .py_3()
                                 .image_source(move |uri| {
-                                    resource::local_path(uri.as_ref(), &image_base)
+                                    resource::image_path(uri.as_ref(), &image_base)
                                         .map(ImageSource::from)
                                         .unwrap_or_else(|| ImageSource::from(uri.clone()))
                                 })
                                 .when_some(context, |view, context| {
-                                    let link_context = context.clone();
-                                    let link_base = base.clone();
                                     view.plugin(messages::resources::ResourceLinks {
                                         context,
                                         base,
                                     })
-                                    .on_link_click(
-                                        move |url, event, window, cx| {
-                                            link_context
-                                                .open_link(url, &link_base, event, window, cx)
-                                        },
-                                    )
+                                })
+                                .on_link_click(move |url, event, window, cx| {
+                                    let context = link_context
+                                        .as_ref()
+                                        .map(|context| (context, link_base.as_path()));
+                                    resource::open_link(context, url, event, window, cx);
                                 })
                                 .selectable(true)
                                 .scrollable(true),

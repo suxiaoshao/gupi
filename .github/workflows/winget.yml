@@ -1,0 +1,183 @@
+name: Prepare WinGet update
+
+# Runs after the maintainer publishes a reviewed draft. Manual runs use the tag as
+# the ref, for example: gh workflow run winget.yml --ref v0.1.15 -f submit=true
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Submit when eligible and WINGET_AUTOMATION_ENABLED is true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: winget-update
+  cancel-in-progress: false
+
+# Credential boundary (#157): `prepare` compiles xtask with only a read-only token.
+# `submit` holds the WinGet token and runs only gh, jq, tar and coreutils; it reads the
+# attested release asset itself instead of files produced by the compiling job.
+jobs:
+  prepare:
+    name: Prepare archived manifests
+    if: github.repository == 'suxiaoshao/gupi' && !github.event.release.prerelease
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.manifests.outputs.eligible }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned Rust toolchain
+        run: rustup show
+
+      - name: Prepare archived manifests and check community state
+        id: manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARGO_TERM_COLOR: always
+          CARGO_INCREMENTAL: '0'
+        run: cargo run -p xtask --locked -- winget --tag "$GITHUB_REF_NAME" --output "$RUNNER_TEMP/winget-manifests"
+
+      - name: Save manifests for review or manual submission
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-${{ steps.manifests.outputs.version }}
+          path: ${{ runner.temp }}/winget-manifests/
+          if-no-files-found: error
+          retention-days: 30
+
+  submit:
+    name: Propose manifests to microsoft/winget-pkgs
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.eligible == 'true'
+      && github.ref_type == 'tag'
+      && vars.WINGET_AUTOMATION_ENABLED == 'true'
+      && (github.event_name == 'release' || inputs.submit)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: winget
+    permissions: {}
+    steps:
+      - name: Submit the attested manifests unchanged
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_SUBMIT_TOKEN }}
+          GUPI_TAG: ${{ github.ref_name }}
+          GUPI_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$GUPI_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::expected a stable release tag vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          : "${GH_TOKEN:?Configure WINGET_SUBMIT_TOKEN in the winget environment before enabling submission}"
+          VERSION=${GUPI_TAG#v}
+          id=suxiaoshao.Gupi
+          upstream=microsoft/winget-pkgs
+          path="manifests/s/suxiaoshao/Gupi/$VERSION"
+          branch="$id-$VERSION"
+
+          path_exists() {
+            local response
+            if response=$(gh api --include "$1"); then
+              return 0
+            fi
+            if [[ "${response%%$'\n'*}" == HTTP/*" 404 "* ]]; then
+              return 1
+            fi
+            echo "::error::could not check $1"
+            exit 1
+          }
+
+          owner=$(gh api user --jq .login)
+          [[ "$owner" == suxiaoshao ]] || { echo "::error::WINGET_SUBMIT_TOKEN must authenticate as suxiaoshao"; exit 1; }
+          fork="$owner/winget-pkgs"
+          parent=$(gh api "repos/$fork" --jq '.parent.full_name // empty' 2> /dev/null || true)
+          [[ "$parent" == "$upstream" ]] || { echo "::error::expected $fork to be a fork of $upstream"; exit 1; }
+
+          # The attested archive is the reviewed content; take exactly its three files.
+          archive="Gupi_${VERSION}_distribution.tar.gz"
+          gh release download "$GUPI_TAG" --repo "$GUPI_REPOSITORY" --pattern "$archive" --dir in
+          gh release verify-asset "$GUPI_TAG" "in/$archive" --repo "$GUPI_REPOSITORY" > /dev/null
+          mkdir out
+          tar -xzf "in/$archive" -C out "winget/$path"
+          expected=("$id.installer.yaml" "$id.locale.en-US.yaml" "$id.yaml")
+          actual=$(find "out/winget/$path" -mindepth 1 -printf '%y %f\n' | LC_ALL=C sort | sed 's/^f //' | tr '\n' ' ' | sed 's/ $//')
+          [[ "$actual" == "${expected[*]}" ]] || { echo "::error::unexpected manifest files: $actual"; exit 1; }
+
+          # `prepare` checked versions and matched proposals by file path. Recheck what a
+          # rerun of this job can change: the merged path and the fork's own PR.
+          if path_exists "repos/$upstream/contents/$path?ref=master"; then
+            echo "::notice::$id $VERSION is already in $upstream"
+            exit 0
+          fi
+          open=$(gh pr list --repo "$upstream" --state open --head "$branch" \
+            --json url,headRepositoryOwner \
+            --jq "[.[] | select(.headRepositoryOwner.login == \"$owner\")][0].url // empty")
+          if [[ -n "$open" ]]; then
+            echo "::notice::$id $VERSION is already proposed: $open"
+            exit 0
+          fi
+
+          # The maintainer token has only `public_repo`. Fork sync can fail when
+          # upstream changed workflow files. Continue and let branch creation decide.
+          if ! gh api --method POST "repos/$fork/merge-upstream" -f branch=master --silent 2> /dev/null; then
+            echo "::warning::could not sync $fork; continuing from upstream master"
+          fi
+          base=$(gh api "repos/$upstream/git/ref/heads/master" --jq .object.sha)
+          if path_exists "repos/$fork/git/ref/heads/$branch"; then
+            # Left by an interrupted run without a PR: start again from upstream.
+            gh api --method PATCH "repos/$fork/git/refs/heads/$branch" -f sha="$base" -F force=true --silent
+          elif ! gh api --method POST "repos/$fork/git/refs" -f ref="refs/heads/$branch" -f sha="$base" --silent; then
+            echo "::error::cannot create $branch in $fork; sync the fork on GitHub and rerun"
+            exit 1
+          fi
+          for file in "${expected[@]}"; do
+            base64 -w0 "out/winget/$path/$file" | jq -Rs --arg path "$path/$file" \
+              '{path: $path, contents: .}' || exit 1
+          done | jq -s --arg repo "$fork" --arg branch "$branch" --arg head "$base" \
+            --arg headline "Update: $id to $VERSION" '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head,
+                message: {headline: $headline},
+                fileChanges: {additions: .}
+              }}
+            }' > commit.json
+          gh api graphql --input commit.json --silent
+
+          cat > body.md <<EOF
+          ## 📖 Description
+
+          $id $VERSION, generated from the installers of the published, immutable release
+          https://github.com/$GUPI_REPOSITORY/releases/tag/$GUPI_TAG and submitted unchanged by $RUN_URL.
+
+          ## ✅ Checklist
+
+          - [ ] Signed the [Contributor License Agreement](https://cla.opensource.microsoft.com)
+
+          ## 📦 Manifest Checklist
+
+          - [x] Checked that there aren't other open [pull requests](https://github.com/$upstream/pulls) for the same manifest update/change
+          - [x] This PR only modifies one (1) manifest
+          - [ ] Validated manifest locally with \`winget validate --manifest <path>\`
+          - [ ] Tested manifest locally with \`winget install --manifest <path>\`
+          - [ ] Manifest conforms to the [1.28 schema](https://github.com/$upstream/tree/master/doc/manifest/schema/1.28.0)
+          EOF
+          url=$(jq -n --arg head "$owner:$branch" --arg title "Update: $id to $VERSION" --rawfile body body.md \
+              '{head: $head, base: "master", title: $title, body: $body, maintainer_can_modify: true}' \
+            | gh api --method POST "repos/$upstream/pulls" --input - --jq .html_url)
+          echo "::notice::Opened $url"

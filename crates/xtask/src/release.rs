@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use semver::Version;
 use sha2::{Digest, Sha256};
@@ -30,8 +30,9 @@ pub fn run(command: ReleaseCommand) -> Result<()> {
     let root = workspace_root()?;
     match command {
         ReleaseCommand::Prepare(args) => Release::load(&root, args)?.prepare(&root),
-        ReleaseCommand::Collect { release, draft } => {
-            Release::load(&root, release)?.collect(&root, draft)
+        ReleaseCommand::Collect(release) => {
+            let updates_enabled = crate::updater::public_key()?.is_some();
+            Release::load(&root, release)?.collect(&root, updates_enabled)
         }
     }
 }
@@ -62,11 +63,18 @@ impl Release {
         let repository = manifest["package"]["repository"]
             .as_str()
             .and_then(|url| url.strip_prefix("https://github.com/"))
-            .ok_or_else(|| XtaskError::msg("package.repository must be a GitHub repository URL"))?;
+            .ok_or_else(|| XtaskError::msg("package.repository must be a GitHub repository URL"))?
+            .trim_end_matches('/')
+            .to_owned();
+        if !gupi_appcast::valid_repository(&repository) {
+            return Err(XtaskError::msg(
+                "release repository must use GitHub owner/name",
+            ));
+        }
         Ok(Self {
             version: package.version,
             tag: args.tag,
-            repository: repository.trim_end_matches('/').to_owned(),
+            repository,
             publisher: bundle
                 .publisher
                 .ok_or_else(|| XtaskError::msg("missing bundle publisher"))?,
@@ -76,6 +84,14 @@ impl Release {
     }
 
     fn prepare(&self, root: &Path) -> Result<()> {
+        if let Ok(repository) = std::env::var("GITHUB_REPOSITORY")
+            && !repository.eq_ignore_ascii_case(&self.repository)
+        {
+            return Err(XtaskError::msg(format!(
+                "release workflow repository {repository} does not match package.repository {}",
+                self.repository
+            )));
+        }
         let sha = git_output(root, &format!("refs/tags/{}^{{commit}}", self.tag))?;
         if sha != git_output(root, "HEAD")? {
             return Err(XtaskError::msg(
@@ -86,9 +102,11 @@ impl Release {
             let mut output = OpenOptions::new().create(true).append(true).open(path)?;
             writeln!(
                 output,
-                "tag={}\nsha={sha}\nmacos_signing={}",
+                "tag={}\nsha={sha}\nmacos_signing={}\nversion={}\nrepository={}",
                 self.tag,
-                self.signing.as_str()
+                self.signing.as_str(),
+                self.version,
+                self.repository
             )?;
         }
         info!(
@@ -159,7 +177,7 @@ impl Release {
             .collect()
     }
 
-    fn collect(&self, root: &Path, draft: bool) -> Result<()> {
+    fn collect(&self, root: &Path, updates_enabled: bool) -> Result<()> {
         let dist = root.join("dist");
         let packages = self.packages(&dist)?;
         let output = root.join("distribution");
@@ -168,13 +186,7 @@ impl Release {
             fs::remove_dir_all(&output)?;
         }
         fs::create_dir_all(&output)?;
-        self.distribution(&dist, &output, &packages)?;
-        let feeds = crate::updater::appcasts(
-            root,
-            &self.version,
-            &self.repository,
-            &packages.keys().cloned().collect::<Vec<_>>(),
-        )?;
+        self.distribution(&dist, &output, &packages, updates_enabled)?;
         fs::write(
             dist.join("SHA256SUMS"),
             packages
@@ -190,13 +202,21 @@ impl Release {
             ),
         )?;
         let manifests = self.archive_distribution(root)?;
+        // Appcasts are signed later by gupi-appcast, the only step holding the update key.
+        let feeds = if updates_enabled {
+            packages
+                .keys()
+                .filter_map(|name| gupi_appcast::feed_name(name))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.write_draft_inputs(root, &packages, &feeds, &manifests)?;
         info!(
             packages = packages.len(),
-            "release checksums and distribution manifests generated"
+            feeds = feeds.len(),
+            "release checksums, distribution manifests and draft inputs generated"
         );
-        if draft {
-            self.create_draft(root, &packages, &feeds, &manifests)?;
-        }
         Ok(())
     }
 
@@ -245,58 +265,45 @@ impl Release {
         Ok(path)
     }
 
-    fn create_draft(
+    /// Notes and the exact asset list for the publish job, which runs only `gh`.
+    fn write_draft_inputs(
         &self,
         root: &Path,
         packages: &BTreeMap<String, String>,
         feeds: &[String],
         manifests: &Path,
     ) -> Result<()> {
-        let existing = Command::new("gh")
-            .args(["release", "view", &self.tag, "--repo", &self.repository])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-        if existing.success() {
-            return Err(XtaskError::msg(
-                "a release already exists for this tag; refusing to replace it",
-            ));
+        let directory = root.join("release-draft");
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
         }
-        let mut notes = tempfile::NamedTempFile::new()?;
+        fs::create_dir_all(&directory)?;
         let status = match self.signing {
             MacosSigning::Development => {
                 "development ad-hoc app signature; not notarized and subject to Gatekeeper restrictions"
             }
             MacosSigning::DeveloperId => "Developer ID signed, notarized and stapled",
         };
-        write!(
-            notes,
-            "Gupi {} packages for review.\n\n- macOS: {status}. Open the DMG and drag Gupi to Applications, or extract the ZIP.\n- Windows x64: open the MSI matching your installer language; packages are unsigned.\n- Linux x64: install the unsigned deb package.\n- Pi is an external runtime and is not bundled.\n- Pi icon attribution and the upstream MIT license are included in THIRD_PARTY_NOTICES.md in each package. Gupi is an independent project.\n- Review platform installation before publishing.\n",
-            self.tag
+        fs::write(
+            directory.join("notes.md"),
+            format!(
+                "Gupi {} packages for review.\n\n- macOS: {status}. Open the DMG and drag Gupi to Applications, or extract the ZIP.\n- Windows x64: open the MSI matching your installer language; packages are unsigned.\n- Linux x64: install the unsigned deb package.\n- Pi is an external runtime and is not bundled.\n- Pi icon attribution and the upstream MIT license are included in THIRD_PARTY_NOTICES.md in each package. Gupi is an independent project.\n- Review platform installation before publishing.\n",
+                self.tag
+            ),
         )?;
-        let status = Command::new("gh")
-            .args([
-                "release",
-                "create",
-                &self.tag,
-                "--repo",
-                &self.repository,
-                "--draft",
-                "--verify-tag",
-                "--latest=false",
-                "--title",
-            ])
-            .arg(format!("Gupi {}", self.tag))
-            .arg("--notes-file")
-            .arg(notes.path())
-            .args(packages.keys().map(|name| root.join("dist").join(name)))
-            .arg(root.join("dist/SHA256SUMS"))
-            .args(feeds.iter().map(|name| root.join("dist").join(name)))
-            .arg(manifests)
-            .status()?;
-        if !status.success() {
-            return Err(XtaskError::msg("GitHub draft release creation failed"));
-        }
+        let manifests = manifests
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| XtaskError::msg("invalid manifest archive name"))?;
+        let assets = packages
+            .keys()
+            .map(String::as_str)
+            .chain(["SHA256SUMS"])
+            .chain(feeds.iter().map(String::as_str))
+            .chain([manifests])
+            .map(|name| format!("{name}\n"))
+            .collect::<String>();
+        fs::write(directory.join("assets.txt"), assets)?;
         Ok(())
     }
 }

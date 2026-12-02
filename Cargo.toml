@@ -24,6 +24,7 @@ members = [
   "crates/gupi-pi-runtime",
   "crates/pi-rpc",
   "crates/window-ext",
+  "crates/gupi-appcast",
   "crates/xtask",
 ]
 resolver = "2"
@@ -53,6 +54,7 @@ gpui-lucide = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", r
 gpui-tokio = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
 pi-rpc = { version = "0.1.0", path = "crates/pi-rpc" }
 window-ext = { version = "0.1.0", path = "crates/window-ext" }
+gupi-appcast = { version = "0.1.0", path = "crates/gupi-appcast" }
 
 [package.metadata.bundle]
 name = "Gupi"
@@ -75,7 +77,6 @@ path = "src/update_helper.rs"
 required-features = ["bundled"]
 
 [dependencies]
-reqwest-client = { package = "gpui-pre-reqwest-client", version = "=0.3.14" }
 semver = "1.0.28"
 time = { version = "0.3.55", features = ["local-offset"] }
 # UI and workspace services.

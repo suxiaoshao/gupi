@@ -33,6 +33,10 @@ mod packages;
 mod prompts;
 mod skills;
 
+fn preview_image(uri: &SharedUri) -> ImageSource {
+    gupi_resources::links::markdown_image(uri, None)
+}
+
 fn open_preview_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
     use gupi_resources::links;
 

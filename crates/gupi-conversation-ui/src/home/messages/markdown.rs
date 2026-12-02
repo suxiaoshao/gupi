@@ -347,6 +347,7 @@ impl RenderOnce for Markdown {
         // Markdown root the available width before its list items are measured.
         let link_context = self.resource.clone();
         let content = TextView::new(&view)
+            .image_source(|uri| gupi_resources::links::markdown_image(uri, None))
             .blockquote_style(
                 StyleRefinement::default().border_color(crate::home::quote::attachments::rule(cx)),
             )

@@ -10,8 +10,8 @@
 
 - `README.md` / `README.zh-CN.md`：英文与简体中文完整产品文档，各自包含截图、Quick Start、安装和日常使用。
 - `docs/screenshots/`：当前真实应用、隔离演示数据的截图及更新说明。
-- `crates/xtask`：原生打包、签名、tag 校验、产物汇总、校验和、分发清单与草稿 Release。
-- `.github/workflows/release.yml`：矩阵调度、凭据注入与上传；`.github/scripts/` 仅保留 macOS 临时证书导入。
+- `crates/xtask`：原生打包、签名、tag 校验、产物汇总、校验和、分发清单，以及草稿 Release 的说明与资产清单；`crates/gupi-appcast` 只负责更新源签名。
+- `.github/workflows/release.yml`：矩阵调度、凭据注入、上传，以及按资产清单用 `gh` 创建草稿；编译与持有凭据分属不同作业（#157）。`.github/scripts/` 仅保留 macOS 临时证书导入。
 - Homebrew tap / WinGet manifests：引用已经公开的固定版本产物。
 
 ## 当前设计
@@ -22,7 +22,7 @@ tag workflow 提供 macOS 两种架构 DMG/ZIP、Windows x64 九种语言 MSI、
 
 macOS DMG 在图标和资源变更、应用最终签名完成后生成，包含 Gupi.app 和 Applications 链接。正式模式覆盖外层 DMG 的签名、公证与 stapling。汇总阶段一次检查完整产物集并计算校验和，Rust MSI 库直接读取实际产品信息。发行相关 Python、PowerShell 和打包包装脚本已移除；不在每个 tag 重复 CI 测试、挂载检查或安装/卸载检查。原生安装和旧版升级在首次发布或修改安装行为时定向验证。
 
-工作流生成待审阅的分发清单 artifact。Homebrew 通过维护者 tap 的 Cask 分发，使用架构对应的正式签名 DMG URL 和 SHA256；development 模式不生成 Cask。WinGet 复用九种语言 MSI，清单包含真实 ProductCode、UpgradeCode、安装语言、下载地址和 SHA256。仅在稳定 Release 正式发布后更新外部配方/清单；跳过草稿和预发布。外部仓库写入使用最小所需权限，首次提交在真实产物验证后进行。
+工作流生成待审阅的分发清单 artifact。Homebrew 通过维护者 tap 的 Cask 分发，使用架构对应的正式签名 DMG URL 和 SHA256；development 模式不生成 Cask。WinGet 复用九种语言 MSI，清单包含真实 ProductCode、UpgradeCode、安装语言、下载地址和 SHA256。仅在稳定 Release 正式发布后更新外部配方/清单；跳过草稿和预发布。Homebrew 由 tap 轮询更新；WinGet 由 `winget.yml` 在不可变的 Latest Release 发布后准备，开启 `WINGET_AUTOMATION_ENABLED` 后提交永久清单归档中的原文件；凭据只在不检出、不编译的提交作业中，见[发行指南](../../releasing.md#winget-prepare-and-submit-later-versions)。
 
 ## 实施顺序
 

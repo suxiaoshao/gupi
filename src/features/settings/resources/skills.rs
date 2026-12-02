@@ -259,6 +259,7 @@ impl ResourcesView {
                         ElementId::NamedChild(id.clone(), "markdown".into()),
                         preview_body(text).to_owned(),
                     )
+                    .image_source(super::preview_image)
                     .on_link_click(super::open_preview_link),
                 );
             }

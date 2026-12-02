@@ -61,7 +61,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -926,11 +926,18 @@ pub enum ConversationEvent {
         error: bool,
     },
 }
+/// Why the saved workspace cannot be used, with the underlying error for disclosure.
+pub enum WorkspaceRecovery {
+    Corrupt(String),
+    Inaccessible(String),
+}
+
 pub struct ConversationState {
     sessions: BTreeMap<String, Session>,
     selected: Option<String>,
     catalog: CatalogState<Task<()>>,
     storage_error: Option<String>,
+    workspace_recovery: Option<WorkspaceRecovery>,
     temporary: bool,
     prewarm: prewarm::Prewarm,
     command: PathBuf,
@@ -988,16 +995,16 @@ impl ConversationState {
     pub fn storage_error(&self) -> &Option<String> {
         &self.storage_error
     }
-    pub fn workspace_recovery_error(&self) -> Option<&str> {
-        if self.temporary || self.workspace_loaded {
-            return None;
-        }
-        self.storage_error.as_deref()
+    pub fn workspace_recovery(&self) -> Option<&WorkspaceRecovery> {
+        self.workspace_recovery.as_ref()
+    }
+
+    pub fn workspace_file(&self) -> Option<&Path> {
+        self.workspace_path.as_deref().ok()
     }
 
     pub fn can_recover_workspace(&self) -> bool {
-        self.workspace_recovery_error().is_some()
-            && self.workspace_path.is_ok()
+        matches!(self.workspace_recovery, Some(WorkspaceRecovery::Corrupt(_)))
             && self.restore_task.is_none()
             && !self.draining
     }
@@ -1182,6 +1189,7 @@ impl ConversationState {
             selected: None,
             catalog: CatalogState::Idle,
             storage_error: None,
+            workspace_recovery: None,
             temporary: false,
             prewarm: prewarm::Prewarm::default(),
             command,
@@ -1231,13 +1239,9 @@ impl ConversationState {
         // foreground session. Opening a project or conversation is explicit.
         let workspace_path = self.workspace_path.clone();
         let task = cx.spawn(async move |owner, cx| {
-            let saved = smol::unblock(move || -> Result<WorkspaceFile, String> {
-                let path = workspace_path?;
-                let Some(bytes) = persistence::read(&path).map_err(|e| e.to_string())? else {
-                    return Ok(WorkspaceFile::default());
-                };
-                toml::from_str(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())
+            let saved = smol::unblock(move || {
+                let path = workspace_path.map_err(WorkspaceRecovery::Inaccessible)?;
+                read_workspace(&path)
             })
             .await;
             let _ = owner.update(cx, |this, cx| {
@@ -1246,8 +1250,12 @@ impl ConversationState {
                         this.restore_drafts(saved);
                         this.workspace_loaded = true;
                         this.storage_error = None;
+                        this.workspace_recovery = None;
                     }
-                    Err(error) => this.storage_error = Some(error),
+                    Err(problem) => {
+                        this.workspace_loaded = false;
+                        this.workspace_recovery = Some(problem);
+                    }
                 }
                 this.restore_task = None;
                 this.scan(cx);
@@ -1274,6 +1282,7 @@ impl ConversationState {
                     Ok(backup) => {
                         this.workspace_loaded = true;
                         this.storage_error = None;
+                        this.workspace_recovery = None;
                         cx.emit(ConversationEvent::Notify {
                             message: crate::feedback::Feedback::WorkspaceBackedUp(backup),
                             error: false,
@@ -1282,7 +1291,9 @@ impl ConversationState {
                             this.save_changes(cx);
                         }
                     }
-                    Err(error) => this.storage_error = Some(error),
+                    Err(error) => {
+                        this.workspace_recovery = Some(WorkspaceRecovery::Inaccessible(error));
+                    }
                 }
                 this.discover_pending_projects(cx);
                 notify(cx);
@@ -3212,10 +3223,30 @@ impl ConversationState {
         })
     }
 }
-fn backup_and_save_workspace(
-    path: &std::path::Path,
-    file: &WorkspaceFile,
-) -> Result<PathBuf, String> {
+fn read_workspace(path: &Path) -> Result<WorkspaceFile, WorkspaceRecovery> {
+    let Some(bytes) = persistence::read(path)
+        .map_err(|error| WorkspaceRecovery::Inaccessible(format!("{}: {error}", path.display())))?
+    else {
+        return Ok(WorkspaceFile::default());
+    };
+    let parsed = std::str::from_utf8(&bytes)
+        .map_err(|error| error.to_string())
+        .and_then(|text| toml::from_str(text).map_err(|error| error.to_string()));
+    parsed.map_err(|error| {
+        // A backup is made beside the workspace. Check that directory before
+        // offering Reset, then still handle failures if it changes before the click.
+        let parent = path.parent().unwrap_or(Path::new("."));
+        match tempfile::tempfile_in(parent) {
+            Ok(_) => WorkspaceRecovery::Corrupt(error),
+            Err(access_error) => WorkspaceRecovery::Inaccessible(format!(
+                "{}: {access_error}\n{error}",
+                parent.display()
+            )),
+        }
+    })
+}
+
+fn backup_and_save_workspace(path: &Path, file: &WorkspaceFile) -> Result<PathBuf, String> {
     let bytes = persistence::read(path)
         .and_then(|bytes| bytes.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound)))
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -3225,7 +3256,7 @@ fn backup_and_save_workspace(
     Ok(backup)
 }
 
-fn save_file(path: &std::path::Path, file: &WorkspaceFile) -> Result<(), String> {
+fn save_file(path: &Path, file: &WorkspaceFile) -> Result<(), String> {
     let bytes = toml::to_string(file).map_err(|e| e.to_string())?;
     persistence::write_atomic(path, bytes.as_bytes()).map_err(|e| e.to_string())
 }
@@ -3331,6 +3362,22 @@ impl ConversationState {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl ConversationState {
+    pub fn with_workspace_file_for_test(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let directory = path
+            .parent()
+            .expect("workspace fixture directory")
+            .to_owned();
+        let mut state = Self::with_workspace_path("unused-pi".into(), Ok(path), cx);
+        state.discovery.home = directory.clone();
+        state.discovery.agent = directory.join("agent");
+        state.discovery.current = directory;
+        state.discovery.session_override = None;
+        state
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -3356,13 +3403,7 @@ mod tests {
         cx.update(gupi_pi_runtime::init);
         cx.update(crate::host::install_headless);
         let new_owner = |cx: &mut gpui_kit::Context<ConversationState>| {
-            let mut state =
-                ConversationState::with_workspace_path("unused-pi".into(), Ok(path.clone()), cx);
-            state.discovery.home = directory.path().to_owned();
-            state.discovery.current = directory.path().to_owned();
-            state.discovery.agent = directory.path().join("agent");
-            state.discovery.session_override = None;
-            state
+            ConversationState::with_workspace_file_for_test(path.clone(), cx)
         };
         let owner = cx.new(new_owner);
         let restored = owner.update(cx, |state, cx| {

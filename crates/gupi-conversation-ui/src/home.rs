@@ -1407,61 +1407,6 @@ impl HomeView {
         })
     }
 }
-impl HomeView {
-    fn render_workspace_recovery(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let owner = self.state.clone();
-        let state = owner.read(cx);
-        let error = state.workspace_recovery_error()?;
-        Some(
-            h_flex()
-                .items_start()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(crate::diagnostic::message(
-                    "workspace-recovery-details",
-                    "conversation-storage-failed",
-                    error,
-                    cx,
-                ))
-                .child(
-                    Button::new("backup-and-reset-workspace")
-                        .small()
-                        .flex_none()
-                        .label(format!("{}…", t(cx, "conversation-workspace-recover")))
-                        .disabled(!state.can_recover_workspace())
-                        .on_click(move |_, window, cx| {
-                            if window.has_active_dialog(cx) {
-                                return;
-                            }
-                            let owner = owner.clone();
-                            window.open_alert_dialog(cx, move |dialog, _, cx| {
-                                let owner = owner.clone();
-                                dialog
-                                    .confirm()
-                                    .title(t(cx, "conversation-workspace-recover"))
-                                    .description(t(
-                                        cx,
-                                        "conversation-workspace-recover-description",
-                                    ))
-                                    .ok_text(t(cx, "conversation-workspace-recover"))
-                                    .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                                    .cancel_text(t(cx, "action-cancel"))
-                                    .on_ok(move |_, _, cx| {
-                                        owner.update(cx, |state, cx| {
-                                            state.backup_and_reset_workspace(cx)
-                                        });
-                                        true
-                                    })
-                            });
-                        }),
-                ),
-        )
-    }
-}
-
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "performance")]
@@ -1614,7 +1559,6 @@ impl Render for HomeView {
             .relative()
             .children(window_titlebar)
             .child(titlebar)
-            .children(self.render_workspace_recovery(cx))
             .child(shell)
             .child(quote::toolbar::events(cx.weak_entity()))
             .child(quote_tools)

@@ -14,7 +14,9 @@ use gpui_kit::WeakEntity;
 use gpui_kit::Window;
 use gpui_kit::WindowId;
 use gpui_kit::component::WindowExt;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::notification::NotificationDelivery;
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use gupi_conversation::conversation::Activity;
 use gupi_conversation::conversation::ConversationEvent;
@@ -183,6 +185,12 @@ pub fn attach(owner: &Entity<ConversationState>, cx: &mut App) {
                             .is_some_and(|p| p.state.entity_id() == owner.entity_id())
                     })
                 });
+                if let gupi_conversation::feedback::Feedback::WorkspaceBackedUp(path) = message {
+                    if let Some(window) = window {
+                        push_workspace_backup_notification(window, feedback_text(message, cx), path.clone(), cx);
+                    }
+                    return;
+                }
                 let details = if let gupi_conversation::feedback::Feedback::DeleteFailed(error) = message {
                     if window.is_none() {
                         tracing::warn!(%error, "conversation deletion failed without a notification window");
@@ -543,6 +551,29 @@ fn delivery_kind(kind: &Kind) -> gupi_settings::notifications::DeliveryKind {
         Kind::Failed => DeliveryKind::Failed,
         Kind::Plugin => DeliveryKind::Plugin,
     }
+}
+
+fn push_workspace_backup_notification(
+    window: AnyWindowHandle,
+    text: String,
+    path: std::path::PathBuf,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.push_notification(
+                Notification::success(text)
+                    .delivery(NotificationDelivery::InApp)
+                    .action(move |_, _, cx| {
+                        let path = path.clone();
+                        Button::new("locate-workspace-backup")
+                            .label(t(cx, "action-locate"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&path))
+                    }),
+                cx,
+            );
+        });
+    });
 }
 
 fn feedback_text(message: &gupi_conversation::feedback::Feedback, cx: &App) -> String {

@@ -1,7 +1,9 @@
 use super::*;
 use gpui_kit::component::Selectable;
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
+use gupi_conversation::conversation::WorkspaceRecovery;
 use panes::Panel;
 mod changes;
 mod git_changes;
@@ -894,6 +896,65 @@ impl HomeView {
             .child(columns)
             .into_any_element()
     }
+    fn render_workspace_recovery(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let owner = &self.state;
+        let state = owner.read(cx);
+        let (description, details, action) = match state.workspace_recovery()? {
+            WorkspaceRecovery::Corrupt(error) => {
+                let owner = owner.clone();
+                let ready = state.can_recover_workspace();
+                (
+                    "conversation-workspace-corrupt",
+                    error,
+                    Button::new("backup-and-reset-workspace")
+                        .label(t(cx, "conversation-workspace-recover"))
+                        .loading(!ready)
+                        .disabled(!ready)
+                        .on_click(move |_, _, cx| {
+                            owner.update(cx, |state, cx| state.backup_and_reset_workspace(cx));
+                        }),
+                )
+            }
+            WorkspaceRecovery::Inaccessible(error) => {
+                let path = state.workspace_file().map(std::path::Path::to_path_buf);
+                (
+                    "conversation-workspace-inaccessible",
+                    error,
+                    Button::new("locate-workspace-file")
+                        .label(t(cx, "action-locate"))
+                        .disabled(path.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(path) = &path {
+                                cx.reveal_path(path);
+                            }
+                        }),
+                )
+            }
+        };
+        Some(
+            v_flex()
+                .flex_none()
+                .gap_1()
+                .px_4()
+                .pt_3()
+                .pb_2()
+                .child(
+                    Alert::warning("workspace-recovery", t(cx, description))
+                        .title(t(cx, "conversation-workspace-unsaved")),
+                )
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(crate::diagnostic::details(
+                            "workspace-recovery-details",
+                            details,
+                        )))
+                        .child(action.small().flex_none()),
+                ),
+        )
+    }
+
     pub(super) fn render_workspace(
         &self,
         window: &mut Window,
@@ -913,6 +974,7 @@ impl HomeView {
             .size_full()
             .min_h_0()
             .min_w_0()
+            .children(self.render_workspace_recovery(cx))
             .children(self.find.clone())
             .child(self.render_messages(
                 px(panes::geometry::BODY_MAX_REM * f32::from(window.rem_size())),

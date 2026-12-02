@@ -125,6 +125,89 @@ fn init_interactions(cx: &mut TestAppContext) {
         cx.set_global(gupi_settings::layout::LayoutState::default());
     });
 }
+#[gpui_kit::test]
+async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialog(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
+    use gupi_conversation_ui::home::HomeView;
+    use std::time::Duration;
+
+    init_interactions(cx);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_tokio::init(cx);
+        crate::app::notifications::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    for blocked in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("conversations.toml");
+        let damaged = b"[[drafts";
+        if blocked {
+            // Reading a directory as a file fails on every supported platform.
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            std::fs::write(&path, damaged).unwrap();
+        }
+        let state = cx.new(|cx| ConversationState::with_workspace_file_for_test(path.clone(), cx));
+        let window = cx.open_window(size(px(960.), px(620.)), |window, cx| {
+            window.activate_window();
+            let home = cx.new(|cx| HomeView::with_state(state, window, cx));
+            home.update(cx, |home, cx| {
+                home.set_notification_visible(true, window, cx)
+            });
+            Root::new(home, window, cx)
+        });
+        let action = if blocked {
+            "locate-workspace-file"
+        } else {
+            "backup-and-reset-workspace"
+        };
+        cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+            window.try_find(action).is_some()
+        })
+        .await;
+        if blocked {
+            cx.update_window(window.into(), |_, window, cx| {
+                assert!(window.find(action).visible());
+                assert!(window.try_find("backup-and-reset-workspace").is_none());
+                assert!(window.notifications(cx).is_empty());
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(path.is_dir());
+        } else {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.click(action, cx);
+                assert!(!window.has_active_dialog(cx));
+            })
+            .unwrap();
+            cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+                window.try_find("locate-workspace-backup").is_some()
+            })
+            .await;
+            cx.update_window(window.into(), |_, window, _| {
+                assert!(window.try_find("workspace-recovery-details").is_none());
+                window.remove_window();
+            })
+            .unwrap();
+            let backup = std::fs::read_dir(directory.path())
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("config-backup-")
+                })
+                .expect("backup created by the recovery button");
+            assert_eq!(std::fs::read(backup.path()).unwrap(), damaged);
+        }
+    }
+}
+
 fn fixture_session(name: &str) -> Session {
     let mut session = Session::new(
         {

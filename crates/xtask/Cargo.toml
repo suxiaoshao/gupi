@@ -21,13 +21,23 @@ tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
-# Keep Debian packages on the backend without the bundled Tauri media plugin.
+# macOS app and Windows MSI only; Linux debs come from bundle/deb.rs (#151).
+# The shared bundle metadata still uses Tauri types on all packaging hosts.
 tauri-bundler = "~2.10.6"
 tauri-utils = "~2.10.4"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["local-time"] }
 walkdir = "2.5.1"
 which = "8.0.6"
+
+# Debian package writer (bundle/deb.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+ar = "0.9.0"
+md5 = "0.8.1"
+
+[dev-dependencies]
+ar = "0.9.0"
+md5 = "0.8.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

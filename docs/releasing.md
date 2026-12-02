@@ -1,6 +1,6 @@
 # Release packaging
 
-Gupi uses `tauri-bundler` to create macOS application ZIP and DMG packages, nine localized Windows x64 MSI installers, and a Linux x64 Debian package. The root `Cargo.toml` owns the product version and bundle metadata; the bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
+xtask uses Tauri Bundler 2.10 for macOS app bundles and nine localized Windows x64 MSI installers. It exports the macOS ZIP and DMG and writes the Linux x64 Debian package directly. The root `Cargo.toml` owns the product version and bundle metadata. The bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
 
 ## Build locally
 
@@ -35,11 +35,11 @@ Ensure `cargo` in the active PATH comes from rustup. A native Cargo target direc
 
 Packages are exported to `dist/<triple>/`. Build outputs are under `<target-root>/<triple>/release/`; bundle staging is `<target-root>/xtask-bundle/<triple>/release/`. The macOS app remains at `<target-root>/xtask-bundle/<triple>/release/bundle/macos/Gupi.app` for local launch. `<target-root>` is `target/` by default; `CARGO_TARGET_DIR` overrides it, and relative values resolve from the project root. Rebuilding replaces only that target's staging and exported packages.
 
-Windows `--install` opens the English MSI, falling back to another MSI if English is unavailable. Other hosts reject this option. Linux dependencies come from `dpkg-shlibdeps`, plus the Vulkan/EGL/Wayland libraries loaded dynamically by GPUI. Build Linux release packages on Ubuntu 22.04 to preserve that native library baseline.
+Windows `--install` opens the English MSI, falling back to another MSI if English is unavailable. Other hosts reject this option. xtask writes Debian control metadata and per-file checksums alongside the application, desktop entry, icons and notices. Linux dependencies come from `dpkg-shlibdeps`, plus the Vulkan/EGL/Wayland libraries loaded dynamically by GPUI. Build Linux release packages on Ubuntu 22.04 to preserve that native library baseline.
 
 ## Bundle resources
 
-Windows MSVC builds enable `target-feature=+crt-static` in `.cargo/config.toml`. The main application and update helper statically link the CRT, so direct MSI and WinGet installations do not need a separate VC++ Redistributable installation. MSI packages no longer copy CRT DLLs from Visual Studio. Native dependencies built from source must use the same CRT linkage; prebuilt DLLs must be checked separately.
+Windows MSVC builds enable `target-feature=+crt-static` in `.cargo/config.toml`. The main application and update helper statically link the CRT, so direct MSI and WinGet installations do not need a separate VC++ Redistributable installation. MSI packages omit the Visual Studio CRT DLLs and disable Tauri’s WebView2 bootstrapper. Native dependencies built from source must use the same CRT linkage; prebuilt DLLs must be checked separately.
 
 Build from the workspace so Cargo reads this configuration. `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` override Cargo's configured flags; if supplying either, preserve `-C target-feature=+crt-static` for Windows MSVC builds. Runtime security fixes require updating the build tools, rebuilding and releasing Gupi. Microsoft runtime components retain their applicable license terms; see [Redistributing Visual C++ files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files).
 
@@ -77,7 +77,7 @@ The v0.1.0 macOS arm64 and Intel packages passed Developer ID signing, Apple not
 
 Apple silicon builds select Xcode 27.2 on `xcode-27`. Intel releases use Xcode 26.6 on `macos-26-intel`. Windows jobs use `windows-2025`. The Linux checks and release orchestration use `ubuntu-26.04`, and the Debian package uses `ubuntu-22.04` to preserve its ABI baseline.
 
-[Release packages](../.github/workflows/release.yml) runs on an existing `v<version>` tag push or a manual dispatch with an existing tag. It verifies that the tag matches the root package version and builds all four target variants from the same commit in `target/native`. Linux remains in the release matrix; this change adds no Linux functionality. Release versions use three numeric components (`MAJOR.MINOR.PATCH`), within MSI limits (255, 255, 65535); prerelease/build suffixes are not supported by this release contract. It does not run on ordinary main-branch pushes.
+[Release packages](../.github/workflows/release.yml) runs on an existing `v<version>` tag push or a manual dispatch with an existing tag. It verifies that the tag matches the root package version and builds all four target variants from the same commit in `target/native`. Release versions use three numeric components (`MAJOR.MINOR.PATCH`), within MSI limits (255, 255, 65535); prerelease/build suffixes are not supported by this release contract. It does not run on ordinary main-branch pushes.
 
 Manual dispatch defaults to `macos_signing=development` and `create_draft=true`. Set `create_draft=false` to retain packages and generated distribution manifests only as workflow artifacts. Tag builds use the repository variable `MACOS_SIGNING_MODE`, which defaults to `development`.
 

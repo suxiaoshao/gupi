@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tauri_bundler::{
     AppCategory, BundleSettings, PackageSettings, WixLanguage, WixLanguageConfig, WixSettings,
 };
-use tauri_utils::config::DeepLinkProtocol;
+use tauri_utils::config::{DeepLinkProtocol, WebviewInstallMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BundleLocalization {
@@ -279,6 +279,8 @@ pub fn read_bundle_settings(
         bundle_settings.homepage = homepage.clone();
     }
 
+    // Gupi renders with GPUI; its MSI must not download the WebView2 bootstrapper.
+    bundle_settings.windows.webview_install_mode = WebviewInstallMode::Skip;
     bundle_settings.license = license;
     bundle_settings.license_file =
         license_file.map(|path| resolve_manifest_path(manifest_dir, &path));
@@ -444,6 +446,16 @@ mod tests {
             Some(package.version.as_str()),
             value["workspace"]["package"]["version"].as_str()
         );
+    }
+
+    #[test]
+    fn msi_never_installs_webview2() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (_, bundle, _) = read_bundle_settings(&root.join("Cargo.toml")).unwrap();
+        assert!(matches!(
+            bundle.windows.webview_install_mode,
+            WebviewInstallMode::Skip
+        ));
     }
 
     #[test]

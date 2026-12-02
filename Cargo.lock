@@ -12921,6 +12921,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ar",
  "base64 0.23.1",
  "clap",
  "ed25519-dalek 3.0.0",
@@ -12928,6 +12929,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "libc",
+ "md5",
  "msi",
  "plist",
  "semver",

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::{info, warn};
@@ -10,6 +10,8 @@ use crate::cli::{BundleArgs, MacosSigning};
 use crate::cmd::{command_exists, run_cmd_os};
 use crate::error::{Result, XtaskError};
 use tauri_bundler::{BundleSettings, PlistKind};
+
+mod notarization;
 
 pub(crate) fn verify_native_libraries(binary: &Path) -> Result<()> {
     for flag in ["-L", "-l"] {
@@ -313,7 +315,7 @@ pub(crate) fn create_dmg(
             ],
             None,
         )?;
-        notarize(dmg, args)?;
+        notarization::notarize(dmg, dmg, args)?;
         staple(dmg)?;
         run_cmd_os(
             "spctl",
@@ -425,7 +427,7 @@ fn notarize_and_staple(app_path: &Path, args: &BundleArgs) -> Result<()> {
         .tempdir()?;
     let archive = staging.path().join("Gupi.zip");
     archive_app(app_path, &archive)?;
-    notarize(&archive, args)?;
+    notarization::notarize(&archive, app_path, args)?;
     staple(app_path)?;
     run_cmd_os(
         "spctl",
@@ -437,33 +439,6 @@ fn notarize_and_staple(app_path: &Path, args: &BundleArgs) -> Result<()> {
         ],
         None,
     )
-}
-
-fn notarize(archive: &Path, args: &BundleArgs) -> Result<()> {
-    let mut notary_args = vec![
-        OsStr::new("notarytool"),
-        OsStr::new("submit"),
-        archive.as_os_str(),
-        OsStr::new("--keychain-profile"),
-        OsStr::new(args.notary_profile.as_deref().expect("validated profile")),
-        OsStr::new("--wait"),
-        OsStr::new("--timeout"),
-        OsStr::new("30m"),
-        OsStr::new("--output-format"),
-        OsStr::new("plist"),
-    ];
-    if let Some(keychain) = &args.keychain {
-        notary_args.extend([OsStr::new("--keychain"), keychain.as_os_str()]);
-    }
-    let output = Command::new("xcrun").args(notary_args).output()?;
-    if !output.status.success() {
-        return Err(XtaskError::msg(format!(
-            "notarytool submission failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    let response = plist::Value::from_reader(Cursor::new(&output.stdout))?;
-    require_accepted_notarization(&response)
 }
 
 fn staple(artifact: &Path) -> Result<()> {
@@ -485,24 +460,6 @@ fn staple(artifact: &Path) -> Result<()> {
         ],
         None,
     )
-}
-
-fn require_accepted_notarization(response: &plist::Value) -> Result<()> {
-    let dict = response.as_dictionary();
-    let status = dict
-        .and_then(|dict| dict.get("status"))
-        .and_then(plist::Value::as_string);
-    if status != Some("Accepted") {
-        let id = dict
-            .and_then(|dict| dict.get("id"))
-            .and_then(plist::Value::as_string)
-            .unwrap_or("unknown");
-        return Err(XtaskError::msg(format!(
-            "notarization {id} was not accepted (status: {}); inspect it with xcrun notarytool log",
-            status.unwrap_or("missing")
-        )));
-    }
-    Ok(())
 }
 
 fn stage_liquid_glass_icon_dir(
@@ -658,19 +615,6 @@ fn bundle_info_plist_overrides(localizations: &[BundleLocalization]) -> plist::D
 mod tests {
     use super::*;
     use crate::bundle::settings::resolve_bundle_localizations;
-
-    #[test]
-    fn a_successful_submission_must_also_have_an_accepted_status() {
-        for status in ["Invalid", "In Progress"] {
-            let mut dict = plist::Dictionary::new();
-            dict.insert("status".into(), plist::Value::String(status.into()));
-            assert!(require_accepted_notarization(&dict.into()).is_err());
-        }
-        assert!(require_accepted_notarization(&plist::Dictionary::new().into()).is_err());
-        let mut accepted = plist::Dictionary::new();
-        accepted.insert("status".into(), plist::Value::String("Accepted".into()));
-        assert!(require_accepted_notarization(&accepted.into()).is_ok());
-    }
 
     #[test]
     fn plist_overrides_include_bundle_localizations() {

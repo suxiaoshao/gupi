@@ -7,6 +7,7 @@ mod gallery;
 mod manifest;
 mod release;
 mod updater;
+mod winget;
 
 use clap::Parser;
 use tracing::{Level, event, level_filters::LevelFilter};
@@ -28,6 +29,7 @@ fn main() {
         cli::Commands::Gallery { command } => gallery::run(command),
         cli::Commands::Release { command } => release::run(command),
         cli::Commands::Updater { command } => updater::run(command),
+        cli::Commands::Winget(args) => winget::run(args),
     };
 
     if let Err(err) = result {

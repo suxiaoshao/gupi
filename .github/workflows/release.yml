@@ -352,7 +352,9 @@ jobs:
   feeds:
     name: Sign update feeds
     needs: [prepare, tools, collect]
-    if: vars.GUPI_UPDATE_PUBLIC_KEY != ''
+    if: >-
+      !cancelled() && needs.collect.result == 'success'
+      && vars.GUPI_UPDATE_PUBLIC_KEY != ''
     runs-on: ubuntu-26.04
     # The update key is the only credential here; this job gets no GITHUB_TOKEN scopes.
     permissions: {}

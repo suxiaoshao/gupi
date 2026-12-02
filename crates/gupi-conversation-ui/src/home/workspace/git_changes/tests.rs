@@ -283,14 +283,17 @@ fn static_refresh_keeps_geometry_scroll_selection_and_pending_body(cx: &mut Test
             window.find("git-body").bounds(),
         )
     });
-    let before_scroll = visual.update(|window, _| {
+    // Source lines and their positions establish scroll retention. Kit's
+    // translated accessibility labels can change in another test's app.
+    let source_lines = |window: &mut Window| {
         window
             .within("git-body")
-            .elements()
+            .find_all("source")
             .into_iter()
             .filter_map(|e| e.label().map(|label| (label.to_owned(), e.bounds())))
             .collect::<Vec<_>>()
-    });
+    };
+    let before_scroll = visual.update(|window, _| source_lines(window));
     visual.simulate_event(ScrollEvent {
         position: body.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-180.))),
@@ -299,12 +302,7 @@ fn static_refresh_keeps_geometry_scroll_selection_and_pending_body(cx: &mut Test
     visual.run_until_parked();
     let painted = visual.update(|window, cx| {
         window.draw(cx).clear(cx);
-        window
-            .within("git-body")
-            .elements()
-            .into_iter()
-            .filter_map(|e| e.label().map(|label| (label.to_owned(), e.bounds())))
-            .collect::<Vec<_>>()
+        source_lines(window)
     });
     assert!(!painted.is_empty());
     assert_ne!(
@@ -396,13 +394,7 @@ fn static_refresh_keeps_geometry_scroll_selection_and_pending_body(cx: &mut Test
             );
             assert_eq!(window.find("git-file-header").bounds(), header);
             assert_eq!(window.find("git-body").bounds(), body);
-            let after = window
-                .within("git-body")
-                .elements()
-                .into_iter()
-                .filter_map(|e| e.label().map(|label| (label.to_owned(), e.bounds())))
-                .collect::<Vec<_>>();
-            assert_eq!(after, painted);
+            assert_eq!(source_lines(window), painted);
         });
     }
 }

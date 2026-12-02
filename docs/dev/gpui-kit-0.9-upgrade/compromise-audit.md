@@ -2,7 +2,7 @@
 
 范围已确认：P1（包页有界列表/详情）与 S1（保留高亮后端、单列缺失语种）均在本次升级之外；远程图片默认加载、D1、M2、R1 保持。
 
-[返回升级计划](README.md) · [交互清单](http://127.0.0.1:8715/kit-0.9/review.html#audit)。审计不是“现有行为必须保留”清单：按原始原因、当前公开能力和正确行为重新分类。公开能力已到位的妥协不再以历史文档为约束；能力尚未到位的项也不写新绕行。
+[返回升级计划](README.md)。审计不是“现有行为必须保留”清单：按原始原因、当前公开能力和正确行为重新分类。公开能力已到位的妥协不再以历史文档为约束；能力尚未到位的项也不写新绕行。
 
 ## 结论与范围
 
@@ -62,7 +62,7 @@
 - **当前能力**：0.9 #3751 InputEditsEvent::edits 给出有序 (InputEdit,Rope)，Rope 对应每次 edit 后文档。共享 [gpui#272](https://github.com/suxiaoshao/gpui/pull/272)（`c3edcc047d42dd299a089655f0e2ea28b89384d7`）已让文本、映射文本及整数绑定逐条消费这些快照；整数步进与失焦仍按各自事件处理。
 - **正确行为**：每个 native change 按顺序捕获其自己的文本。多次修改先发生、后分发事件时，不能把它们都变成最后一个值；Form tickets/drafts/admission 继续单一拥有。
 - **处置**：Gupi 的 8 个直接共享 Git 依赖及传递 gpui-form-macros 已统一锁定 `c3edcc047d42dd299a089655f0e2ea28b89384d7`，不混用旧 rev；应用无需 adapter 绕行、双订阅或 edits 重放。
-- **验证范围**：旧 revision 的同帧有效→无效→有效序列曾确认中间值丢失，证据仅作历史记录，保存在被忽略的 build/design/kit-0.9/probes/admission/。修复及 native edit 回归由 gpui#272 提供；本轮只运行 Gupi 全量检查，不重建探针或补原生截图，真实应用由用户验收。
+- **验证范围**：旧 revision 的同帧有效→无效→有效序列曾确认中间值丢失。修复及 native edit 回归由 gpui#272 提供；本轮只运行 Gupi 全量检查，不重建探针或补原生截图，真实应用由用户验收。
 - **依据**：[共享文本 adapter](https://github.com/suxiaoshao/gpui/blob/c3edcc047d42dd299a089655f0e2ea28b89384d7/crates/gpui-form-gpui-component/src/input.rs)；[共享数字 adapter](https://github.com/suxiaoshao/gpui/blob/c3edcc047d42dd299a089655f0e2ea28b89384d7/crates/gpui-form-gpui-component/src/integer_input.rs)；[Kit 0.9 公开源码](https://github.com/longbridge/gpui-kit/blob/v0.9.0/crates/base/src/input/base/state.rs)。
 
 #### A06 · FormCombobox 投影与所谓写回抑制 — 保留有据

@@ -350,18 +350,20 @@ impl RenderOnce for Markdown {
         });
         // MessageContent aligns children instead of stretching them. Give the
         // Markdown root the available width before its list items are measured.
+        let link_context = self.resource.clone();
         let content = TextView::new(&view)
             .blockquote_style(
                 StyleRefinement::default().border_color(crate::home::quote::attachments::rule(cx)),
             )
             .when_some(self.resource, |view, context| {
                 let base = context.cwd.clone();
-                let link_context = context.clone();
-                let link_base = base.clone();
                 view.plugin(super::resources::ResourceLinks { context, base })
-                    .on_link_click(move |url, event, window, cx| {
-                        link_context.open_link(url, &link_base, event, window, cx)
-                    })
+            })
+            .on_link_click(move |url, event, window, cx| {
+                let context = link_context
+                    .as_ref()
+                    .map(|context| (context, context.cwd.as_path()));
+                super::super::resource::open_link(context, url, event, window, cx);
             })
             .w_full()
             .min_w_0()

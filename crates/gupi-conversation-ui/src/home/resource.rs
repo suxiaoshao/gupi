@@ -1,6 +1,11 @@
 //! Session-bound desktop resource navigation; Pi never executes these opens.
 use super::*;
+use fluent_bundle::FluentArgs;
 use gpui_kit::component::notification::Notification;
+use gupi_resources::links;
+use gupi_settings::i18n::t_with_args;
+use std::io;
+use std::path::Path;
 
 #[derive(Clone)]
 pub(super) struct Context {
@@ -18,24 +23,6 @@ impl Context {
         });
     }
 
-    pub(super) fn open_link(
-        &self,
-        value: &str,
-        base: &std::path::Path,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if value.starts_with('#') {
-            return;
-        }
-        if let Some(path) = local_path(value, base) {
-            self.open(path, matches!(event, ClickEvent::Keyboard(_)), window, cx);
-        } else {
-            cx.open_url(value);
-        }
-    }
-
     pub(super) fn is_current(&self, home: &HomeView, cx: &App) -> bool {
         home.notification_visible
             && home.shown_key.as_ref() == Some(&self.key)
@@ -51,15 +38,49 @@ impl Context {
     }
 }
 
-/// URL resolution strips fragments and decodes escaped paths without shell expansion.
-pub(super) fn local_path(value: &str, base: &std::path::Path) -> Option<PathBuf> {
-    // Drive/UNC paths are native paths, not URI schemes such as `c:`.
-    #[cfg(windows)]
-    if std::path::Path::new(value).is_absolute() {
-        return Some(PathBuf::from(value));
+pub(super) fn open_link(
+    context: Option<(&Context, &Path)>,
+    value: &str,
+    event: &ClickEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if value.starts_with('#') || !links::activates_link(event) {
+        return;
     }
-    if value.starts_with('#') {
+    if let Some(url) = links::external_url(value) {
+        cx.open_url(url.as_str());
+    } else if let Some((context, base)) = context
+        && let Some(path) = local_path(value, base)
+    {
+        context.open(path, matches!(event, ClickEvent::Keyboard(_)), window, cx);
+    } else {
+        link_not_opened(window, cx);
+    }
+}
+
+fn link_not_opened(window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::warning(t(cx, "link-not-opened")), cx);
+}
+
+/// URL resolution strips fragments and decodes escaped paths without shell expansion.
+pub(super) fn local_path(value: &str, base: &Path) -> Option<PathBuf> {
+    file_path(value, base, false)
+}
+
+pub(super) fn image_path(value: &str, base: &Path) -> Option<PathBuf> {
+    file_path(value, base, true)
+}
+
+fn file_path(value: &str, base: &Path, allow_network: bool) -> Option<PathBuf> {
+    let path = Path::new(value);
+    if value.starts_with('#') || (!allow_network && !links::is_local_path(path)) {
         return None;
+    }
+    // Windows drive paths use native path syntax, even though `C:` looks like a URI scheme.
+    #[cfg(windows)]
+    if path.is_absolute() {
+        return Some(path.to_path_buf());
     }
     let url = url::Url::parse(value)
         .or_else(|_| {
@@ -68,32 +89,75 @@ pub(super) fn local_path(value: &str, base: &std::path::Path) -> Option<PathBuf>
                 .join(value)
         })
         .ok()?;
-    url.to_file_path().ok()
+    if !allow_network {
+        // The URL parser normalizes excess slashes in file URLs. Reject a
+        // network-style spelling before that normalization changes its meaning.
+        let excess_file_separators = value
+            .trim_start_matches(|ch: char| ch <= ' ')
+            .split_once(':')
+            .is_some_and(|(scheme, rest)| {
+                scheme.eq_ignore_ascii_case("file")
+                    && rest
+                        .bytes()
+                        .filter(|byte| !matches!(byte, b'\t' | b'\r' | b'\n'))
+                        .take_while(|byte| matches!(byte, b'/' | b'\\'))
+                        .take(4)
+                        .count()
+                        == 4
+            });
+        if url.host_str().is_some_and(|host| host != "localhost")
+            || url.path().starts_with("//")
+            || excess_file_separators
+        {
+            return None;
+        }
+    }
+    let path = url.to_file_path().ok()?;
+    (allow_network || links::is_local_path(&path)).then_some(path)
 }
 
 enum Target {
     File(PathBuf),
     Directory(PathBuf),
-    External,
+    ExternalFile(PathBuf),
+    ExternalDirectory(PathBuf),
+    RunnableFile(PathBuf),
 }
 
-fn resolve(cwd: &std::path::Path, path: &std::path::Path) -> Target {
-    let Ok(root) = cwd.canonicalize() else {
-        return Target::External;
-    };
-    let Ok(real) = path.canonicalize() else {
-        return Target::External;
-    };
-    let Ok(relative) = real.strip_prefix(&root) else {
-        return Target::External;
-    };
-    // Map canonical identity back to the existing tree's spelling (including symlink roots).
-    let tree_path = cwd.join(relative);
-    if real.is_dir() {
-        Target::Directory(tree_path)
-    } else {
-        Target::File(tree_path)
+fn resolve(cwd: Option<&Path>, path: &Path) -> io::Result<Target> {
+    let real = path.canonicalize()?;
+    if !links::is_local_path(&real) {
+        return Err(io::Error::other("reference resolves to a network location"));
     }
+    let metadata = real.metadata()?;
+    if let Some(cwd) = cwd.filter(|cwd| links::is_local_path(cwd))
+        && let Ok(root) = cwd.canonicalize()
+        && let Ok(relative) = real.strip_prefix(root)
+    {
+        // Map the resolved identity back to the existing tree's spelling.
+        let tree_path = cwd.join(relative);
+        return Ok(if metadata.is_dir() {
+            Target::Directory(tree_path)
+        } else {
+            Target::File(tree_path)
+        });
+    }
+    if metadata.is_dir() {
+        Ok(Target::ExternalDirectory(real))
+    } else if !metadata.is_file() {
+        Err(io::Error::other(
+            "reference does not resolve to a regular file",
+        ))
+    } else if links::could_run(path, &real, &metadata) {
+        Ok(Target::RunnableFile(real))
+    } else {
+        Ok(Target::ExternalFile(real))
+    }
+}
+
+fn show_open_failure(error: io::Error, window: &mut Window, cx: &mut App) {
+    tracing::warn!(%error, "resource open failed");
+    window.push_notification(Notification::error(t(cx, "resource-open-failed")), cx);
 }
 
 pub(super) fn open_external(path: PathBuf, window: &mut Window, cx: &mut App) {
@@ -101,11 +165,7 @@ pub(super) fn open_external(path: PathBuf, window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             if let Err(error) = task.await {
-                tracing::warn!(%error, "resource open failed");
-                let _ = cx.update(|window, cx| {
-                    window
-                        .push_notification(Notification::error(t(cx, "resource-open-failed")), cx);
-                });
+                let _ = cx.update(|window, cx| show_open_failure(error, window, cx));
             }
         })
         .detach();
@@ -135,18 +195,30 @@ impl HomeView {
             return;
         }
         self.resource_open = None;
+        if !links::is_local_path(&path) {
+            link_not_opened(window, cx);
+            return;
+        }
         let path = if path.is_absolute() {
             path
         } else {
             request.cwd.join(path)
         };
-        if self.state.read(cx).is_temporary() {
-            open_external(path, window, cx);
+        if !links::is_local_path(&path) {
+            link_not_opened(window, cx);
             return;
         }
-        let cwd = request.cwd.clone();
+        if !path.is_absolute() {
+            show_open_failure(
+                io::Error::other("reference has no absolute base"),
+                window,
+                cx,
+            );
+            return;
+        }
+        let cwd = (!self.state.read(cx).is_temporary()).then(|| request.cwd.clone());
         let original = path.clone();
-        let worker = cx.background_spawn(async move { resolve(&cwd, &path) });
+        let worker = cx.background_spawn(async move { resolve(cwd.as_deref(), &path) });
         self.resource_open = Some(cx.spawn_in(window, async move |home, cx| {
             let target = worker.await;
             let _ = home.update_in(cx, |home, window, cx| {
@@ -154,8 +226,20 @@ impl HomeView {
                     return;
                 }
                 match target {
-                    Target::External => open_external(original, window, cx),
-                    Target::File(path) => {
+                    Err(error) => show_open_failure(error, window, cx),
+                    Ok(Target::ExternalFile(path)) => open_external(path, window, cx),
+                    Ok(Target::ExternalDirectory(path)) => cx.reveal_path(&path),
+                    Ok(Target::RunnableFile(path)) => {
+                        cx.reveal_path(&path);
+                        let name = original.file_name().unwrap_or(original.as_os_str());
+                        let mut args = FluentArgs::new();
+                        args.set("name", name.to_string_lossy().into_owned());
+                        window.push_notification(
+                            Notification::info(t_with_args(cx, "resource-shown-runnable", &args)),
+                            cx,
+                        );
+                    }
+                    Ok(Target::File(path)) => {
                         home.select_workspace_tab(None, window, cx);
                         home.ensure_panel(panes::Panel::Workspace, window, cx);
                         home.open_source(path, keyboard, window, cx);
@@ -165,7 +249,7 @@ impl HomeView {
                             });
                         }
                     }
-                    Target::Directory(path) => {
+                    Ok(Target::Directory(path)) => {
                         home.select_workspace_tab(None, window, cx);
                         home.set_files_navigator_hidden(false, cx);
                         home.ensure_panel(panes::Panel::Workspace, window, cx);
@@ -189,6 +273,78 @@ mod tests {
     use core::prelude::v1::test;
     use gpui_kit::InputEvent as _;
 
+    #[gpui_kit::test]
+    fn message_links_only_handoff_web_and_mail(cx: &mut TestAppContext) {
+        use super::super::panes::tests::setup_initialized;
+        use gpui_kit::base::test_support::texts;
+        use gupi_conversation::history::DisplayMessage;
+
+        let (_, visual) = setup_initialized(
+            cx,
+            gupi_settings::layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                home.update(cx, |home, cx| {
+                    home.state.update(cx, |state, _| {
+                        let session = state.sessions_for_test().get_mut("empty").unwrap();
+                        *session.binding_for_test() = 1;
+                        *session.state_for_test() = Some(
+                            serde_json::from_value(serde_json::json!({
+                                "sessionId": "empty",
+                                "isStreaming": false,
+                                "isCompacting": false,
+                            }))
+                            .unwrap(),
+                        );
+                        session.mark_transcript_message_for_test();
+                        let text = [
+                            "[Unsupported destination](gupi-test://example.invalid/reference)",
+                            "[Web documents](https://example.invalid/docs)",
+                            "[Email team](mailto:team@example.invalid)",
+                        ]
+                        .join("\n\n");
+                        session.live_for_test().push(DisplayMessage::new(
+                            "resource-links".into(),
+                            serde_json::json!({
+                                "role": "assistant",
+                                "stopReason": "stop",
+                                "content": [{"type": "text", "text": text}],
+                            }),
+                        ));
+                        *session.content_revision_for_test() += 1;
+                    });
+                    home.sync(false, window, cx);
+                });
+            },
+        );
+        let click = |visual: &mut VisualTestContext, label| {
+            let position = visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let bounds = texts(window)
+                    .into_iter()
+                    .find(|text| text.text() == label)
+                    .unwrap_or_else(|| panic!("missing link {label}"))
+                    .bounds();
+                bounds.origin + point(px(4.), bounds.size.height / 2.)
+            });
+            visual.simulate_click(position, Default::default());
+            visual.run_until_parked();
+        };
+        click(visual, "Unsupported destination");
+        assert_eq!(visual.opened_url(), None);
+        visual.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+        click(visual, "Web documents");
+        assert_eq!(
+            visual.opened_url().as_deref(),
+            Some("https://example.invalid/docs")
+        );
+        click(visual, "Email team");
+        assert_eq!(
+            visual.opened_url().as_deref(),
+            Some("mailto:team@example.invalid")
+        );
+    }
+
     // Prevent project-prefix and symlink aliases from routing to the wrong owner.
     #[test]
     fn canonical_targets_and_file_urls_keep_project_boundaries() {
@@ -201,18 +357,29 @@ mod tests {
         std::fs::write(&file, "# local").unwrap();
         let outside = other.join("file.md");
         std::fs::write(&outside, "outside").unwrap();
-        assert!(matches!(resolve(&root, &file), Target::File(path) if path == file));
+        assert!(matches!(resolve(Some(&root), &file), Ok(Target::File(path)) if path == file));
         assert!(
-            matches!(resolve(&root, &root.join("sub")), Target::Directory(path) if path == root.join("sub"))
+            matches!(resolve(Some(&root), &root.join("sub")), Ok(Target::Directory(path)) if path == root.join("sub"))
         );
-        assert!(matches!(resolve(&root, &root), Target::Directory(path) if path == root));
-        assert!(matches!(resolve(&root, &outside), Target::External));
+        assert!(matches!(resolve(Some(&root), &root), Ok(Target::Directory(path)) if path == root));
+        assert!(
+            matches!(resolve(Some(&root), &outside), Ok(Target::ExternalFile(path)) if path == outside.canonicalize().unwrap())
+        );
         assert_eq!(
             local_path("sub/a%20b.md#heading", &root),
             Some(file.clone())
         );
         assert_eq!(local_path("https://example.com/file.md", &root), None);
         assert_eq!(local_path("#heading", &root), None);
+        assert_eq!(
+            local_path("file://example.invalid/share/note.txt", &root),
+            None
+        );
+        assert_eq!(local_path("//example.invalid/share/note.txt", &root), None);
+        assert_eq!(
+            local_path("file:////example.invalid/share/note.txt", &root),
+            None
+        );
         assert_eq!(
             local_path(
                 &format!("{}#heading", url::Url::from_file_path(&file).unwrap()),
@@ -221,12 +388,12 @@ mod tests {
             Some(file.clone())
         );
         #[cfg(windows)]
-        for value in [
-            r"C:\project\file.md",
-            "C:/project/file.md",
-            r"\\server\share\image.png",
-        ] {
+        for value in [r"C:\project\file.md", "C:/project/file.md"] {
             assert_eq!(local_path(value, &root), Some(PathBuf::from(value)));
+        }
+        #[cfg(windows)]
+        for value in [r"\\server\share\note.txt", r"\\?\UNC\server\share\note.txt"] {
+            assert_eq!(local_path(value, &root), None);
         }
         #[cfg(unix)]
         {
@@ -235,16 +402,54 @@ mod tests {
             symlink(&root, directory.path().join("alias")).unwrap();
             symlink(&file, other.join("inside")).unwrap();
             assert!(matches!(
-                resolve(&root, &root.join("outside")),
-                Target::External
+                resolve(Some(&root), &root.join("outside")),
+                Ok(Target::ExternalFile(_))
             ));
             assert!(
-                matches!(resolve(&root, &other.join("inside")), Target::File(path) if path == file)
+                matches!(resolve(Some(&root), &other.join("inside")), Ok(Target::File(path)) if path == file)
             );
             let alias = directory.path().join("alias");
             assert!(
-                matches!(resolve(&alias, &file), Target::File(path) if path == alias.join("sub/a b.md"))
+                matches!(resolve(Some(&alias), &file), Ok(Target::File(path)) if path == alias.join("sub/a b.md"))
             );
+        }
+    }
+
+    #[test]
+    fn external_references_route_documents_to_open_and_programs_to_reveal() {
+        let root = tempfile::tempdir().unwrap();
+        let document = root.path().join("report.pdf");
+        let package = root.path().join("Tool.app");
+        #[cfg(windows)]
+        let script = root.path().join("fixture.bat");
+        #[cfg(unix)]
+        let script = root.path().join("fixture.sh");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::File::create(&document).unwrap();
+        std::fs::File::create(&script).unwrap();
+        assert!(matches!(
+            resolve(None, &document),
+            Ok(Target::ExternalFile(_))
+        ));
+        assert!(matches!(
+            resolve(None, &package),
+            Ok(Target::ExternalDirectory(_))
+        ));
+        assert!(matches!(
+            resolve(None, &script),
+            Ok(Target::RunnableFile(_))
+        ));
+        assert!(resolve(None, &root.path().join("missing.pdf")).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let file = root.path().join("fixture");
+            std::fs::File::create(&file).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(matches!(resolve(None, &file), Ok(Target::RunnableFile(_))));
+            let alias = root.path().join("note.txt");
+            symlink(&script, &alias).unwrap();
+            assert!(matches!(resolve(None, &alias), Ok(Target::RunnableFile(_))));
         }
     }
 
@@ -386,6 +591,7 @@ mod tests {
             request.open(outside.clone(), false, window, cx);
         });
         cx.run_until_parked();
+        let outside = outside.canonicalize().unwrap();
         cx.update(|_, cx| assert_eq!(cx.global::<Opened>().0, vec![outside.clone()]));
         cx.update(|window, cx| {
             let input = home.read(cx).input.clone();
@@ -608,7 +814,10 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|_, cx| {
-            assert_eq!(cx.global::<Opened>().0.last(), Some(&file));
+            assert_eq!(
+                cx.global::<Opened>().0.last(),
+                Some(&file.canonicalize().unwrap())
+            );
             assert_ne!(home.read(cx).source().unwrap().read(cx).path, file);
         });
     }

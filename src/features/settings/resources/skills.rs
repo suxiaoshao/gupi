@@ -254,10 +254,13 @@ impl ResourcesView {
                 );
             }
             if let Some(text) = preview.content.data() {
-                content = content.child(TextView::markdown(
-                    ElementId::NamedChild(id.clone(), "markdown".into()),
-                    preview_body(text).to_owned(),
-                ));
+                content = content.child(
+                    TextView::markdown(
+                        ElementId::NamedChild(id.clone(), "markdown".into()),
+                        preview_body(text).to_owned(),
+                    )
+                    .on_link_click(super::open_preview_link),
+                );
             }
             let scroll = preview.scroll.clone();
             let up = scroll.clone();

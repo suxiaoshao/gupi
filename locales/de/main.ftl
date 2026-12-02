@@ -1369,6 +1369,8 @@ diff-invalid-path = Der Dateiname ist kein gültiges UTF-8 und kann nicht gelese
 diff-no-text-changes = Keine Textänderungen
 
 resource-open-failed = Die Datei konnte nicht geöffnet werden. Sie existiert möglicherweise nicht mehr oder es ist keine geeignete Anwendung verfügbar.
+link-not-opened = Dieser Linktyp lässt sich hier nicht öffnen.
+resource-shown-runnable = Gupi hat { $name } im Ordner angezeigt, da die Datei Programme ausführen kann.
 
 diff-conflict-label = Konflikt
 diff-read-failed = Änderungen konnten nicht gelesen werden. Bitte erneut versuchen.

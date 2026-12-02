@@ -2,7 +2,7 @@
 //! from Unix groups. Windows login and all logout operations own only Pi.
 use super::*;
 #[cfg(windows)]
-mod windows;
+use pi_rpc::windows_job::Job;
 
 pub(super) struct Containment {
     #[cfg(unix)]
@@ -10,7 +10,7 @@ pub(super) struct Containment {
     #[cfg(unix)]
     grouped: bool,
     #[cfg(windows)]
-    job: Option<windows::Job>,
+    job: Option<Job>,
 }
 impl Containment {
     pub(super) fn configure(command: &mut Command, action: &Action) -> Result<Self, ()> {
@@ -32,7 +32,7 @@ impl Containment {
             command.creation_flags(0x08000000 | if list { 0x00000004 } else { 0 });
             Ok(Self {
                 job: if list {
-                    Some(windows::Job::new()?)
+                    Some(Job::new(true).map_err(|_| ())?)
                 } else {
                     None
                 },
@@ -49,7 +49,7 @@ impl Containment {
         #[cfg(windows)]
         {
             if let Some(job) = &self.job {
-                job.attach_and_resume(child)?;
+                job.attach_and_resume(child).map_err(|_| ())?;
             }
         }
         Ok(())

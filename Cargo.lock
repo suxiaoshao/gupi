@@ -7933,12 +7933,16 @@ dependencies = [
 name = "pi-rpc"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "semver",
  "serde",
  "serde_json",
+ "sysinfo 0.40.5",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "which 8.0.6",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

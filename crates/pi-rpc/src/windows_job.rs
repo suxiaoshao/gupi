@@ -1,3 +1,5 @@
+//! Windows process containment for Pi RPC and concurrent Pi CLI operations.
+
 use std::{
     mem::size_of,
     os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
@@ -11,7 +13,7 @@ use windows_sys::Win32::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
+            SetInformationJobObject, TerminateJobObject,
         },
         Threading::{
             GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -19,14 +21,17 @@ use windows_sys::Win32::{
         },
     },
 };
-pub(super) struct Job(OwnedHandle);
+pub struct Job(OwnedHandle);
 impl Job {
-    pub(super) fn new() -> Result<Self, ()> {
+    pub fn new(kill_on_close: bool) -> std::io::Result<Self> {
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
-            return Err(());
+            return Err(std::io::Error::last_os_error());
         }
         let job = Self(unsafe { OwnedHandle::from_raw_handle(handle) });
+        if !kill_on_close {
+            return Ok(job);
+        }
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if unsafe {
@@ -38,11 +43,23 @@ impl Job {
             )
         } == 0
         {
-            return Err(());
+            return Err(std::io::Error::last_os_error());
         }
         Ok(job)
     }
-    pub(super) fn attach_and_resume(&self, child: &tokio::process::Child) -> Result<(), ()> {
+    pub fn attach_and_resume(&self, child: &tokio::process::Child) -> std::io::Result<()> {
+        self.resume_contained(child).map_err(|()| {
+            std::io::Error::other("could not attach and resume a suspended Pi process")
+        })
+    }
+
+    pub fn terminate(&self) {
+        unsafe {
+            TerminateJobObject(self.0.as_raw_handle(), 1);
+        }
+    }
+
+    fn resume_contained(&self, child: &tokio::process::Child) -> Result<(), ()> {
         let process = child.raw_handle().ok_or(())?;
         if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) } == 0 {
             return Err(());

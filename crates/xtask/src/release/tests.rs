@@ -105,6 +105,22 @@ fn collect_reads_msi_identity_and_removes_stale_cask_on_development_rebuild() {
     packages(root.path(), &release);
     release.collect(root.path(), false).unwrap();
     let output = root.path().join("distribution");
+    // Without an update key no appcasts are expected; the publish job uploads exactly this list.
+    let assets = fs::read_to_string(root.path().join("release-draft/assets.txt")).unwrap();
+    let assets: Vec<&str> = assets.lines().collect();
+    assert_eq!(assets.len(), 16);
+    assert_eq!(assets[0], "Gupi_1.2.3_aarch64_macos.dmg");
+    assert_eq!(
+        &assets[14..],
+        ["SHA256SUMS", "Gupi_1.2.3_distribution.tar.gz"]
+    );
+    assert!(
+        assets
+            .iter()
+            .all(|name| root.path().join("dist").join(name).is_file())
+    );
+    let notes = fs::read_to_string(root.path().join("release-draft/notes.md")).unwrap();
+    assert!(notes.contains("Developer ID signed, notarized and stapled"));
     let installers = fs::read_to_string(
         output.join("winget/manifests/s/suxiaoshao/Gupi/1.2.3/suxiaoshao.Gupi.installer.yaml"),
     )
@@ -148,6 +164,11 @@ fn collect_reads_msi_identity_and_removes_stale_cask_on_development_rebuild() {
     release.signing = MacosSigning::Development;
     release.collect(root.path(), false).unwrap();
     assert!(!output.join("homebrew").exists());
+    assert!(
+        fs::read_to_string(root.path().join("release-draft/notes.md"))
+            .unwrap()
+            .contains("development ad-hoc app signature")
+    );
     assert!(!archived_manifests(root.path()).contains_key(Path::new("homebrew/Casks/g/gupi.rb")));
     assert!(
         fs::read_to_string(root.path().join("dist/SHA256SUMS"))
@@ -175,4 +196,45 @@ fn collect_refuses_an_msi_for_a_different_version() {
     let error = release.collect(root.path(), false).unwrap_err().to_string();
     assert!(error.contains("MSI identity, version, scope or language differs"));
     assert!(!root.path().join("dist/SHA256SUMS").exists());
+}
+
+#[test]
+fn development_draft_uses_the_fork_repository_and_lists_nine_appcasts() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (package, _, _) = settings::read_bundle_settings(&workspace.join("Cargo.toml")).unwrap();
+    let release = Release::load(
+        &workspace,
+        ReleaseArgs {
+            tag: format!("v{}", package.version),
+            repository: Some("gupi-rehearsal/public-fork".into()),
+            macos_signing: MacosSigning::Development,
+        },
+    )
+    .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    packages(scratch.path(), &release);
+    release.collect(scratch.path(), true).unwrap();
+
+    let draft = fs::read_to_string(scratch.path().join("release-draft/assets.txt")).unwrap();
+    let names: BTreeSet<_> = draft.lines().collect();
+    assert_eq!(names.len(), 25);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.starts_with("appcast-"))
+            .count(),
+        9
+    );
+    for (culture, _) in LOCALES {
+        assert!(names.contains(format!("appcast-windows-{culture}.xml").as_str()));
+    }
+    let manifest = fs::read_to_string(scratch.path().join(format!(
+        "distribution/winget/manifests/s/suxiaoshao/Gupi/{}/suxiaoshao.Gupi.installer.yaml",
+        package.version
+    )))
+    .unwrap();
+    assert!(manifest.contains(&format!(
+        "https://github.com/gupi-rehearsal/public-fork/releases/download/v{0}/Gupi_{0}_x64_en-US.msi",
+        package.version
+    )));
 }

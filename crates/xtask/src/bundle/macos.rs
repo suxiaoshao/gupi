@@ -35,7 +35,7 @@ pub fn prepare_bundle_settings(
     ));
     bundle_settings.macos.minimum_system_version = Some(
         std::env::var("MACOSX_DEPLOYMENT_TARGET")
-            .unwrap_or_else(|_| crate::MACOS_MINIMUM_VERSION.to_owned()),
+            .unwrap_or_else(|_| gupi_appcast::MACOS_MINIMUM_VERSION.to_owned()),
     );
     Ok(())
 }

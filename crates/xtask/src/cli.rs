@@ -44,19 +44,17 @@ pub enum UpdaterCommand {
 pub enum ReleaseCommand {
     /// Check the existing tag against HEAD and Cargo.toml; emit GitHub job outputs.
     Prepare(ReleaseArgs),
-    /// Collect packages in dist/, write checksums and distribution/, optionally create a draft.
-    Collect {
-        #[command(flatten)]
-        release: ReleaseArgs,
-        #[arg(long)]
-        draft: bool,
-    },
+    /// Collect packages in dist/, write checksums, distribution/ and the draft inputs.
+    Collect(ReleaseArgs),
 }
 
 #[derive(Args)]
 pub struct ReleaseArgs {
     #[arg(long)]
     pub tag: String,
+    /// GitHub repository that will publish the assets. Defaults to the manifest repository.
+    #[arg(long, env = "GUPI_RELEASE_REPOSITORY")]
+    pub repository: Option<String>,
     #[arg(long, value_enum, default_value_t = MacosSigning::Development)]
     pub macos_signing: MacosSigning,
 }
@@ -84,6 +82,17 @@ pub struct BundleArgs {
     /// Optional hardened-runtime entitlements plist, relative to the project root.
     #[arg(long)]
     pub entitlements: Option<PathBuf>,
+    /// Release CI splits Developer ID packaging: `stage` builds without credentials,
+    /// `sign` signs and notarizes that staged app without compiling anything.
+    #[arg(long, value_enum, default_value_t = BundlePhase::All)]
+    pub phase: BundlePhase,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum BundlePhase {
+    All,
+    Stage,
+    Sign,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -103,6 +112,24 @@ impl MacosSigning {
 
 impl BundleArgs {
     pub fn validate_signing(&self) -> Result<()> {
+        if self.phase != BundlePhase::All && self.macos_signing != MacosSigning::DeveloperId {
+            return Err(XtaskError::msg(
+                "--phase stage/sign only applies to --macos-signing developer-id",
+            ));
+        }
+        if self.phase == BundlePhase::Stage {
+            if self.signing_identity.is_some()
+                || self.notary_profile.is_some()
+                || self.keychain.is_some()
+                || self.entitlements.is_some()
+                || self.install
+            {
+                return Err(XtaskError::msg(
+                    "--phase stage builds without signing options",
+                ));
+            }
+            return Ok(());
+        }
         match self.macos_signing {
             MacosSigning::Development => {
                 if self.signing_identity.is_some()
@@ -207,5 +234,45 @@ mod tests {
             panic!("expected bundle")
         };
         assert!(args.validate_signing().is_ok());
+    }
+
+    #[test]
+    fn developer_id_stage_takes_no_credentials_and_sign_requires_them() {
+        let parse = |options: &[&str]| {
+            let mut argv = vec!["xtask", "bundle"];
+            argv.extend(options);
+            let Commands::Bundle(args) = Cli::try_parse_from(argv).unwrap().command else {
+                panic!("expected bundle")
+            };
+            args.validate_signing()
+        };
+        assert!(parse(&["--macos-signing", "developer-id", "--phase", "stage"]).is_ok());
+        assert!(parse(&["--phase", "stage"]).is_err());
+        assert!(parse(&["--phase", "sign"]).is_err());
+        assert!(
+            parse(&[
+                "--macos-signing",
+                "developer-id",
+                "--phase",
+                "stage",
+                "--notary-profile",
+                "gupi",
+            ])
+            .is_err()
+        );
+        assert!(parse(&["--macos-signing", "developer-id", "--phase", "sign"]).is_err());
+        assert!(
+            parse(&[
+                "--macos-signing",
+                "developer-id",
+                "--phase",
+                "sign",
+                "--signing-identity",
+                "Developer ID Application: Example (TEAM)",
+                "--notary-profile",
+                "gupi",
+            ])
+            .is_ok()
+        );
     }
 }

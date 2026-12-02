@@ -93,13 +93,24 @@ To enable `developer-id` builds, configure these repository values:
 | Secret | `MACOS_NOTARY_KEY_ID` | Team API key ID |
 | Secret | `MACOS_NOTARY_ISSUER_ID` | Team API key issuer UUID |
 
-Each signed macOS job imports credentials into a temporary keychain with a generated password, adds it to the job's user search list, and stores a validated notarization profile there. It removes temporary key files and deletes the keychain in its cleanup step. Signing credentials are available only to the signed macOS jobs.
+Jobs that compile never receive a secret, a write token or an unlocked keychain. Jobs that hold credentials use prebuilt tools for signing or publishing.
 
-Release logic lives in Rust `xtask`: `release prepare` verifies the tag and version; `bundle` owns package construction and required signatures; `release collect` checks the combined artifact set once, hashes the files, reads MSI identity directly and generates distribution manifests. GitHub Actions coordinates the runners and uploads. The only release shell script imports temporary macOS signing credentials.
+| Job | Credential | Runs |
+| --- | --- | --- |
+| `tools` | none | `cargo build -p xtask` (per runner) and `cargo build -p gupi-appcast`, each alone in its job |
+| `build` | none | `xtask bundle`; for `developer-id`, `bundle --phase stage` leaves an unsigned app |
+| `sign-macos` | Developer ID keychain, notary key | prebuilt `xtask bundle --phase sign` |
+| `collect` | none | prebuilt `xtask release collect` |
+| `feeds` | update private key, no `GITHUB_TOKEN` scopes | prebuilt `gupi-appcast` |
+| `publish` | `contents: write` | `gh release create` with the collected files |
+
+Each `sign-macos` job imports credentials into a temporary keychain with a generated password, adds it to the job's user search list, and stores a validated notarization profile there. It imports the Developer ID private key as non-extractable, removes the temporary key files, and deletes the keychain in its cleanup step. Signing credentials are available only to these jobs. Each job runs on a fresh GitHub-hosted VM, so processes started while compiling cannot reach a later credential. Signing jobs download their tools by the artifact IDs emitted by the corresponding tool-build jobs.
+
+The Rust commands own the package and signature formats. `release prepare` verifies the tag and version. `bundle` builds and signs packages. `release collect` checks the combined asset set, hashes the files, reads MSI identity directly, and writes the distribution manifests and draft inputs. `gupi-appcast` signs the update feeds. GitHub Actions coordinates the runners, uploads and the draft. The only release shell script imports temporary macOS signing credentials.
 
 Workspace tests run in normal CI. Tag builds do not repeat the complete test suite, mount DMGs again, or install/uninstall MSI packages on every release. First-public-release validation and changes to installer behavior should include a targeted native install, launch and upgrade check; an English MSI install/uninstall without launch or an old-version upgrade would provide only limited evidence.
 
-After all builds pass, the workflow requires the complete set of **14 packages** (two macOS architectures × ZIP/DMG, nine Windows MSI languages, one Linux deb), generates `SHA256SUMS` and `Gupi_<version>_distribution.tar.gz`, and creates a **draft** release with `gh release create --draft --verify-tag`. The archive contains the same reviewable Cask and WinGet manifests as `distribution/`, with normalized file metadata. Only the collection job has `contents: write`. It requires an existing tag, leaves an existing release for manual review, and never changes a release to published.
+After all builds pass, the workflow requires the complete set of **14 packages** (two macOS architectures × ZIP/DMG, nine Windows MSI languages, one Linux deb), generates `SHA256SUMS` and `Gupi_<version>_distribution.tar.gz`, and creates a **draft** release with `gh release create --draft --verify-tag`. The archive contains the same reviewable Cask and WinGet manifests as `distribution/`, with normalized file metadata. Only the publish job has `contents: write`. It uploads exactly the assets listed by collection and fails if one is missing. It requires an existing tag, leaves an existing release for manual review, and never changes a release to published.
 
 Before publishing a draft, verify installation/launch on the intended platforms. [Third-party notices](../THIRD_PARTY_NOTICES.md) records the Pi icon sources, attribution, adaptations, and upstream MIT license and is included as a resource in every platform package. See [the icon provenance](../build-assets/icon/README.md) for asset details. Draft notes identify development DMGs/ZIPs and unsigned installers. Creating tags and publishing a reviewed draft are separate maintainer actions.
 
@@ -143,22 +154,40 @@ Before publication, check the new packages and their matching appcast signatures
 
 Record the actual old/new versions, platform, package identity and results. A successful build, verified signature, first installation, or update notification alone is not a completed automatic upgrade. Homebrew/WinGet upgrades are separate channel checks; Linux currently uses manual package installation rather than this native update path.
 
+## Development release rehearsal
+
+Run the rehearsal in a public fork of Gupi. The goal is to verify the release workflow, draft assets and appcast signatures. The production app's update client continues to use the upstream release endpoint.
+
+1. In the fork, enable GitHub Actions. In **Settings → Secrets and variables → Actions**, set the repository variable `MACOS_SIGNING_MODE` to `development`. Generate a new, disposable key pair with `cargo run -p xtask --locked -- updater keygen /absolute/private/path/fork-update.key`. Set the repository variable `GUPI_UPDATE_PUBLIC_KEY` to the printed key and the repository secret `GUPI_UPDATE_PRIVATE_KEY` to the contents of the generated file. Keep Developer ID credentials and production update keys out of the fork.
+2. Push the rehearsal code to the fork and run an unused `v<version>` tag that matches the committed workspace version. If that version already has a tag or draft in the fork, change the rehearsal workspace version and refresh its lockfile before tagging. Keep the resulting release as a draft.
+3. Confirm that `sign-macos` was skipped and that `collect`, `feeds`, and `publish` succeeded. Check the draft against `release-draft/assets.txt` from the `release-meta` artifact. Expect 14 packages, `SHA256SUMS`, the distribution archive, and nine Windows appcasts whose URLs point to the fork. Check every appcast's Ed25519 signature against its exact MSI bytes using the test public key and an independent verifier.
+4. Rerun the workflow against the existing draft to check that it refuses to replace it. After the rehearsal, remove the disposable key from the fork's variables and secrets and discard the local seed file.
+
+The first Developer ID draft still needs validation on the release runners. Verify the app and DMG signatures, notarization and stapling, both macOS appcasts, and the unchanged supported package names before publishing.
+
 ## Release commands
 
-Run from the repository root with the matching version. `prepare` requires the tag to exist and point to HEAD. It emits job outputs when `GITHUB_OUTPUT` is set. `collect` expects the four platform artifacts to have been downloaded into one flat `dist/` directory; it replaces generated `distribution/` output.
+Run from the repository root with the matching version. `prepare` requires the tag to exist and point to HEAD. It emits job outputs when `GITHUB_OUTPUT` is set. `collect` expects the four platform artifacts in one flat `dist/` directory. It replaces generated `distribution/` and `release-draft/` output.
 
 ```sh
 cargo run -p xtask --locked -- release prepare --tag v0.1.0
 cargo run -p xtask --locked -- release collect --tag v0.1.0
+# With update signing configured (see below), build before providing the key:
+cargo build -p gupi-appcast --locked
+GUPI_UPDATE_KEY_FILE=/absolute/private/path/gupi-update.key \
+  target/debug/gupi-appcast --dist dist --version 0.1.0 --repository suxiaoshao/gupi
 # Also create a draft on GitHub (requires authenticated gh):
-cargo run -p xtask --locked -- release collect --tag v0.1.0 --draft
+assets=()
+while IFS= read -r name; do assets+=("dist/$name"); done < release-draft/assets.txt
+gh release create v0.1.0 --draft --verify-tag --latest=false --title 'Gupi v0.1.0' \
+  --repo suxiaoshao/gupi --notes-file release-draft/notes.md "${assets[@]}"
 ```
 
-Both commands accept `--macos-signing developer-id` for formal packages. `collect` always writes `dist/SHA256SUMS` and distribution manifests; only `--draft` writes to GitHub. The repository URL comes from the root package manifest. Bundle arguments may also be supplied through `GUPI_TARGET`, `GUPI_MACOS_SIGNING`, `GUPI_MACOS_SIGNING_IDENTITY`, `GUPI_MACOS_NOTARY_PROFILE` and `GUPI_MACOS_KEYCHAIN`, as used by the workflow.
+Both xtask commands accept `--macos-signing developer-id` for formal packages. `collect` writes `dist/SHA256SUMS`, distribution manifests and `release-draft/{notes.md,assets.txt}`. GitHub publishing and access to the update private key are handled by the dedicated publish and feed jobs. For local commands the release repository defaults to the root package manifest. GitHub Actions passes the repository running the workflow so generated URLs and draft uploads point to that repository. Bundle arguments may also be supplied through `GUPI_TARGET`, `GUPI_MACOS_SIGNING`, `GUPI_MACOS_SIGNING_IDENTITY`, `GUPI_MACOS_NOTARY_PROFILE` and `GUPI_MACOS_KEYCHAIN`, as used by the workflow. `bundle --phase stage|sign` splits a `developer-id` build into a credential-free build and a signing run for CI; local builds use the default `--phase all`.
 
 ## Application update signing
 
-Gupi uses Sparkle 2.10.1 on macOS (macOS 12 Monterey or later) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. SDK preparation and appcast signing are Rust xtask commands.
+Gupi uses Sparkle 2.10.1 on macOS (macOS 12 Monterey or later) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. xtask prepares the SDKs. The separate `gupi-appcast` binary signs the feeds.
 
 Generate one long-lived Ed25519 seed **outside the repository**, with a private backup:
 
@@ -175,9 +204,9 @@ Configure these GitHub repository values before building the first update-capabl
 | Variable `GUPI_UPDATE_PUBLIC_KEY` | The printed base64 public key |
 | Secret `GUPI_UPDATE_PRIVATE_KEY` | The contents of the private seed file |
 
-For local packaging, export `GUPI_UPDATE_PUBLIC_KEY` and use `GUPI_UPDATE_KEY_FILE=/absolute/private/path/gupi-update.key` during `release collect`. Collection derives the public key from the seed and rejects a mismatch. Build jobs receive only the public key; the private key is limited to the collection step.
+For local packaging, export `GUPI_UPDATE_PUBLIC_KEY` and run `gupi-appcast` with `GUPI_UPDATE_KEY_FILE=/absolute/private/path/gupi-update.key` after `release collect`. The signer derives the public key from the seed and rejects a mismatch, and signs only packages that match `SHA256SUMS`. Build and collection jobs receive only the public key; the private key is limited to the `feeds` job, which runs the prebuilt signer.
 
-With this configuration, collection signs the exact bytes of the two formal macOS ZIPs and nine localized Windows MSIs, and uploads `appcast-macos-{aarch64,x86_64}.xml` and `appcast-windows-<locale>.xml` with the draft. These are standard Sparkle appcasts with Ed25519 `sparkle:edSignature` attributes, served over HTTPS. Both macOS appcasts declare a minimum system version of 12.0. Development macOS archives are not advertised as an update channel. All ordinary DMG/ZIP/MSI/deb artifacts remain available as before. The Homebrew Cask declares `auto_updates true` only when update signing is configured.
+With this configuration, the `feeds` job signs the exact bytes of the two formal macOS ZIPs and nine localized Windows MSIs, and uploads `appcast-macos-{aarch64,x86_64}.xml` and `appcast-windows-<locale>.xml` with the draft. These are standard Sparkle appcasts with Ed25519 `sparkle:edSignature` attributes, served over HTTPS. Both macOS appcasts declare a minimum system version of 12.0. Development macOS archives are not advertised as an update channel. All ordinary DMG/ZIP/MSI/deb artifacts remain available as before. The Homebrew Cask declares `auto_updates true` only when update signing is configured.
 
 The app opens the **specific version's** appcast after the user chooses installation. Publishing that version must include its appcasts and matching packages. Do not replace either asset under an existing version. A GitHub draft or a tag alone is not an update. Do not rotate the public key casually: already-installed clients trust the old key, so key rotation requires the native engine's supported migration procedure.
 

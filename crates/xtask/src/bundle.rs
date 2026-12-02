@@ -11,9 +11,13 @@ mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod settings;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod stage;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+#[cfg(target_os = "macos")]
+use crate::cli::BundlePhase;
 use crate::cli::{BundleArgs, MacosSigning};
 use crate::cmd::run_cmd;
 use crate::context::workspace_root;
@@ -38,6 +42,10 @@ pub fn run(args: BundleArgs) -> Result<()> {
     let target = args.target.as_deref().unwrap_or(native_target()?);
     validate_target(target)?;
     let target_root = resolve_target_root(&project_dir);
+    #[cfg(target_os = "macos")]
+    if args.phase == BundlePhase::Sign {
+        return sign_staged_macos(&project_dir, &target_root, target, &args);
+    }
     let manifest_path = project_dir.join("Cargo.toml");
     let main_bin_name = get_main_binary_name(&manifest_path)?;
     let (package_settings, mut bundle_settings, localizations) =
@@ -181,22 +189,22 @@ pub fn run(args: BundleArgs) -> Result<()> {
                 macos::embed_updater(&project_dir, &app_path, target, &key)?;
             }
             macos::inject_liquid_glass_icon(&project_dir, &app_path, &bundle_icons)?;
-            macos::finalize_codesign(&project_dir, &app_path, &args)?;
-            reset_directory(&dist_dir)?;
-            let suffix = if args.macos_signing == MacosSigning::Development {
-                "_development"
-            } else {
-                ""
-            };
-            let arch = target.split('-').next().unwrap_or(target);
-            let archive =
-                dist_dir.join(format!("{product_name}_{version}_{arch}_macos{suffix}.zip"));
-            macos::archive_app(&app_path, &archive)?;
-            info!(artifact = %archive.display());
-            let dmg = archive.with_extension("dmg");
-            macos::create_dmg(&app_path, &dmg, &product_name, &args)?;
-            info!(artifact = %dmg.display());
             let _ = bundles;
+            if args.phase == BundlePhase::Stage {
+                let staged = stage::stage_archive(&project_dir, target);
+                stage::write_stage(&app_path, &staged)?;
+                info!(stage = %staged.display(), "unsigned app staged for the signing job");
+                return Ok(());
+            }
+            finish_macos(
+                &app_path,
+                &dist_dir,
+                target,
+                &product_name,
+                &version,
+                &project_dir,
+                &args,
+            )?;
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -226,6 +234,69 @@ pub fn run(args: BundleArgs) -> Result<()> {
     }
 
     info!(target, dist = %dist_dir.display(), "Gupi packaging complete");
+    Ok(())
+}
+
+/// Signs, notarizes and exports an app; everything here runs after all bundle mutations.
+#[cfg(target_os = "macos")]
+fn finish_macos(
+    app_path: &Path,
+    dist_dir: &Path,
+    target: &str,
+    product_name: &str,
+    version: &str,
+    project_dir: &Path,
+    args: &BundleArgs,
+) -> Result<()> {
+    macos::finalize_codesign(project_dir, app_path, args)?;
+    reset_directory(dist_dir)?;
+    let suffix = if args.macos_signing == MacosSigning::Development {
+        "_development"
+    } else {
+        ""
+    };
+    let arch = target.split('-').next().unwrap_or(target);
+    let archive = dist_dir.join(format!("{product_name}_{version}_{arch}_macos{suffix}.zip"));
+    macos::archive_app(app_path, &archive)?;
+    info!(artifact = %archive.display());
+    let dmg = archive.with_extension("dmg");
+    macos::create_dmg(app_path, &dmg, product_name, args)?;
+    info!(artifact = %dmg.display());
+    Ok(())
+}
+
+/// Signing-job entry point: unpack the staged app and finish it without running Cargo.
+#[cfg(target_os = "macos")]
+fn sign_staged_macos(
+    project_dir: &Path,
+    target_root: &Path,
+    target: &str,
+    args: &BundleArgs,
+) -> Result<()> {
+    let (package_settings, _, _) = settings::read_bundle_settings(&project_dir.join("Cargo.toml"))?;
+    // Same layout as a local build, so the signed app stays launchable from there.
+    let bundle_dir = target_root
+        .join("xtask-bundle")
+        .join(target)
+        .join("release/bundle");
+    let destination = bundle_dir.join("macos");
+    reset_directory(&destination)?;
+    let app_name = format!("{}.app", package_settings.product_name);
+    let app_path = stage::read_stage(
+        &stage::stage_archive(project_dir, target),
+        &destination,
+        OsStr::new(&app_name),
+    )?;
+    finish_macos(
+        &app_path,
+        &project_dir.join("dist").join(target),
+        target,
+        &package_settings.product_name,
+        &package_settings.version,
+        project_dir,
+        args,
+    )?;
+    info!(target, "staged app signed and exported");
     Ok(())
 }
 

@@ -12,8 +12,6 @@ use clap::Parser;
 use tracing::{Level, event, level_filters::LevelFilter};
 use tracing_subscriber::{Layer, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-const MACOS_MINIMUM_VERSION: &str = "12.0";
-
 fn main() {
     tracing_subscriber::registry()
         .with(

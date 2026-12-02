@@ -201,7 +201,7 @@ impl HomeView {
                     }),
             );
         }
-        if let Some(error) = &self.state.read(cx).storage_error() {
+        if let Some(error) = self.state.read(cx).storage_error() {
             shell = shell.child(crate::diagnostic::message(
                 "storage-details",
                 "conversation-storage-failed",

@@ -5,6 +5,7 @@ pub enum Feedback {
     Message(String),
     DeleteFailed(String),
     Exported(String),
+    WorkspaceBackedUp(std::path::PathBuf),
     TemplateUnreadable,
     TemplateUnusedFiles,
     TemplateUnclosedQuote,

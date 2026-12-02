@@ -610,7 +610,7 @@ fn pointer_disclosure_keeps_keyboard_activation(cx: &mut TestAppContext) {
 fn net_fixture(files: usize) -> Vec<DisplayMessage> {
     let mut source = fixture(files, 1, 0);
     for message in &mut source {
-        if let Some(parts) = message.value["content"].as_array_mut() {
+        if let Some(parts) = message.value_mut()["content"].as_array_mut() {
             for part in parts {
                 if part["type"] == "toolCall" {
                     part["name"] = json!("edit");
@@ -618,7 +618,7 @@ fn net_fixture(files: usize) -> Vec<DisplayMessage> {
             }
         }
         if message.value["role"] == "toolResult" {
-            message.value["toolName"] = json!("edit");
+            message.value_mut()["toolName"] = json!("edit");
         }
     }
     source
@@ -1138,7 +1138,7 @@ fn multiple_runs_keep_tabs_and_closing_tab_keeps_outer_split(cx: &mut TestAppCon
     let mut source = fixture(1, 1, 0);
     let second = fixture(1, 1, 0).into_iter().map(|mut message| {
         message.id = format!("second-{}", message.id);
-        message.value =
+        *message.value_mut() =
             serde_json::from_str(&message.value.to_string().replace("0-0", "second-operation"))
                 .unwrap();
         message

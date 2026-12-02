@@ -115,7 +115,8 @@ fn scan_packages(
                 Value::Null
             }
         };
-        if !path.exists() && (global || entry["autoload"] != false) {
+        let files_present = path.exists();
+        if !files_present && (global || entry["autoload"] != false) {
             result
                 .warnings
                 .push(format!("Package not installed: {source}"));
@@ -123,6 +124,7 @@ fn scan_packages(
         result.packages.push(Package {
             source: source.into(),
             path: path.clone(),
+            files_present,
             version: manifest["version"].as_str().map(str::to_owned),
             delta: entry["autoload"] == false,
             filters: entry.clone(),
@@ -191,6 +193,10 @@ pub fn scan_project(cwd: &Path) -> Result<Catalog, Error> {
     if !settings.is_object() {
         return Err(Error("Pi settings must be an object".into()));
     }
+    result.system_prompts = SYSTEM_PROMPTS
+        .into_iter()
+        .filter(|name| root.join(name).exists())
+        .collect();
     scan_packages(&root, &settings, &[], false, &mut result);
     for kind in KINDS {
         let entries = strings(&settings[kind.key()]);

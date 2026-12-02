@@ -514,10 +514,9 @@ impl Render for DetailsView {
                             .image_source(|uri| gupi_resources::links::markdown_image(uri, None))
                             .selectable(true),
                     ),
-                    Detail::Image { mime, data } => content.child(tool_details::ToolImage {
+                    Detail::Image(source) => content.child(super::images::ToolImage {
                         id: format!("detail-image-{}-{index}", section.id),
-                        mime: mime.clone(),
-                        data: data.clone(),
+                        source: source.clone(),
                     }),
                     Detail::Notice(label) => content.child(
                         div()

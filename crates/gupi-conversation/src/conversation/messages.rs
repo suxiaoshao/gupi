@@ -5,6 +5,7 @@ use super::SessionError;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) struct MessageStream {
     message_id: String,
@@ -48,7 +49,7 @@ impl Session {
                         .unwrap_or_default()
                 ),
                 entry: None,
-                value: value.clone(),
+                value: Arc::new(value.clone()),
                 final_answer_part: (raw["assistantMessageEvent"]["type"] == "text_start"
                     && value["stopReason"] == "stop")
                     .then(|| raw["assistantMessageEvent"]["contentIndex"].as_u64())
@@ -100,7 +101,7 @@ impl Session {
             let Some(index) = self.live.iter().position(|m| m.id == stream.message_id) else {
                 return;
             };
-            stream.update(&mut self.live[index].value, raw);
+            stream.update(self.live[index].value_mut(), raw);
             index
         } else {
             return;

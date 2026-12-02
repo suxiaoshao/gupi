@@ -206,7 +206,7 @@ impl Client {
         client.enqueue(serde_json::to_vec(&json!({"id":"0","type":"get_state"}))?)?;
         // Finish fallible local initialization before a process exists. The private
         // launcher always configures all three pipes, so extraction is infallible.
-        let mut child = launch(options.clone(), deadline).await?;
+        let (mut child, tree) = launch(options.clone(), deadline).await?;
         let stdin = child.stdin.take().expect("launcher configured piped stdin");
         let stdout = child
             .stdout
@@ -228,6 +228,7 @@ impl Client {
         tokio::spawn(
             Owner {
                 child,
+                tree,
                 stdout: Jsonl::new(stdout),
                 shared,
                 state: state_tx,
@@ -450,7 +451,10 @@ fn resolve_executable(options: &LaunchOptions) -> Result<PathBuf, Error> {
         .map_err(|error| Error::Io(format!("{}: {error}", options.executable.display())))
 }
 
-async fn launch(options: LaunchOptions, deadline: Instant) -> Result<Child, Error> {
+async fn launch(
+    options: LaunchOptions,
+    deadline: Instant,
+) -> Result<(Child, crate::process::Tree), Error> {
     static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     let resolving = options.clone();
     let (_slot, executable) = tokio::time::timeout_at(deadline, async move {
@@ -485,11 +489,9 @@ async fn launch(options: LaunchOptions, deadline: Instant) -> Result<Child, Erro
         command.env_clear();
     }
     command.envs(options.env);
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
     // Once created, return the child to its owner without another cancellation point.
     // The owner's startup deadline and close report now cover its exit.
-    Ok(command.spawn()?)
+    Ok(crate::process::Tree::spawn(&mut command)?)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -565,6 +567,7 @@ async fn drain_stderr(
 
 struct Owner {
     child: Child,
+    tree: crate::process::Tree,
     stdout: Jsonl<tokio::process::ChildStdout>,
     shared: Arc<Shared>,
     state: watch::Sender<ConnectionState>,
@@ -656,8 +659,17 @@ impl Owner {
                 Err(_) => Some(Error::ShutdownTimeout),
             };
         }
+        if reason.is_some() || status.is_none() {
+            self.tree.terminate(self.child.id()).await;
+            if status.is_none() {
+                let _ = self.child.start_kill();
+                if let Ok(Ok(exit)) = timeout(SHUTDOWN_TIMEOUT, self.child.wait()).await {
+                    status = Some(exit);
+                }
+            }
+        }
         // Tokio JoinHandle drop detaches tasks. Cancel them explicitly so their
-        // pipe handles are released; Child drop handles process termination/reaping.
+        // pipe handles are released.
         if !writer_finished {
             self.writer_task.abort();
             let _ = (&mut self.writer_task).await;
@@ -802,6 +814,63 @@ fn rejection(response: &Response) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_timeout_stops_the_rpc_child_in_a_separate_process_group() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command as Process;
+
+        let directory = tempfile::tempdir().unwrap();
+        let fixture = directory.path().join("fake-pi");
+        fs::write(
+            &fixture,
+            r#"#!/bin/bash
+set -m
+read -r request
+/bin/sleep 20 &
+printf '%s\n' '{"type":"response","id":"0","command":"get_state","success":true,"data":{"sessionId":"test","isStreaming":false,"isCompacting":false}}'
+printf '{"type":"test_child","pid":%s}\n' "$!"
+# Leave the close RPC unanswered while the child is active.
+read -r request
+wait
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
+        let (client, mut events) = Client::spawn(LaunchOptions::new(fixture, directory.path()))
+            .await
+            .unwrap();
+        client.ready().await.unwrap();
+        let event = events.recv().await.unwrap();
+        let pid = event.raw()["pid"].as_u64().unwrap().to_string();
+        let report = client.close().await;
+        assert!(matches!(report.reason, Some(Error::ShutdownTimeout)));
+        assert!(report.status.is_some(), "Pi exit was not confirmed");
+
+        let exited = timeout(Duration::from_secs(1), async {
+            loop {
+                let state = Process::new("/bin/ps")
+                    .args(["-p", &pid, "-o", "state="])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout);
+                if state.trim().is_empty() || state.trim_start().starts_with('Z') {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        if exited.is_err() {
+            let _ = Process::new("/bin/kill").args(["-KILL", &pid]).status();
+        }
+        assert!(
+            exited.is_ok(),
+            "owned child outlived the RPC shutdown timeout"
+        );
+    }
 
     // Older/newer Pi replies must remain accepted without inventing execution facts.
     #[tokio::test]

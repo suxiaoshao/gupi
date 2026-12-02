@@ -8,3 +8,7 @@ pub use client::{
     BashRequest, Client, CloseReport, ConnectionState, EventStream, LaunchOptions, Limits,
 };
 pub use error::Error;
+
+mod process;
+#[cfg(windows)]
+pub mod windows_job;

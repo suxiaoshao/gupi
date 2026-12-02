@@ -128,6 +128,7 @@ pub(super) struct PiConfig {
     /// Bumped whenever results for an earlier scope or read must be ignored.
     generation: u64,
     files: Load,
+    settings_file_exists: bool,
     trust: Option<Trust>,
     conversation: Entity<Form<ConversationDraft>>,
     network: Entity<Form<NetworkDraft>>,
@@ -325,6 +326,7 @@ impl PiConfig {
             active_project: None,
             generation: 0,
             files: Load::Loading,
+            settings_file_exists: false,
             trust: None,
             conversation,
             network,
@@ -476,6 +478,7 @@ impl PiConfig {
         self.file_pages
             .update(cx, |files, cx| files.set_scope(scope.clone(), cx));
         self.scope = scope;
+        self.settings_file_exists = false;
         self.scope_loaded = false;
         self.conversation.update(cx, |form, cx| {
             form.rebase(ConversationDraft::default(), DraftPolicy::Discard, cx)
@@ -545,26 +548,33 @@ impl PiConfig {
         let agent = self.agent.clone();
         let scope = self.scope.clone();
         let task = cx.background_spawn(async move {
-            let agent = agent?;
-            let global =
-                pi_settings::load(&Scope::Global.file(&agent)).map_err(|e| e.to_string())?;
-            let (project, trust) = match &scope {
-                Scope::Global => (None, None),
-                Scope::Project(cwd) => {
-                    let project =
-                        pi_settings::load(&scope.file(&agent)).map_err(|e| e.to_string())?;
-                    (Some(project), Some(read_trust(&agent, cwd, &global)))
-                }
+            let agent = match agent {
+                Ok(agent) => agent,
+                Err(error) => return (false, Err(error)),
             };
-            Ok((Files { global, project }, trust))
+            let path = scope.file(&agent);
+            let result = (|| {
+                let global =
+                    pi_settings::load(&Scope::Global.file(&agent)).map_err(|e| e.to_string())?;
+                let (project, trust) = match &scope {
+                    Scope::Global => (None, None),
+                    Scope::Project(cwd) => {
+                        let project = pi_settings::load(&path).map_err(|e| e.to_string())?;
+                        (Some(project), Some(read_trust(&agent, cwd, &global)))
+                    }
+                };
+                Ok((Files { global, project }, trust))
+            })();
+            (path.exists(), result)
         });
         self.file_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<_, String> = task.await;
+            let (file_exists, result) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
                 this.reading_files = false;
+                this.settings_file_exists = file_exists;
                 match result {
                     Ok((mut files, trust)) => {
                         if let Some(previous) = &previous {
@@ -875,12 +885,15 @@ impl PiConfig {
         let scope = self.scope.clone();
         let agent = agent.clone();
         let generation = self.generation;
-        let task = cx.background_spawn(async move { scope.commit(&agent, &changes) });
+        let task = cx.background_spawn(async move {
+            let result = scope.commit(&agent, &changes);
+            (scope.file(&agent).exists(), result)
+        });
         self.error = None;
         self.conflicts.clear();
         self.conflict_leaves.clear();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
+            let (file_exists, result) = task.await;
             let next = this.update(cx, |this, cx| {
                 this.saving = None;
                 cx.notify();
@@ -888,6 +901,7 @@ impl PiConfig {
                     this.leave_after_save = None;
                     return None;
                 }
+                this.settings_file_exists = file_exists;
                 if std::mem::take(&mut this.resource_refresh_pending) {
                     let config = cx.entity().downgrade();
                     cx.defer(move |cx| {

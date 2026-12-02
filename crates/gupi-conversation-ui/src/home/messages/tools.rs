@@ -217,16 +217,18 @@ impl ToolIndex {
                         } else if let Some(update) = update {
                             match &update.execution {
                                 ToolExecution::Running(value) => {
-                                    (value.clone(), ToolStatus::Running)
+                                    (Arc::new(value.clone()), ToolStatus::Running)
                                 }
                                 ToolExecution::Complete(value) => {
-                                    (value.clone(), ToolStatus::Complete)
+                                    (Arc::new(value.clone()), ToolStatus::Complete)
                                 }
-                                ToolExecution::Failed(value) => (value.clone(), ToolStatus::Failed),
+                                ToolExecution::Failed(value) => {
+                                    (Arc::new(value.clone()), ToolStatus::Failed)
+                                }
                             }
                         } else {
                             (
-                                Value::Null,
+                                Arc::new(Value::Null),
                                 if *active {
                                     ToolStatus::Running
                                 } else {
@@ -664,8 +666,8 @@ mod tests {
         let call = call("one", "write").value;
         let entries = [
             ("call", None, call),
-            ("current", Some("call"), json!({"role":"user","content":"steer"})),
-            ("sibling", Some("call"), json!({"role":"user","content":"other branch"})),
+            ("current", Some("call"), json!({"role":"user","content":"steer"}).into()),
+            ("sibling", Some("call"), json!({"role":"user","content":"other branch"}).into()),
         ].into_iter().map(|(id, parent, message)| {
             serde_json::from_value(json!({"id":id,"parentId":parent,"timestamp":"2026-10-15T00:00:00Z","type":"message","message":message})).unwrap()
         }).collect();
@@ -738,8 +740,8 @@ mod tests {
         for message in &mut history {
             message.entry = Some(message.id.clone());
         }
-        history[1].value["content"] = Value::String("large output".repeat(10000));
-        history[2].value["content"] = Value::String("orphan output".repeat(10000));
+        history[1].value_mut()["content"] = Value::String("large output".repeat(10000));
+        history[2].value_mut()["content"] = Value::String("orphan output".repeat(10000));
         let mut live = vec![call("stream", "write")];
         let old = ToolIndex::from_runs_reusing(
             [
@@ -749,7 +751,7 @@ mod tests {
             &[],
             None,
         );
-        live[0].value["content"][0]["arguments"]["content"] = "new arguments".into();
+        live[0].value_mut()["content"][0]["arguments"]["content"] = "new arguments".into();
         let next = ToolIndex::from_runs_reusing(
             [
                 ("history", history.as_slice(), false),
@@ -771,7 +773,7 @@ mod tests {
             "new arguments"
         );
         // Authoritative history replacement invalidates reuse even for identical IDs.
-        history[1].value["content"] = "changed history".into();
+        history[1].value_mut()["content"] = "changed history".into();
         let replaced =
             ToolIndex::from_runs_reusing([("history", history.as_slice(), false)], &[], None);
         assert!(!Rc::ptr_eq(
@@ -966,7 +968,7 @@ mod tests {
     fn persisted_calls_still_receive_missing_live_arguments_and_new_results() {
         let mut call = call("one", "write");
         call.entry = Some("persisted-call".into());
-        call.value["content"][0]["arguments"] = json!({"path":"recorded.rs"});
+        call.value_mut()["content"][0]["arguments"] = json!({"path":"recorded.rs"});
         let old =
             ToolIndex::from_runs_reusing([("run", std::slice::from_ref(&call), false)], &[], None);
         let live = [Arc::new(ToolActivity::new(
@@ -1020,7 +1022,7 @@ mod tests {
         for boundary in ["user", "compaction", "branch_summary"] {
             for name in ["edit", "write"] {
                 let mut output = result("one");
-                output.value["details"] =
+                output.value_mut()["details"] =
                     json!({"patch":"--- a.rs\n+++ a.rs\n@@ -1 +1 @@\n-old\n+new\n"});
                 let rows = project_rows(
                     vec![
@@ -1087,7 +1089,7 @@ mod tests {
                 assert_eq!(index.owner("tool-one"), Some(rows[0].id.as_str()));
                 let tool = index.tool("tool-one").unwrap();
                 assert_eq!(tool.status, ToolStatus::Complete);
-                assert_eq!(tool.result, output);
+                assert_eq!(*tool.result, output);
                 assert_eq!(index.in_run(&rows[2].id).count(), 0);
                 let mut files = EditedFiles::default();
                 files.sync(&index, "/repo");
@@ -1160,7 +1162,7 @@ mod tests {
     #[test]
     fn live_arguments_only_fill_missing_recorded_fields() {
         let mut first = call("one", "write");
-        first.value["content"][0]["arguments"] = json!({"path":"recorded.rs"});
+        first.value_mut()["content"][0]["arguments"] = json!({"path":"recorded.rs"});
         let live = [ToolActivity::new(
             "one".into(),
             "other-name".into(),

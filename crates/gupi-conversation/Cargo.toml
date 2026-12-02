@@ -46,5 +46,6 @@ gupi-resources.workspace = true
 gupi-pi-runtime.workspace = true
 
 [dev-dependencies]
+gpui-tokio.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 gupi-pi-runtime = { workspace = true, features = ["test-support"] }

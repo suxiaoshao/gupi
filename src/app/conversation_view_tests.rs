@@ -125,6 +125,113 @@ fn init_interactions(cx: &mut TestAppContext) {
         cx.set_global(gupi_settings::layout::LayoutState::default());
     });
 }
+#[gpui_kit::test]
+async fn workspace_recovery_buttons_follow_file_access_and_reset_without_a_dialog(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
+    use gupi_conversation_ui::home::HomeView;
+    use std::time::Duration;
+
+    init_interactions(cx);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_tokio::init(cx);
+        crate::app::notifications::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    for (blocked, sidebar_visible) in [(false, true), (false, false), (true, true)] {
+        cx.update(|cx| {
+            let mut layout = gupi_settings::layout::LayoutState::default();
+            layout.sidebar_visible = sidebar_visible;
+            cx.set_global(layout);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("conversations.toml");
+        let damaged = b"[[drafts";
+        if blocked {
+            // Reading a directory as a file fails on every supported platform.
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            std::fs::write(&path, damaged).unwrap();
+        }
+        let state = cx.new(|cx| ConversationState::with_workspace_file_for_test(path.clone(), cx));
+        let window = cx.open_window(size(px(960.), px(620.)), |window, cx| {
+            window.activate_window();
+            let home = cx.new(|cx| HomeView::with_state(state, window, cx));
+            home.update(cx, |home, cx| {
+                home.set_notification_visible(true, window, cx)
+            });
+            Root::new(home, window, cx)
+        });
+        let trigger = "workspace-recovery-trigger";
+        cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+            window.try_find(trigger).is_some()
+        })
+        .await;
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.find(trigger).visible());
+            assert_eq!(
+                window.try_find("titlebar-new-conversation").is_none(),
+                sidebar_visible
+            );
+            assert!(window.try_find("workspace-recovery-details").is_none());
+            window.click(trigger, cx);
+        })
+        .unwrap();
+        let action = if blocked {
+            "locate-workspace-file"
+        } else {
+            "backup-and-reset-workspace"
+        };
+        cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+            window.try_find(action).is_some()
+        })
+        .await;
+        if blocked {
+            cx.update_window(window.into(), |_, window, cx| {
+                assert!(window.find(action).visible());
+                assert!(window.try_find("backup-and-reset-workspace").is_none());
+                assert!(window.notifications(cx).is_empty());
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(path.is_dir());
+        } else {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.click(action, cx);
+                assert!(!window.has_active_dialog(cx));
+            })
+            .unwrap();
+            cx.wait_for(window.into(), Duration::from_secs(2), |window, _| {
+                window.try_find("locate-workspace-backup").is_some()
+            })
+            .await;
+            cx.update_window(window.into(), |_, window, _| {
+                assert!(window.try_find(trigger).is_none());
+                assert!(window.try_find("workspace-recovery-details").is_none());
+                assert_eq!(
+                    window.find("locate-workspace-backup").label(),
+                    Some("在文件夹中显示")
+                );
+                window.remove_window();
+            })
+            .unwrap();
+            let backup = std::fs::read_dir(directory.path())
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("conversations-backup-") && name.ends_with(".toml")
+                })
+                .expect("backup created by the recovery button");
+            assert_eq!(std::fs::read(backup.path()).unwrap(), damaged);
+        }
+    }
+}
+
 fn fixture_session(name: &str) -> Session {
     let mut session = Session::new(
         {
@@ -456,12 +563,12 @@ fn temporary_return_requires_successful_final_text_and_no_pending_input() {
     let mut session = fixture_session("first");
     answer(&mut session, "answer");
     assert_eq!(session.completed_answer().as_deref(), Some("answer"));
-    session.live_for_test()[0].value["stopReason"] = "toolUse".into();
+    session.live_for_test()[0].value_mut()["stopReason"] = "toolUse".into();
     assert!(session.completed_answer().is_none());
-    session.live_for_test()[0].value["stopReason"] = "aborted".into();
+    session.live_for_test()[0].value_mut()["stopReason"] = "aborted".into();
     assert!(session.completed_answer().is_none());
-    session.live_for_test()[0].value["stopReason"] = "stop".into();
-    session.live_for_test()[0].value["content"] = serde_json::json!([{"type":"text","text":"progress"},{"type":"thinking","thinking":"private"},{"type":"text","text":"final"}]);
+    session.live_for_test()[0].value_mut()["stopReason"] = "stop".into();
+    session.live_for_test()[0].value_mut()["content"] = serde_json::json!([{"type":"text","text":"progress"},{"type":"thinking","thinking":"private"},{"type":"text","text":"final"}]);
     session.live_for_test()[0].final_answer_part = Some(2);
     assert_eq!(session.completed_answer().as_deref(), Some("final"));
     *session.pending_count_for_test() = 1;

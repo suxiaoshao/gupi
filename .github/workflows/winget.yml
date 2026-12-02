@@ -102,9 +102,10 @@ jobs:
           }
 
           owner=$(gh api user --jq .login)
+          [[ "$owner" == suxiaoshao ]] || { echo "::error::WINGET_SUBMIT_TOKEN must authenticate as suxiaoshao"; exit 1; }
           fork="$owner/winget-pkgs"
           parent=$(gh api "repos/$fork" --jq '.parent.full_name // empty' 2> /dev/null || true)
-          [[ "$parent" == "$upstream" ]] || { echo "::error::fork $upstream as $owner first"; exit 1; }
+          [[ "$parent" == "$upstream" ]] || { echo "::error::expected $fork to be a fork of $upstream"; exit 1; }
 
           # The attested archive is the reviewed content; take exactly its three files.
           archive="Gupi_${VERSION}_distribution.tar.gz"
@@ -130,9 +131,8 @@ jobs:
             exit 0
           fi
 
-          # A branch cannot always be created from upstream while the fork lags far behind
-          # (microsoft/winget-create#282). Syncing needs the `workflow` scope when upstream
-          # changed workflow files; without it, continue and let branch creation decide.
+          # The maintainer token has only `public_repo`. Fork sync can fail when
+          # upstream changed workflow files. Continue and let branch creation decide.
           if ! gh api --method POST "repos/$fork/merge-upstream" -f branch=master --silent 2> /dev/null; then
             echo "::warning::could not sync $fork; continuing from upstream master"
           fi

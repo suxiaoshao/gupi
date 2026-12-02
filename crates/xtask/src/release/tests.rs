@@ -199,15 +199,14 @@ fn collect_refuses_an_msi_for_a_different_version() {
 }
 
 #[test]
-fn development_draft_uses_the_fork_repository_and_lists_nine_appcasts() {
+fn formal_draft_uses_the_manifest_repository_and_lists_eleven_appcasts() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (package, _, _) = settings::read_bundle_settings(&workspace.join("Cargo.toml")).unwrap();
     let release = Release::load(
         &workspace,
         ReleaseArgs {
             tag: format!("v{}", package.version),
-            repository: Some("gupi-rehearsal/public-fork".into()),
-            macos_signing: MacosSigning::Development,
+            macos_signing: MacosSigning::DeveloperId,
         },
     )
     .unwrap();
@@ -217,14 +216,16 @@ fn development_draft_uses_the_fork_repository_and_lists_nine_appcasts() {
 
     let draft = fs::read_to_string(scratch.path().join("release-draft/assets.txt")).unwrap();
     let names: BTreeSet<_> = draft.lines().collect();
-    assert_eq!(names.len(), 25);
+    assert_eq!(names.len(), 27);
     assert_eq!(
         names
             .iter()
             .filter(|name| name.starts_with("appcast-"))
             .count(),
-        9
+        11
     );
+    assert!(names.contains("appcast-macos-aarch64.xml"));
+    assert!(names.contains("appcast-macos-x86_64.xml"));
     for (culture, _) in LOCALES {
         assert!(names.contains(format!("appcast-windows-{culture}.xml").as_str()));
     }
@@ -234,7 +235,7 @@ fn development_draft_uses_the_fork_repository_and_lists_nine_appcasts() {
     )))
     .unwrap();
     assert!(manifest.contains(&format!(
-        "https://github.com/gupi-rehearsal/public-fork/releases/download/v{0}/Gupi_{0}_x64_en-US.msi",
+        "https://github.com/suxiaoshao/gupi/releases/download/v{0}/Gupi_{0}_x64_en-US.msi",
         package.version
     )));
 }

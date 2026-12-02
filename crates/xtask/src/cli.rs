@@ -52,9 +52,6 @@ pub enum ReleaseCommand {
 pub struct ReleaseArgs {
     #[arg(long)]
     pub tag: String,
-    /// GitHub repository that will publish the assets. Defaults to the manifest repository.
-    #[arg(long, env = "GUPI_RELEASE_REPOSITORY")]
-    pub repository: Option<String>,
     #[arg(long, value_enum, default_value_t = MacosSigning::Development)]
     pub macos_signing: MacosSigning,
 }

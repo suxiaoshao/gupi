@@ -44,6 +44,7 @@ jobs:
       sha: ${{ steps.release.outputs.sha }}
       macos_signing: ${{ steps.release.outputs.macos_signing }}
       version: ${{ steps.release.outputs.version }}
+      repository: ${{ steps.release.outputs.repository }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -324,7 +325,6 @@ jobs:
         env:
           GUPI_TAG: ${{ needs.prepare.outputs.tag }}
           GUPI_MACOS_SIGNING: ${{ needs.prepare.outputs.macos_signing }}
-          GUPI_RELEASE_REPOSITORY: ${{ github.repository }}
           GUPI_UPDATE_PUBLIC_KEY: ${{ vars.GUPI_UPDATE_PUBLIC_KEY }}
         run: |
           tar -xf "$RUNNER_TEMP/tools/xtask.tar" -C "$RUNNER_TEMP/tools"
@@ -390,7 +390,7 @@ jobs:
           GUPI_UPDATE_PUBLIC_KEY: ${{ vars.GUPI_UPDATE_PUBLIC_KEY }}
           GUPI_UPDATE_PRIVATE_KEY: ${{ secrets.GUPI_UPDATE_PRIVATE_KEY }}
           GUPI_VERSION: ${{ needs.prepare.outputs.version }}
-          GUPI_REPOSITORY: ${{ github.repository }}
+          GUPI_REPOSITORY: ${{ needs.prepare.outputs.repository }}
         run: |
           "$RUNNER_TEMP/tools/gupi-appcast" --dist release/dist \
             --version "$GUPI_VERSION" --repository "$GUPI_REPOSITORY"

@@ -59,20 +59,13 @@ impl Release {
                 args.tag, package.version
             )));
         }
-        let repository = match args.repository {
-            Some(repository) => repository,
-            None => {
-                let manifest: toml::Value = toml::from_str(&fs::read_to_string(path)?)?;
-                manifest["package"]["repository"]
-                    .as_str()
-                    .and_then(|url| url.strip_prefix("https://github.com/"))
-                    .ok_or_else(|| {
-                        XtaskError::msg("package.repository must be a GitHub repository URL")
-                    })?
-                    .trim_end_matches('/')
-                    .to_owned()
-            }
-        };
+        let manifest: toml::Value = toml::from_str(&fs::read_to_string(path)?)?;
+        let repository = manifest["package"]["repository"]
+            .as_str()
+            .and_then(|url| url.strip_prefix("https://github.com/"))
+            .ok_or_else(|| XtaskError::msg("package.repository must be a GitHub repository URL"))?
+            .trim_end_matches('/')
+            .to_owned();
         if !gupi_appcast::valid_repository(&repository) {
             return Err(XtaskError::msg(
                 "release repository must use GitHub owner/name",
@@ -91,6 +84,14 @@ impl Release {
     }
 
     fn prepare(&self, root: &Path) -> Result<()> {
+        if let Ok(repository) = std::env::var("GITHUB_REPOSITORY")
+            && !repository.eq_ignore_ascii_case(&self.repository)
+        {
+            return Err(XtaskError::msg(format!(
+                "release workflow repository {repository} does not match package.repository {}",
+                self.repository
+            )));
+        }
         let sha = git_output(root, &format!("refs/tags/{}^{{commit}}", self.tag))?;
         if sha != git_output(root, "HEAD")? {
             return Err(XtaskError::msg(
@@ -101,10 +102,11 @@ impl Release {
             let mut output = OpenOptions::new().create(true).append(true).open(path)?;
             writeln!(
                 output,
-                "tag={}\nsha={sha}\nmacos_signing={}\nversion={}",
+                "tag={}\nsha={sha}\nmacos_signing={}\nversion={}\nrepository={}",
                 self.tag,
                 self.signing.as_str(),
-                self.version
+                self.version,
+                self.repository
             )?;
         }
         info!(

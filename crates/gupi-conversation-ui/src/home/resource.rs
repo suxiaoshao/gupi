@@ -65,16 +65,8 @@ fn link_not_opened(window: &mut Window, cx: &mut App) {
 
 /// URL resolution strips fragments and decodes escaped paths without shell expansion.
 pub(super) fn local_path(value: &str, base: &Path) -> Option<PathBuf> {
-    file_path(value, base, false)
-}
-
-pub(super) fn image_path(value: &str, base: &Path) -> Option<PathBuf> {
-    file_path(value, base, true)
-}
-
-fn file_path(value: &str, base: &Path, allow_network: bool) -> Option<PathBuf> {
     let path = Path::new(value);
-    if value.starts_with('#') || (!allow_network && !links::is_local_path(path)) {
+    if value.starts_with('#') || !links::is_local_path(path) {
         return None;
     }
     // Windows drive paths use native path syntax, even though `C:` looks like a URI scheme.
@@ -89,31 +81,29 @@ fn file_path(value: &str, base: &Path, allow_network: bool) -> Option<PathBuf> {
                 .join(value)
         })
         .ok()?;
-    if !allow_network {
-        // The URL parser normalizes excess slashes in file URLs. Reject a
-        // network-style spelling before that normalization changes its meaning.
-        let excess_file_separators = value
-            .trim_start_matches(|ch: char| ch <= ' ')
-            .split_once(':')
-            .is_some_and(|(scheme, rest)| {
-                scheme.eq_ignore_ascii_case("file")
-                    && rest
-                        .bytes()
-                        .filter(|byte| !matches!(byte, b'\t' | b'\r' | b'\n'))
-                        .take_while(|byte| matches!(byte, b'/' | b'\\'))
-                        .take(4)
-                        .count()
-                        == 4
-            });
-        if url.host_str().is_some_and(|host| host != "localhost")
-            || url.path().starts_with("//")
-            || excess_file_separators
-        {
-            return None;
-        }
+    // The URL parser normalizes excess slashes in file URLs. Reject a
+    // network-style spelling before that normalization changes its meaning.
+    let excess_file_separators = value
+        .trim_start_matches(|ch: char| ch <= ' ')
+        .split_once(':')
+        .is_some_and(|(scheme, rest)| {
+            scheme.eq_ignore_ascii_case("file")
+                && rest
+                    .bytes()
+                    .filter(|byte| !matches!(byte, b'\t' | b'\r' | b'\n'))
+                    .take_while(|byte| matches!(byte, b'/' | b'\\'))
+                    .take(4)
+                    .count()
+                    == 4
+        });
+    if url.host_str().is_some_and(|host| host != "localhost")
+        || url.path().starts_with("//")
+        || excess_file_separators
+    {
+        return None;
     }
     let path = url.to_file_path().ok()?;
-    (allow_network || links::is_local_path(&path)).then_some(path)
+    links::is_local_path(&path).then_some(path)
 }
 
 enum Target {
@@ -268,10 +258,146 @@ impl HomeView {
 }
 
 #[cfg(test)]
+pub(super) fn record_http_requests(cx: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    use gpui_kit::http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    cx.set_http_client(FakeHttpClient::create(move |request| {
+        log.lock().unwrap().push(request.uri().to_string());
+        async {
+            Ok(Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(AsyncBody::empty())?)
+        }
+    }));
+    requests
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
     use gpui_kit::InputEvent as _;
+
+    // Opening a transcript or its compaction summary must not contact image
+    // servers, and embedded content should continue to render without a client.
+    #[gpui_kit::test]
+    fn message_images_never_request_remote_addresses(cx: &mut TestAppContext) {
+        use super::super::panes::tests::setup_initialized;
+        use base64::Engine as _;
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use gupi_conversation::history::DisplayMessage;
+        use std::io::Cursor;
+        use std::sync::Arc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let local = directory.path().join("message-local.png");
+        let pixels = image::RgbaImage::from_pixel(4, 3, image::Rgba([38, 114, 158, 255]));
+        pixels.save(&local).unwrap();
+        let mut bytes = Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        let embedded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
+        let inline = "https://example.invalid/inline.png";
+        let standalone = "https://example.invalid/standalone.png";
+        let reference = "https://example.invalid/reference.png";
+        let html = "https://example.invalid/html.png";
+        let linked = "https://example.invalid/linked.png";
+        let user = "https://example.invalid/user.png";
+        let summary = "https://example.invalid/summary.png";
+        let mut requests = None;
+        let (_, visual) = setup_initialized(
+            cx,
+            gupi_settings::layout::LayoutState::default(),
+            false,
+            |home, window, cx| {
+                requests = Some(record_http_requests(cx));
+                home.update(cx, |home, cx| {
+                    home.state.update(cx, |state, _| {
+                        let session = state.sessions_for_test().get_mut("empty").unwrap();
+                        session.info_for_test().cwd = directory.path().to_owned();
+                        *session.binding_for_test() = 1;
+                        *session.state_for_test() = Some(
+                            serde_json::from_value(serde_json::json!({
+                                "sessionId": "empty",
+                                "isStreaming": false,
+                                "isCompacting": false,
+                            }))
+                            .unwrap(),
+                        );
+                        session.mark_transcript_message_for_test();
+                        let assistant = [
+                            format!("Inline ![picture]({inline})."),
+                            format!("![standalone]({standalone})"),
+                            "![reference][picture]".into(),
+                            format!("<img src=\"{html}\" alt=\"html\">"),
+                            format!("[![linked]({linked})](https://example.invalid/)"),
+                            "![existing local file](message-local.png)".into(),
+                            format!("![embedded](data:image/png;base64,{embedded})"),
+                            format!("[picture]: {reference}"),
+                        ]
+                        .join("\n\n");
+                        for (id, message) in [
+                            (
+                                "image-user",
+                                serde_json::json!({
+                                    "role": "user",
+                                    "content": [{ "type": "text", "text": format!("![user]({user})") }],
+                                }),
+                            ),
+                            (
+                                "image-assistant",
+                                serde_json::json!({
+                                    "role": "assistant",
+                                    "stopReason": "stop",
+                                    "content": [{ "type": "text", "text": assistant }],
+                                }),
+                            ),
+                            (
+                                "image-summary",
+                                serde_json::json!({
+                                    "role": "compaction",
+                                    "content": format!("![summary]({summary})"),
+                                }),
+                            ),
+                        ] {
+                            session.live_for_test().push(DisplayMessage::new(id.into(), message));
+                        }
+                        *session.content_revision_for_test() += 1;
+                    });
+                    home.sync(false, window, cx);
+                });
+            },
+        );
+        let requests = requests.unwrap();
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(image.get_render_image(window, cx).is_some());
+            assert!(!ImageSource::from(local).is_asset_cached(cx));
+            window.click("summary-details-image-summary", cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            for url in [inline, standalone, reference, html, linked, user, summary] {
+                assert!(!ImageSource::from(SharedUri::from(url)).is_asset_cached(cx));
+            }
+        });
+        visual.run_until_parked();
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests.is_empty(),
+            "unexpected image requests: {requests:?}"
+        );
+    }
 
     #[gpui_kit::test]
     fn message_links_only_handoff_web_and_mail(cx: &mut TestAppContext) {

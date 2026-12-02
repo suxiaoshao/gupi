@@ -77,7 +77,6 @@ path = "src/update_helper.rs"
 required-features = ["bundled"]
 
 [dependencies]
-reqwest-client = { package = "gpui-pre-reqwest-client", version = "=0.3.14" }
 semver = "1.0.28"
 time = { version = "0.3.55", features = ["local-offset"] }
 # UI and workspace services.

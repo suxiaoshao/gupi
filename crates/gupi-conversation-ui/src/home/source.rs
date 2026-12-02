@@ -546,9 +546,8 @@ impl Render for Preview {
                                 .px_3()
                                 .py_3()
                                 .image_source(move |uri| {
-                                    resource::image_path(uri.as_ref(), &image_base)
-                                        .map(ImageSource::from)
-                                        .unwrap_or_else(|| ImageSource::from(uri.clone()))
+                                    let local = resource::local_path(uri.as_ref(), &image_base);
+                                    gupi_resources::links::markdown_image(uri, local)
                                 })
                                 .when_some(context, |view, context| {
                                     view.plugin(messages::resources::ResourceLinks {
@@ -660,7 +659,7 @@ mod tests {
     use gpui_kit::{AppContext, ClipboardItem, TestAppContext, px, size};
 
     // Switching modes must not reread disk, and relative pictures must resolve
-    // as file assets through the public component resolver.
+    // as file assets without fetching remote images from the document.
     #[gpui_kit::test]
     async fn markdown_modes_keep_snapshot_and_render_file_relative_images(cx: &mut TestAppContext) {
         use gpui_kit::test::TestAppContextExt as _;
@@ -670,13 +669,16 @@ mod tests {
         image::RgbaImage::from_pixel(800, 400, image::Rgba([255, 128, 0, 255]))
             .save(&image)
             .unwrap();
-        let text = "# Frozen snapshot\n\n![local](local%20image.png)\n";
-        std::fs::write(&path, text).unwrap();
-        cx.update(|cx| {
+        let remote = "https://example.invalid/markdown-preview.png";
+        let text =
+            format!("# Frozen snapshot\n\n![local](local%20image.png)\n\n![remote]({remote})\n");
+        std::fs::write(&path, &text).unwrap();
+        let requests = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::host::install_headless(cx);
             app_theme::init(cx);
             gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
+            super::resource::record_http_requests(cx)
         });
         let mut preview = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -700,7 +702,9 @@ mod tests {
         });
         cx.wait_for(handle, std::time::Duration::from_secs(2), |window, cx| {
             window.render_frame(cx);
-            gpui_kit::ImageSource::from(image.clone()).is_asset_cached(cx)
+            window
+                .get_asset::<gpui_kit::ImgResourceLoader>(&image.clone().into(), cx)
+                .is_some_and(|asset| asset.is_ok())
         })
         .await;
         let reading = preview.read_with(cx, |preview, _| match preview.body.as_ref().unwrap() {
@@ -741,6 +745,8 @@ mod tests {
             window.click("preview-source", cx);
             assert!(preview.read(cx).is_source());
         });
+        cx.run_until_parked();
+        assert!(requests.lock().unwrap().is_empty());
     }
 
     #[gpui_kit::test]

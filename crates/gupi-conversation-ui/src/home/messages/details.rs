@@ -511,6 +511,7 @@ impl Render for DetailsView {
                     }
                     Detail::Code { .. } => content.child(
                         TextView::new(&self.text[&format!("{}-{index}", section.id)].view)
+                            .image_source(|uri| gupi_resources::links::markdown_image(uri, None))
                             .selectable(true),
                     ),
                     Detail::Image { mime, data } => content.child(tool_details::ToolImage {

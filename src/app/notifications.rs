@@ -557,6 +557,10 @@ fn feedback_text(message: &gupi_conversation::feedback::Feedback, cx: &App) -> S
             args.set("path", path.as_str());
             "conversation-exported"
         }
+        Feedback::WorkspaceBackedUp(path) => {
+            args.set("path", path.to_string_lossy().into_owned());
+            "conversation-workspace-backed-up"
+        }
         Feedback::TemplateUnreadable => "resource-template-unreadable",
         Feedback::TemplateUnusedFiles => "resource-template-unused-files",
         Feedback::TemplateUnclosedQuote => "resource-template-unclosed-quote",

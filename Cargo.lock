@@ -4753,6 +4753,7 @@ dependencies = [
  "base64 0.23.1",
  "gpui-kit",
  "gpui-operation",
+ "gpui-tokio",
  "gupi-pi-runtime",
  "gupi-resources",
  "image",

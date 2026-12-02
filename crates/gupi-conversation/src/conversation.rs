@@ -936,6 +936,7 @@ pub struct ConversationState {
     command: PathBuf,
     discovery: Discovery,
     restore_task: Option<Task<()>>,
+    workspace_path: Result<PathBuf, String>,
     workspace_loaded: bool,
     scan_serial: u64,
     discovered_projects: BTreeSet<PathBuf>,
@@ -987,6 +988,20 @@ impl ConversationState {
     pub fn storage_error(&self) -> &Option<String> {
         &self.storage_error
     }
+    pub fn workspace_recovery_error(&self) -> Option<&str> {
+        if self.temporary || self.workspace_loaded {
+            return None;
+        }
+        self.storage_error.as_deref()
+    }
+
+    pub fn can_recover_workspace(&self) -> bool {
+        self.workspace_recovery_error().is_some()
+            && self.workspace_path.is_ok()
+            && self.restore_task.is_none()
+            && !self.draining
+    }
+
     pub fn is_temporary(&self) -> bool {
         self.temporary
     }
@@ -1133,6 +1148,17 @@ impl ConversationState {
     }
 
     pub fn new(command: PathBuf, cx: &mut Context<Self>) -> Self {
+        let workspace_path = paths::config_dir()
+            .map(|path| path.join("conversations.toml"))
+            .map_err(|error| error.to_string());
+        Self::with_workspace_path(command, workspace_path, cx)
+    }
+
+    fn with_workspace_path(
+        command: PathBuf,
+        workspace_path: Result<PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.global::<crate::host::Host>();
         let owner = cx.entity().downgrade();
         cx.defer(move |cx| {
@@ -1161,6 +1187,7 @@ impl ConversationState {
             command,
             discovery,
             restore_task: None,
+            workspace_path,
             workspace_loaded: false,
             scan_serial: 0,
             discovered_projects: BTreeSet::new(),
@@ -1197,13 +1224,15 @@ impl ConversationState {
             self.new_draft(None, cx);
             return;
         }
+        if self.restore_task.is_some() || self.draining {
+            return;
+        }
         // Restore workspace state and the catalog without creating an implicit
         // foreground session. Opening a project or conversation is explicit.
+        let workspace_path = self.workspace_path.clone();
         let task = cx.spawn(async move |owner, cx| {
-            let saved = smol::unblock(|| -> Result<WorkspaceFile, String> {
-                let path = paths::config_dir()
-                    .map_err(|e| e.to_string())?
-                    .join("conversations.toml");
+            let saved = smol::unblock(move || -> Result<WorkspaceFile, String> {
+                let path = workspace_path?;
                 let Some(bytes) = persistence::read(&path).map_err(|e| e.to_string())? else {
                     return Ok(WorkspaceFile::default());
                 };
@@ -1216,6 +1245,7 @@ impl ConversationState {
                     Ok(saved) => {
                         this.restore_drafts(saved);
                         this.workspace_loaded = true;
+                        this.storage_error = None;
                     }
                     Err(error) => this.storage_error = Some(error),
                 }
@@ -1227,6 +1257,40 @@ impl ConversationState {
         self.restore_task = Some(task);
         notify(cx);
     }
+    pub fn backup_and_reset_workspace(&mut self, cx: &mut Context<Self>) {
+        if !self.can_recover_workspace() {
+            return;
+        }
+        let Ok(path) = self.workspace_path.clone() else {
+            return;
+        };
+        let drafts = self.file();
+        let revision = self.revision;
+        self.restore_task = Some(cx.spawn(async move |owner, cx| {
+            let result = smol::unblock(move || backup_and_save_workspace(&path, &drafts)).await;
+            let _ = owner.update(cx, |this, cx| {
+                this.restore_task = None;
+                match result {
+                    Ok(backup) => {
+                        this.workspace_loaded = true;
+                        this.storage_error = None;
+                        cx.emit(ConversationEvent::Notify {
+                            message: crate::feedback::Feedback::WorkspaceBackedUp(backup),
+                            error: false,
+                        });
+                        if this.revision != revision {
+                            this.save_changes(cx);
+                        }
+                    }
+                    Err(error) => this.storage_error = Some(error),
+                }
+                this.discover_pending_projects(cx);
+                notify(cx);
+            });
+        }));
+        notify(cx);
+    }
+
     fn restore_drafts(&mut self, saved: WorkspaceFile) {
         for draft in saved.drafts.into_iter().filter(|draft| {
             draft.document.is_some() || !draft.draft.is_empty() || !draft.quotes.is_empty()
@@ -3058,6 +3122,9 @@ impl ConversationState {
         if self.temporary || !self.workspace_loaded || self.save_task.is_some() || self.draining {
             return;
         }
+        let Ok(path) = self.workspace_path.clone() else {
+            return;
+        };
         self.save_task = Some(cx.spawn(async move |owner, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
@@ -3068,7 +3135,8 @@ impl ConversationState {
                 else {
                     return;
                 };
-                let result = smol::unblock(move || save_file(&file)).await;
+                let path = path.clone();
+                let result = smol::unblock(move || save_file(&path, &file)).await;
                 let finished = owner
                     .update(cx, |this, cx| {
                         let error = result.err();
@@ -3129,24 +3197,37 @@ impl ConversationState {
                 prior.await;
             }
             let file = owner
-                .read_with(cx, |this, _| this.workspace_loaded.then(|| this.file()))
+                .read_with(cx, |this, _| {
+                    let path = this.workspace_path.as_ref().ok()?;
+                    this.workspace_loaded.then(|| (path.clone(), this.file()))
+                })
                 .ok()
                 .flatten();
             // A failed or unfinished read must never erase existing drafts.
-            if let Some(file) = file
-                && let Err(error) = smol::unblock(move || save_file(&file)).await
+            if let Some((path, file)) = file
+                && let Err(error) = smol::unblock(move || save_file(&path, &file)).await
             {
                 tracing::error!(%error, "conversation state save failed");
             }
         })
     }
 }
-fn save_file(file: &WorkspaceFile) -> Result<(), String> {
-    let path = paths::config_dir()
-        .map_err(|e| e.to_string())?
-        .join("conversations.toml");
+fn backup_and_save_workspace(
+    path: &std::path::Path,
+    file: &WorkspaceFile,
+) -> Result<PathBuf, String> {
+    let bytes = persistence::read(path)
+        .and_then(|bytes| bytes.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound)))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let backup = persistence::backup(path, &bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    save_file(path, file).map_err(|error| format!("{}: {error}", backup.display()))?;
+    Ok(backup)
+}
+
+fn save_file(path: &std::path::Path, file: &WorkspaceFile) -> Result<(), String> {
     let bytes = toml::to_string(file).map_err(|e| e.to_string())?;
-    persistence::write_atomic(&path, bytes.as_bytes()).map_err(|e| e.to_string())
+    persistence::write_atomic(path, bytes.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "test-support")]
@@ -3263,6 +3344,82 @@ mod tests {
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
     use std::path::PathBuf;
+
+    #[gpui::test]
+    async fn corrupt_workspace_can_be_backed_up_and_drafts_survive(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("conversations.toml");
+        let corrupt = b"[[drafts";
+        std::fs::write(&path, corrupt).unwrap();
+        cx.update(gpui_tokio::init);
+        cx.update(gupi_pi_runtime::init);
+        cx.update(crate::host::install_headless);
+        let new_owner = |cx: &mut gpui_kit::Context<ConversationState>| {
+            let mut state =
+                ConversationState::with_workspace_path("unused-pi".into(), Ok(path.clone()), cx);
+            state.discovery.home = directory.path().to_owned();
+            state.discovery.current = directory.path().to_owned();
+            state.discovery.agent = directory.path().join("agent");
+            state.discovery.session_override = None;
+            state
+        };
+        let owner = cx.new(new_owner);
+        let restored = owner.update(cx, |state, cx| {
+            state.load(cx);
+            state.restore_task.take().unwrap()
+        });
+        restored.await;
+        assert!(owner.read_with(cx, |state, _| state.can_recover_workspace()));
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
+        let key = owner.update(cx, |state, cx| {
+            state.new_draft(Some(directory.path().to_owned()), cx);
+            let key = state.selected().clone().unwrap();
+            state.set_draft(&key, "keep this draft".into(), cx);
+            state.backup_and_reset_workspace(cx);
+            assert!(!state.can_recover_workspace());
+            key
+        });
+        let recovered = owner.update(cx, |state, _| state.restore_task.take().unwrap());
+        recovered.await;
+        assert!(owner.read_with(cx, |state, _| state.storage_error().is_none()));
+        let backup = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .find(|file| {
+                file.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("config-backup-")
+            })
+            .expect("original workspace backup");
+        assert_eq!(std::fs::read(&backup).unwrap(), corrupt);
+        let saved: WorkspaceFile =
+            toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let Some(super::StoredDraft::V1 { content }) = &saved.drafts[0].document else {
+            panic!("pending draft was lost during recovery");
+        };
+        assert_eq!(content.editing_text(), "keep this draft");
+
+        let flushed = owner.update(cx, |state, cx| {
+            state.set_draft(&key, "can still save new edits".into(), cx);
+            state.flush(cx)
+        });
+        flushed.await;
+        let reloaded = cx.new(new_owner);
+        let restored = reloaded.update(cx, |state, cx| {
+            state.load(cx);
+            state.restore_task.take().unwrap()
+        });
+        restored.await;
+        assert_eq!(
+            reloaded.read_with(cx, |state, _| state.sessions()[&key]
+                .draft()
+                .text()
+                .to_string()),
+            "can still save new edits"
+        );
+    }
 
     #[test]
     fn input_history_restores_current_path_and_bounds_submitted_text() {

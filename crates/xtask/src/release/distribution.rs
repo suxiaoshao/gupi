@@ -15,13 +15,14 @@ impl Release {
         dist: &Path,
         output: &Path,
         hashes: &BTreeMap<String, String>,
+        updates_enabled: bool,
     ) -> Result<()> {
         let homepage = format!("https://github.com/{}", self.repository);
         if self.signing == MacosSigning::DeveloperId {
             let arm = &hashes[&format!("Gupi_{}_aarch64_macos.dmg", self.version)];
             let intel = &hashes[&format!("Gupi_{}_x86_64_macos.dmg", self.version)];
             let cask_dir = output.join("homebrew/Casks/g");
-            let auto_updates = if crate::updater::public_key()?.is_some() {
+            let auto_updates = if updates_enabled {
                 "  auto_updates true\n"
             } else {
                 ""

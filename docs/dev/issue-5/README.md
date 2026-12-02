@@ -10,8 +10,8 @@
 
 - `README.md` / `README.zh-CN.md`：英文与简体中文完整产品文档，各自包含截图、Quick Start、安装和日常使用。
 - `docs/screenshots/`：当前真实应用、隔离演示数据的截图及更新说明。
-- `crates/xtask`：原生打包、签名、tag 校验、产物汇总、校验和、分发清单与草稿 Release。
-- `.github/workflows/release.yml`：矩阵调度、凭据注入与上传；`.github/scripts/` 仅保留 macOS 临时证书导入。
+- `crates/xtask`：原生打包、签名、tag 校验、产物汇总、校验和、分发清单，以及草稿 Release 的说明与资产清单；`crates/gupi-appcast` 只负责更新源签名。
+- `.github/workflows/release.yml`：矩阵调度、凭据注入、上传，以及按资产清单用 `gh` 创建草稿；编译与持有凭据分属不同作业（#157）。`.github/scripts/` 仅保留 macOS 临时证书导入。
 - Homebrew tap / WinGet manifests：引用已经公开的固定版本产物。
 
 ## 当前设计

@@ -11,6 +11,7 @@
 
 /target/
 /dist/
+/release-draft/
 /distribution/
 /WixTools/
 .env

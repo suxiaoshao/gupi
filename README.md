@@ -21,7 +21,7 @@ For a first task, try: `Read this project's README and explain what it does and 
 
 ## Installation
 
-Install with Homebrew on macOS, or download a prebuilt package from [GitHub Releases](https://github.com/suxiaoshao/gupi/releases/latest). WinGet is pending community inclusion; use the Windows MSI until the package appears in the public source.
+Install with Homebrew on macOS or WinGet on Windows, or download a prebuilt package from [GitHub Releases](https://github.com/suxiaoshao/gupi/releases/latest).
 
 ### Prepare Pi
 
@@ -52,6 +52,14 @@ brew uninstall --cask suxiaoshao/tap/gupi
 ```
 
 `--greedy` includes Gupi's Cask even though the app has its own updater. Uninstall keeps your Gupi preferences and Pi data.
+
+### WinGet (Windows)
+
+```powershell
+winget install suxiaoshao.Gupi
+```
+
+WinGet installs the Windows x64 MSI from the community source. Install and configure Pi separately.
 
 ### Download Gupi
 
@@ -363,7 +371,7 @@ Choose **Gupi → Check for updates…**, or open **Settings → About → Updat
 
 On macOS, choose **Download and install…** when a new version is available, then follow the update window. Use **Show update progress…** to bring that window back. Before installation, Gupi saves drafts, closes Pi connections, and restarts into the new version. Downloads begin only when you choose. Skipping a version stops automatic reminders for that version; you can still check and install it manually.
 
-Windows 0.1.10 fixes in-app MSI installation failing with error 1639 when the installation path contains spaces, including `C:\Program Files\Gupi`. Older clients still run their old update helper: quit Gupi and manually install 0.1.10 or later once, using the MSI in your installed language, to receive the fix. Subsequent updates use the corrected helper. WinGet distribution is still pending community inclusion.
+Windows 0.1.10 fixes in-app MSI installation failing with error 1639 when the installation path contains spaces, including `C:\Program Files\Gupi`. Older clients still run their old update helper: quit Gupi and manually install 0.1.10 or later once, using the MSI in your installed language, to receive the fix. Subsequent updates use the corrected helper.
 
 While settings are being saved, **Download and install…** is disabled. Settings changes are disabled while the update window is open and become available again when it closes and any pending save finishes.
 

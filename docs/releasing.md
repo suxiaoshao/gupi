@@ -67,9 +67,22 @@ CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
 
 `--keychain /path/to/keychain-db` selects a keychain containing both the identity and profile. The keychain must also be in the user search list so `codesign` can resolve intermediate certificates; an explicit `--keychain` path alone does not configure that search list. `--entitlements /path/to/entitlements.plist` optionally adds the entitlements required by a particular distribution configuration; relative paths resolve from the project root.
 
-Formal signing happens after all bundle mutations. xtask signs nested Mach-O files/code bundles from the inside out using hardened runtime and a secure timestamp, verifies the result, submits a ZIP to Apple, requires an `Accepted` status, staples and validates the ticket, and runs Gatekeeper assessment. It then exports a ZIP and creates a compressed, read-only HFS+ DMG from that stapled app. The DMG receives its own Developer ID signature, notarization submission, stapled ticket and Gatekeeper assessment. Neither final filename carries the `_development` suffix. A failed packaging or notarization step fails the job; no packages are uploaded. Notarization waits up to 30 minutes; a timeout or rejection fails the build. Use the reported submission ID with `notarytool log` to investigate; a first submission may need more time.
+Formal signing happens after all bundle mutations. xtask signs nested Mach-O files and code bundles from the inside out using hardened runtime and a secure timestamp. It verifies the result, submits a ZIP to Apple, waits for `Accepted`, then staples and validates the ticket and runs Gatekeeper assessment. It exports a ZIP and creates a compressed, read-only HFS+ DMG from the stapled app. The DMG receives its own Developer ID signature, notarization submission, stapled ticket and Gatekeeper assessment. Release ZIP and DMG names omit the `_development` suffix. Release package upload requires all packaging and notarization steps to succeed.
 
 The v0.1.0 macOS arm64 and Intel packages passed Developer ID signing, Apple notarization, stapling, and Gatekeeper assessment. The arm64 DMG was also used for an isolated installation and startup check. Windows installers and Linux packages are currently unsigned.
+
+### Diagnose a notarization failure
+
+After uploading the app ZIP or DMG, xtask logs the submission ID and records it in a hidden file beside the signed app or DMG, such as `.Gupi.app.notary-submission-id`. Each submission gets up to three 10-minute status waits. If Apple is still processing the submission, a wait times out, or the status request encounters a transient network or service error, xtask waits 15 seconds and tries the same ID again. `Invalid`, `Rejected` and non-transient errors fail immediately.
+
+If signing fails after upload, check the recorded ID and the `notarytool log` command printed in the job log. Apple may still be processing a submission when the wait budget runs out. Use a keychain profile for the same Apple team to inspect the status and retrieve the log once processing finishes:
+
+```sh
+xcrun notarytool info "$SUBMISSION_ID" --keychain-profile "$NOTARY_PROFILE"
+xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "$NOTARY_PROFILE"
+```
+
+GitHub Actions cleans up its temporary keychain and starts failed-job reruns on a fresh runner. The job log preserves the ID for diagnosis. The in-job retry uses the original signature and upload, while a fresh signing job starts from the staged app.
 
 ## GitHub Actions
 
@@ -193,6 +206,8 @@ REPO=suxiaoshao/gupi
 A formal draft contains 14 packages, `SHA256SUMS`, the distribution archive and 11 appcasts. Compare the draft with the asset list from the same workflow run and the previous version's asset names after substituting the version.
 
 ### macOS signatures and bundle layout
+
+Check both signing jobs for an upload ID and an accepted result for each app and DMG. If a status wait retried, verify that it kept the same submission ID.
 
 Extract each architecture's ZIP for both versions into separate directories. Set `OLD_APP` and `APP` to the corresponding extracted `Gupi.app` paths and `DMG` to the new draft's matching disk image. Run these checks on macOS for arm64 and Intel. Compare the signing authority and team with the previous release, confirm the app has the hardened runtime flag and a secure timestamp, and require Gatekeeper to accept both the app and disk image as notarized Developer ID artifacts.
 

@@ -14,6 +14,8 @@
 
 | 工作 | 当前限制 | 恢复条件与入口 |
 | --- | --- | --- |
+| Markdown 图片占位 | Kit 的 `TextView::image_source` 只能返回图片源。被拦图片沿用加载失败状态，安装解析器后由应用解码内嵌图片 | Kit 提供 `NotLoaded` 占位和独立的内嵌图片解码后，切换到上游占位并删除应用侧 `data:` 解码。[Kit #4316](https://github.com/longbridge/gpui-kit/issues/4316) |
+| SVG 图片的外部引用 | GPUI 的 SVG 解码器可读取 SVG 内引用的外部文件，属于顶层 Markdown 图片来源规则之外的残余风险 | 等 GPUI 提供仅解析内嵌资源的 SVG 解码选项，再切换并验证外部引用被忽略。 |
 | 长回答深处定位的无障碍滚动 | gpui-pre 0.3.11 列表二次 prepaint 仍未回滚无障碍节点；无障碍激活时调试版可能重复节点断言，发行版会丢弃重复节点 | 保持正式依赖，等包含事务回滚修复的版本后升级并复测；不关闭无障碍、不改应用元素 ID 掩盖问题。[上游复现 #3295](https://github.com/longbridge/gpui-kit/issues/3295)、[应用验证](https://github.com/suxiaoshao/gpui/blob/ca2c45f9bd96d24e06acfb7f445dcd2f6227273d/docs/dev/dependency-refresh-0.7.0/README.md#原生验收发现长消息定位与无障碍树) |
 | 插件子命令／参数补全 | 标准 RPC 仍不暴露插件 getArgumentCompletions；Gupi 已有命令名称补全 | 正式 RPC 提供参数查询后接入现有面板，不硬编码候选或自建桥接。[Gupi #19](https://github.com/suxiaoshao/gupi/issues/19)、[协议缺口](pi-rpc-gaps.md#原生-rpc-的主要缺口) |
 | 队列逐条返回草稿、编辑、删除及完整附件恢复 | 0.99 已新增每份输入的 handled/queued/started，但仍仅给文字队列与整队清空结果，没有稳定条目 ID、完整快照和原子单条操作；实验 Harness 尚未接到 coding-agent RPC | 输入处理结果的限制已解除，逐条操作继续等权威身份、消费结果、完整消息与位置语义。不使用 clear/requeue 模拟，不维护第二套客户端队列。[队列协议与建议](issue-222/queue-composer.md#逐条操作的可行性与实现边界) |

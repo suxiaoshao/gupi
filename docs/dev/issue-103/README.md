@@ -1,6 +1,6 @@
 # 文件与技能引用打开及 Files 预览
 
-状态：打开路由、Files 图片预览及 Markdown 切换已实现。本地 Markdown 图片按最终选型交给 Kit base TextView 内置图片节点。
+状态：打开路由、Files 图片预览及 Markdown 切换已实现。Files 阅读模式用 Kit TextView 显示内嵌图片和本地普通文件，跳过远程图片。
 
 ## 结果与边界
 
@@ -33,7 +33,7 @@
 - Zed [`markdown_preview_view.rs:136–219`](../../../../zed/crates/markdown_preview/src/markdown_preview_view.rs) 提供 Markdown 预览打开及侧边预览；本次只在同一个预览位切换。`:1516` 的图片解析支持 HTTP(S) 和相对文件路径，说明图片加载是额外行为，不能把第三方默认加载策略当成已经批准的范围。
 - Kit [`component/input/editor.rs`](https://github.com/longbridge/gpui-kit/blob/v0.8.0/crates/component/src/input/editor.rs) 与当前 `EditorState` 的 `set_readonly`、`set_value`、搜索/折行接口继续用于源码。
 - Kit [`base/text/state.rs:175`](https://github.com/longbridge/gpui-kit/blob/v0.8.0/crates/base/src/text/state.rs#L175) 的 `TextViewState::markdown`、`:328` 的 `set_text`，以及 [`base/text/text_view.rs`](https://github.com/longbridge/gpui-kit/blob/v0.8.0/crates/base/src/text/text_view.rs) 的 `TextView::new`、`scrollable`、`on_link_click` 可构成保留状态、可选择复制的 Markdown 阅读面。`MarkdownPlugin` 是公开的内容扩展点；不访问 `inner` 或私有解析状态。
-- Kit 0.9 component TextView 公开 `image_source`，同时控制图片测量和绘制；本地路径解析由应用提供，网络请求由 GPUI 官方 HTTP 客户端执行。
+- Kit TextView 公开 `image_source`，同时控制图片测量和绘制。应用通过这个入口提供获准的图片源。
 - GPUI 的公开 `img`、`ImageSource` 和 `canvas` 用于图片显示与画布平移/缩放；Kit 不提供统一文件类型查看器。图片直接交给公开组件加载、解码和显示，不建立应用自己的解码流程。
 
 ## 所有权与打开路由
@@ -99,9 +99,9 @@ Files 与附件弹窗复用同一图片画布，和历史树共享 `Camera` 的 
 
 同一份有界文本创建保留的 `TextViewState`，使用 Kit 0.9 component TextView 阅读与选择；源码和阅读态保留自己的局部滚动，切换不重新读取磁盘。重新加载更换快照并失效旧引用来源；源码态保留 Editor 搜索与引用能力。
 
-本地图片使用公开 `TextView::image_source`：相对地址以 Markdown 文件父目录为基准，绝对路径与 `file://` 转为文件源，内置节点负责尺寸测量和绘制；不按会话 cwd 增加限制。其它地址保留 URI。图片来源解析同时用于测量和绘制，失败不回退原 URL。
+Files 阅读模式通过公开的 `TextView::image_source` 接入统一的 `gupi_resources::links::markdown_image`。相对地址以当前 Markdown 文件的父目录为基准。本地绝对路径和本地文件 URL 与链接共用解析规则，只加载解析出的普通文件。内嵌 `data:` 图片在本地解码。
 
-应用通过 `Application::with_http_client` 安装官方 `gpui-pre-reqwest-client =0.3.11`。其 rustls 0.23 与平台证书验证和现有 reqwest 0.13 使用同一 TLS 后端；不启用 native-tls/OpenSSL。行内图片和引用式图片统一按 Kit 默认方式加载、显示及处理失败，没有 RemoteImages 插件、定义表复制、源文改写、应用图片缓存或自定义失败样式。图片加载会请求文档中的远程 URL，不发送文件内容给模型。
+HTTP(S)、其他非本地 scheme 及网络文件路径均按 Kit 的图片加载失败方式显示。行内、引用式和 HTML 图片使用同一策略。会话、摘要详情和设置资源预览共用解析器，传入的本地路径为空。应用不安装 GPUI HTTP 客户端。
 
 Markdown 本地链接继续走有来源的 Home 路由，HTTP(S) 链接交浏览器。阅读面不执行脚本或 MDX。主题、高亮、图片布局和缺图反馈由官方组件拥有。
 
@@ -116,7 +116,7 @@ Markdown 本地链接继续走有来源的 Home 路由，HTTP(S) 链接交浏览
 1. **统一资源打开入口。** 在 conversation-ui 的 Home 范围内实现后台路径分类及来源校验，将 composer token/技能 Dialog、历史资源插件与技能位置接入；复用 root Host 的可失败打开服务。不要更改 Pi 层、token 数据格式或技能协议。移除这些入口的直接 `open_with_system` 与 parse 阶段文件 I/O。
 2. **打通内部目标。** 复用 Files 激活与单区显示，修正目录 reveal 与当前预览目标混用；保持会话隔离和已打开文件状态。先使不支持类型也能显示状态与显式外部打开。
 3. **引入图片正文。** 在 `home/source` / `home/files` 的既有归属内组织读取和分类，复用 `image_preview` 的显示主体；只抽取实际共享部分，不建立全局媒体框架或新 crate。
-4. **完成 Markdown 切换。** 用保留的文本快照、component TextView 与来源回调实现；本地图片由 `image_source` 解析成文件源，远程行内/引用图片经官方 GPUI HTTP 客户端按 Kit 默认行为加载。
+4. **完成 Markdown 切换。** 用保留的文本快照、Kit TextView 与图片来源回调实现。Files 阅读模式加载内嵌图片及按文件目录解析的本地普通文件。
 5. **收尾界面与证据。** 更新受影响九语言和必要使用说明，按实际行为调整现有正式入口回归，记录验证结果及限制。实现工作不包含当前独立进行的 #101 settings 测试修复。
 
 本次实现仅同步本文件，不扩大开发索引或其它功能文档范围。

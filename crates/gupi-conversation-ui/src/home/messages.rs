@@ -732,11 +732,13 @@ impl HomeView {
                     .flatten()
                     .enumerate()
                     .filter(|(_, block)| block["type"].as_str() == Some("image"))
-                    .map(|(index, block)| images::MessageImage {
+                    .map(|(index, _)| images::MessageImage {
                         preview_host: self.image_preview.clone(),
                         id: format!("user-image-{key}-{}-{index}", m.id),
-                        mime: block["mimeType"].as_str().unwrap_or_default().into(),
-                        data: block["data"].as_str().unwrap_or_default().into(),
+                        source: images::ImageSource {
+                            message: m.value.clone(),
+                            index,
+                        },
                     })
                     .collect();
                 let skill = resources::skill(&text);
@@ -1255,15 +1257,16 @@ mod tests {
     #[test]
     fn find_includes_users_and_selects_eligible_assistant_prose_in_the_current_projection() {
         let mut process = message("process", "assistant");
-        process.value["content"] = serde_json::json!([
+        process.value_mut()["content"] = serde_json::json!([
             {"type":"thinking","thinking":"private thought"},
             {"type":"text","text":"first explanation"},
             {"type":"toolCall","id":"call","name":"read","arguments":{}}
         ]);
-        process.value["stopReason"] = "toolUse".into();
+        process.value_mut()["stopReason"] = "toolUse".into();
         let mut answer = message("answer", "assistant");
-        answer.value["content"] = serde_json::json!([{"type":"text","text":"pending answer"}]);
-        answer.value["stopReason"] = "pending".into();
+        answer.value_mut()["content"] =
+            serde_json::json!([{"type":"text","text":"pending answer"}]);
+        answer.value_mut()["stopReason"] = "pending".into();
         let rows_for = |answer: DisplayMessage| {
             project_rows(
                 vec![
@@ -1284,7 +1287,7 @@ mod tests {
         );
         assert!(sources[0].process.is_some());
         assert!(sources[1].process.is_none());
-        answer.value["stopReason"] = "stop".into();
+        answer.value_mut()["stopReason"] = "stop".into();
         let rows = rows_for(answer.clone());
         assert_eq!(
             rows.iter()
@@ -1295,7 +1298,7 @@ mod tests {
         );
         assert_eq!(rows[1].find_sources().len(), 1);
         assert_eq!(rows[1].find_sources()[0].text, "pending answer");
-        answer.value["stopReason"] = "aborted".into();
+        answer.value_mut()["stopReason"] = "aborted".into();
         assert_eq!(rows_for(answer)[1].find_sources().len(), 2);
         let other_branch = project_rows(
             vec![
@@ -1309,7 +1312,7 @@ mod tests {
     #[test]
     fn find_user_messages_share_the_rendered_text_identity_and_exclude_images() {
         let mut user = message("mixed", "user");
-        user.value["content"] = serde_json::json!([
+        user.value_mut()["content"] = serde_json::json!([
             {"type":"text", "text":"用户 **问题**"},
             {"type":"image", "mimeType":"image/png", "data":"image-only-needle"},
             {"type":"text", "text":"后续文字"}
@@ -1323,7 +1326,7 @@ mod tests {
         assert!(!sources[0].text.contains("image-only-needle"));
         assert!(sources[0].process.is_none());
 
-        user.value["content"] = serde_json::json!([
+        user.value_mut()["content"] = serde_json::json!([
             {"type":"image", "mimeType":"image/png", "data":"image-only-needle"},
             {"type":"text", "text":" \n "}
         ]);
@@ -1361,7 +1364,7 @@ mod tests {
     fn locating_tool_opens_the_group_after_a_plugin_message() {
         let tool = |id: &str| {
             let mut m = message(id, "assistant");
-            m.value["content"] = serde_json::json!([
+            m.value_mut()["content"] = serde_json::json!([
                 {"type":"toolCall","id":id,"name":"read","arguments":{"path":id}}
             ]);
             m
@@ -1391,10 +1394,10 @@ mod tests {
     fn locating_cross_run_results_reveals_the_call_owner_and_group() {
         for boundary in ["user", "compaction"] {
             let mut call = message("call", "assistant");
-            call.value["content"] = serde_json::json!([{"type":"toolCall","id":"one","name":"read","arguments":{"path":"a.rs"}}]);
+            call.value_mut()["content"] = serde_json::json!([{"type":"toolCall","id":"one","name":"read","arguments":{"path":"a.rs"}}]);
             let mut result = message("result", "toolResult");
-            result.value["toolCallId"] = "one".into();
-            result.value["toolName"] = "read".into();
+            result.value_mut()["toolCallId"] = "one".into();
+            result.value_mut()["toolName"] = "read".into();
             let rows = project_rows(
                 vec![
                     message("u", "user"),
@@ -1512,7 +1515,7 @@ mod tests {
     #[test]
     fn first_message_has_a_stable_working_row_before_assistant_output() {
         let mut user = message("user", "user");
-        user.value["timestamp"] = serde_json::json!(1000);
+        user.value_mut()["timestamp"] = serde_json::json!(1000);
         let before = project_rows(vec![user.clone()], Some(&HashSet::new()));
         assert_eq!(before.len(), 2);
         assert_eq!(current_run_id(before.iter()), Some(before[1].id.as_str()));

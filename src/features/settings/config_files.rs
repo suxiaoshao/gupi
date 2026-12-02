@@ -24,6 +24,7 @@ type Continue = Box<dyn FnOnce(&mut Window, &mut App)>;
 #[derive(Default)]
 struct Draft {
     file: Option<File>,
+    file_exists: bool,
     edits: Vec<(String, Option<Entry>)>,
     auto: Option<Option<Value>>,
     error: Option<Error>,
@@ -323,8 +324,13 @@ impl FilePages {
         let generation = self.generation;
         let scope = self.scope.clone();
         let read = cx.background_spawn(async move {
-            let models = File::load(Kind::Models, &Kind::Models.file(&agent, &Scope::Global));
-            let mcp = File::load(Kind::Mcp, &Kind::Mcp.file(&agent, &scope));
+            let read = |kind: Kind, scope: &Scope| {
+                let path = kind.file(&agent, scope);
+                let file = File::load(kind, &path);
+                (file, path.exists())
+            };
+            let models = read(Kind::Models, &Scope::Global);
+            let mcp = read(Kind::Mcp, &scope);
             let global = if matches!(scope, Scope::Project(_)) {
                 Some(File::load(
                     Kind::Mcp,
@@ -342,8 +348,9 @@ impl FilePages {
                     return;
                 }
                 this.loading = None;
-                for (kind, result) in [(Kind::Models, models), (Kind::Mcp, mcp)] {
+                for (kind, (result, file_exists)) in [(Kind::Models, models), (Kind::Mcp, mcp)] {
                     let draft = this.draft_mut(kind);
+                    draft.file_exists = file_exists;
                     match result {
                         Ok(file) => {
                             draft.file = Some(file);
@@ -396,7 +403,8 @@ impl FilePages {
                     } else {
                         scope.clone()
                     };
-                    (k, file.commit(&agent, &scope, &edits, auto))
+                    let result = file.commit(&agent, &scope, &edits, auto);
+                    (k, result, k.file(&agent, &scope).exists())
                 })
                 .collect::<Vec<_>>()
         });
@@ -405,8 +413,9 @@ impl FilePages {
             let next = this.update(cx, |this, cx| {
                 this.saving = None;
                 let mut good = true;
-                for (kind, result) in results {
+                for (kind, result, file_exists) in results {
                     let draft = this.draft_mut(kind);
+                    draft.file_exists = file_exists;
                     match result {
                         Ok(file) => {
                             draft.file = Some(file);
@@ -651,7 +660,7 @@ impl FilePages {
                     .icon(IconName::FolderOpen)
                     .tooltip(open_label.clone())
                     .accessibility_label(open_label)
-                    .disabled(self.busy() || path.as_ref().is_none_or(|p| !p.exists()))
+                    .disabled(self.busy() || !self.draft(kind).file_exists)
                     .on_click(move |_, _, cx| {
                         if let Some(path) = &path {
                             cx.open_with_system(path);

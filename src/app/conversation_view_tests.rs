@@ -456,12 +456,12 @@ fn temporary_return_requires_successful_final_text_and_no_pending_input() {
     let mut session = fixture_session("first");
     answer(&mut session, "answer");
     assert_eq!(session.completed_answer().as_deref(), Some("answer"));
-    session.live_for_test()[0].value["stopReason"] = "toolUse".into();
+    session.live_for_test()[0].value_mut()["stopReason"] = "toolUse".into();
     assert!(session.completed_answer().is_none());
-    session.live_for_test()[0].value["stopReason"] = "aborted".into();
+    session.live_for_test()[0].value_mut()["stopReason"] = "aborted".into();
     assert!(session.completed_answer().is_none());
-    session.live_for_test()[0].value["stopReason"] = "stop".into();
-    session.live_for_test()[0].value["content"] = serde_json::json!([{"type":"text","text":"progress"},{"type":"thinking","thinking":"private"},{"type":"text","text":"final"}]);
+    session.live_for_test()[0].value_mut()["stopReason"] = "stop".into();
+    session.live_for_test()[0].value_mut()["content"] = serde_json::json!([{"type":"text","text":"progress"},{"type":"thinking","thinking":"private"},{"type":"text","text":"final"}]);
     session.live_for_test()[0].final_answer_part = Some(2);
     assert_eq!(session.completed_answer().as_deref(), Some("final"));
     *session.pending_count_for_test() = 1;

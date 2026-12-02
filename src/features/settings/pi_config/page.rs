@@ -592,7 +592,7 @@ impl PiConfig {
                     .icon(IconName::FolderOpen)
                     .tooltip(t(cx, "pi-settings-open-file"))
                     .accessibility_label(t(cx, "pi-settings-open-file"))
-                    .disabled(self.is_saving() || path.as_ref().is_none_or(|p| !p.exists()))
+                    .disabled(self.is_saving() || !self.settings_file_exists)
                     .on_click(move |_, _, cx| {
                         if let Some(path) = &path {
                             cx.open_with_system(path);

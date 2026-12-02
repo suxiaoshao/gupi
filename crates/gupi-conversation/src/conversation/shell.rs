@@ -86,19 +86,19 @@ impl Shell {
             return false;
         }
         let mut message = self.active.take().unwrap().message;
-        message.value["shellRunning"] = false.into();
-        message.value["shellStopping"] = false.into();
+        message.value_mut()["shellRunning"] = false.into();
+        message.value_mut()["shellStopping"] = false.into();
         match result {
             Ok(result) => {
-                message.value["output"] = result.output.into();
-                message.value["shellDisplayTruncated"] = false.into();
-                message.value["exitCode"] = result.exit_code.into();
-                message.value["cancelled"] = result.cancelled.into();
-                message.value["truncated"] = result.truncated.into();
-                message.value["fullOutputPath"] = result.full_output_path.into();
+                message.value_mut()["output"] = result.output.into();
+                message.value_mut()["shellDisplayTruncated"] = false.into();
+                message.value_mut()["exitCode"] = result.exit_code.into();
+                message.value_mut()["cancelled"] = result.cancelled.into();
+                message.value_mut()["truncated"] = result.truncated.into();
+                message.value_mut()["fullOutputPath"] = result.full_output_path.into();
             }
             Err(failure) => {
-                message.value["shellError"] = failure.to_string().into();
+                message.value_mut()["shellError"] = failure.to_string().into();
                 *error = Some(SessionError::Runtime(failure.to_string()));
             }
         }
@@ -109,10 +109,10 @@ impl Shell {
         let Some(active) = self.active.as_mut().filter(|active| active.id == id) else {
             return false;
         };
-        if let Value::String(output) = &mut active.message.value["output"]
+        if let Value::String(output) = &mut active.message.value_mut()["output"]
             && append_tail(output, delta)
         {
-            active.message.value["shellDisplayTruncated"] = true.into();
+            active.message.value_mut()["shellDisplayTruncated"] = true.into();
         }
         true
     }
@@ -129,7 +129,7 @@ impl Session {
         let mut ignored = None;
         self.shell
             .finish(&id, Err(pi_rpc::Error::Closed), &mut ignored);
-        self.shell.completed.last_mut().unwrap().value["shellError"] = error.into();
+        self.shell.completed.last_mut().unwrap().value_mut()["shellError"] = error.into();
         self.content_revision += 1;
     }
     pub fn shell_running(&self) -> bool {
@@ -238,7 +238,7 @@ impl ConversationState {
                 active.stop_task = None;
                 match result {
                     Ok(_) => {
-                        active.message.value["shellStopping"] = true.into();
+                        active.message.value_mut()["shellStopping"] = true.into();
                         s.content_revision += 1;
                     }
                     Err(error) => s.error = Some(SessionError::Runtime(error.to_string())),
@@ -287,7 +287,7 @@ mod tests {
         assert!(!shell.finish("old", Ok(result(false)), &mut error));
         assert!(shell.active.is_some());
         // An abort acknowledgement does not finish execution.
-        shell.active.as_mut().unwrap().message.value["shellStopping"] = true.into();
+        shell.active.as_mut().unwrap().message.value_mut()["shellStopping"] = true.into();
         assert!(shell.finish("1", Ok(result(true)), &mut error));
         assert!(!shell.update("1", "late"));
         assert!(shell.completed[0].entry.is_none());

@@ -727,7 +727,7 @@ impl ResourcesView {
                     .outline()
                     .child(t(cx, "packages-installed")),
             );
-            if !package.path.exists() {
+            if !package.files_present {
                 state = state.child(
                     Tag::danger()
                         .small()

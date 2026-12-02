@@ -148,6 +148,11 @@ impl ResourceController {
                     }
                     Change::Delete(resource) => {
                         catalog.resources.retain(|item| item.path != resource.path);
+                        if resource.path.parent() == Some(catalog.root.as_path()) {
+                            catalog.system_prompts.retain(|name| {
+                                resource.path.file_name() != Some(std::ffi::OsStr::new(name))
+                            });
+                        }
                         return Ok(catalog);
                     }
                     Change::Save { path, .. } => {

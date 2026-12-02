@@ -10,6 +10,7 @@ use pi_rpc::protocol::SessionEntry;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HistoryDetail {
@@ -257,7 +258,7 @@ impl History {
 pub struct DisplayMessage {
     pub id: String,
     pub entry: Option<String>,
-    pub value: Value,
+    pub value: Arc<Value>,
     pub completed_at: Option<i64>,
     pub final_answer_part: Option<usize>,
     pub(crate) live_revision: u64,
@@ -266,7 +267,7 @@ impl DisplayMessage {
     pub fn new(id: String, value: Value) -> Self {
         Self {
             id,
-            value,
+            value: Arc::new(value),
             live_revision: 0,
             entry: None,
             completed_at: None,
@@ -293,7 +294,7 @@ impl DisplayMessage {
             id: e.id.clone(),
             live_revision: 0,
             entry: Some(e.id.clone()),
-            value,
+            value: Arc::new(value),
             final_answer_part: None,
             completed_at: time::OffsetDateTime::parse(
                 &e.timestamp,
@@ -303,6 +304,10 @@ impl DisplayMessage {
             .map(|time| (time.unix_timestamp_nanos() / 1_000_000) as i64),
         })
     }
+    pub fn value_mut(&mut self) -> &mut Value {
+        Arc::make_mut(&mut self.value)
+    }
+
     /// Session-owned mutation token; zero denotes an unversioned/history value.
     pub fn live_revision(&self) -> u64 {
         self.live_revision

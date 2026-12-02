@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(elapsed_ms(&messages, Some(500), false, 9000), Some(6000));
         let mut with_plugin = messages.clone();
         let mut plugin = message(8000, Some(9000));
-        plugin.value["role"] = serde_json::json!("custom");
+        plugin.value_mut()["role"] = serde_json::json!("custom");
         with_plugin.push(plugin);
         assert_eq!(
             elapsed_ms(&with_plugin, Some(500), false, 10000),

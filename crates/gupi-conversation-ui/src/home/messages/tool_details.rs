@@ -1,12 +1,10 @@
 //! Tool-specific detail projection using captured RPC data only.
 use super::activity::Tool;
+use super::images::ImageSource;
 use super::*;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use gupi_conversation::tool_presentation::ToolKind;
 use gupi_conversation::tool_presentation::read_path;
 use serde_json::Value;
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Detail {
@@ -17,7 +15,7 @@ pub(super) enum Detail {
     Code { language: String, text: String },
     Notice(&'static str),
     Status(&'static str, Option<String>),
-    Image { mime: String, data: String },
+    Image(ImageSource),
 }
 
 impl Detail {
@@ -224,7 +222,7 @@ fn project(tool: &Tool) -> Vec<Detail> {
         body.push(Detail::Notice("tool-detail-output"));
     }
     if let Some(content) = tool.result["content"].as_array() {
-        for part in content {
+        for (index, part) in content.iter().enumerate() {
             match part["type"].as_str() {
                 Some("text") => {
                     if let Some(text) = part["text"].as_str().filter(|s| !s.is_empty()) {
@@ -239,13 +237,11 @@ fn project(tool: &Tool) -> Vec<Detail> {
                     }
                 }
                 Some("image") => {
-                    if let (Some(mime), Some(data)) =
-                        (part["mimeType"].as_str(), part["data"].as_str())
-                    {
-                        body.push(Detail::Image {
-                            mime: mime.into(),
-                            data: data.into(),
-                        });
+                    if part["mimeType"].is_string() && part["data"].is_string() {
+                        body.push(Detail::Image(ImageSource {
+                            message: tool.result.clone(),
+                            index,
+                        }));
                     } else {
                         body.push(Detail::Notice("tool-detail-image-unavailable"));
                     }
@@ -304,61 +300,10 @@ fn file_language(args: &Value) -> String {
     super::super::files::directory::language(std::path::Path::new(name)).to_owned()
 }
 
-#[derive(IntoElement)]
-pub(super) struct ToolImage {
-    pub id: String,
-    pub mime: String,
-    pub data: String,
-}
-struct ImageState {
-    mime: String,
-    data: String,
-    image: Option<Arc<Image>>,
-}
-
-impl ToolImage {
-    fn decode(&self) -> Option<Arc<Image>> {
-        let format = ImageFormat::from_mime_type(&self.mime)?;
-        let bytes = STANDARD.decode(&self.data).ok()?;
-        Some(Arc::new(Image::from_bytes(format, bytes)))
-    }
-}
-
-impl RenderOnce for ToolImage {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| ImageState {
-            mime: self.mime.clone(),
-            data: self.data.clone(),
-            image: self.decode(),
-        });
-        state.update(cx, |state, _| {
-            if state.mime != self.mime || state.data != self.data {
-                state.image = self.decode();
-                state.mime = self.mime;
-                state.data = self.data;
-            }
-        });
-        let unavailable = t(cx, "tool-detail-image-unavailable");
-        if let Some(image) = state.read(cx).image.clone() {
-            // Stable preview bounds avoid changing the virtual row height when
-            // asynchronous image decoding completes. Contain never crops.
-            img(image)
-                .w_full()
-                .h_64()
-                .object_fit(ObjectFit::Contain)
-                .with_fallback(move || div().child(unavailable.clone()).into_any_element())
-                .into_any_element()
-        } else {
-            div().child(unavailable).into_any_element()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::Detail;
     use super::Tool;
-    use super::ToolImage;
     use super::ToolKind;
     use super::ToolStatus;
     use super::pretty;
@@ -390,10 +335,7 @@ mod tests {
             pretty(&json!({"value":1}))
         );
         assert_eq!(document.sections[1].copy_text(), "first\nlast");
-        assert!(matches!(
-            document.sections[1].parts[1],
-            Detail::Image { .. }
-        ));
+        assert!(matches!(document.sections[1].parts[1], Detail::Image(..)));
         assert_eq!(
             document.sections[2].copy_text(),
             pretty(&json!({"extra":true}))
@@ -419,7 +361,7 @@ mod tests {
             entries: vec![],
             name: name.into(),
             args: Some(args),
-            result,
+            result: result.into(),
             status: ToolStatus::Complete,
             nested: Default::default(),
         }
@@ -441,7 +383,8 @@ mod tests {
         assert!(body.contains(&Detail::code("diff", patch)));
         assert!(body.contains(&Detail::code("text", "Failed after editing")));
         assert!(!body.iter().any(|part| matches!(part, Detail::Code { text, .. } if text.contains("requested") || text == "display-only")));
-        edit.result["details"] = json!({"diff":"+1 old Pi display format"});
+        std::sync::Arc::make_mut(&mut edit.result)["details"] =
+            json!({"diff":"+1 old Pi display format"});
         assert!(project(&edit).contains(&Detail::code("text", "+1 old Pi display format")));
     }
 
@@ -519,7 +462,7 @@ mod tests {
         );
         shell.status = ToolStatus::Running;
         assert!(project(&shell).contains(&Detail::code("powershell", "Get-ChildItem")));
-        shell.result = json!({"content":[{"type":"text", "text":"one\ntwo"}], "details":{"fullOutputPath":"/tmp/output.txt"}});
+        shell.result = json!({"content":[{"type":"text", "text":"one\ntwo"}], "details":{"fullOutputPath":"/tmp/output.txt"}}).into();
         let body = project(&shell);
         assert!(body.contains(&Detail::code("text", "one\ntwo")));
         assert!(!body.contains(&Detail::code("text", "one")));
@@ -549,28 +492,14 @@ mod tests {
                 Detail::Output,
                 Detail::Notice("tool-detail-output"),
                 Detail::code("json", &pretty(&json!({"count":1}))),
-                Detail::Image {
-                    mime: "image/png".into(),
-                    data: "abc=".into()
-                },
+                Detail::Image(super::ImageSource {
+                    message: custom.result.clone(),
+                    index: 1
+                }),
                 Detail::code("text", "after"),
                 Detail::Notice("tool-detail-additional"),
                 Detail::code("json", &pretty(&json!({"customResult":true}))),
             ]
         );
-    }
-
-    #[test]
-    fn image_decodes_rpc_bytes_and_bad_payload_falls_back() {
-        let mut image = ToolImage {
-            id: "image".into(),
-            mime: "image/png".into(),
-            data: "iVBORw0KGgo=".into(),
-        };
-        assert_eq!(image.decode().unwrap().bytes, b"\x89PNG\r\n\x1a\n");
-        image.data = "invalid base64".into();
-        assert!(image.decode().is_none());
-        image.mime = "image/unknown".into();
-        assert!(image.decode().is_none());
     }
 }

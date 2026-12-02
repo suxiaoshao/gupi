@@ -85,6 +85,7 @@ pub struct Package {
     pub source: String,
     pub path: PathBuf,
     pub version: Option<String>,
+    pub files_present: bool,
     delta: bool,
     filters: Value,
 }
@@ -94,9 +95,11 @@ impl Package {
     }
 
     pub fn new(source: String, path: PathBuf) -> Self {
+        let files_present = path.exists();
         Self {
             source,
             path,
+            files_present,
             version: None,
             delta: false,
             filters: Value::Null,
@@ -111,8 +114,16 @@ pub struct Catalog {
     pub packages: Vec<Package>,
     pub resources: Vec<Resource>,
     pub warnings: Vec<String>,
+    pub(crate) system_prompts: Vec<&'static str>,
 }
+
+pub const SYSTEM_PROMPTS: [&str; 2] = ["SYSTEM.md", "APPEND_SYSTEM.md"];
+
 impl Catalog {
+    pub fn has_system_prompt(&self, name: &str) -> bool {
+        self.system_prompts.contains(&name)
+    }
+
     /// Apply only matched project delta rules; unmatched resources retain their
     /// global state. Callers apply this view only for trusted projects.
     pub fn inherited_enabled(&self, global_root: &Path, resource: &Resource) -> bool {

@@ -28,8 +28,10 @@ impl HomeView {
                         content = content.child(images::MessageImage {
                             preview_host: self.image_preview.clone(),
                             id: format!("{key}-{id}"),
-                            mime: part["mimeType"].as_str().unwrap_or_default().into(),
-                            data: part["data"].as_str().unwrap_or_default().into(),
+                            source: images::ImageSource {
+                                message: message.value.clone(),
+                                index,
+                            },
                         });
                     }
                     _ => {}

@@ -14,7 +14,15 @@ struct SessionInfoView {
     state: Entity<ConversationState>,
     key: String,
     scroll: ScrollHandle,
+    paths: AvailablePaths,
+    path_check: Option<Task<()>>,
     _subscription: Subscription,
+}
+
+#[derive(Default)]
+struct AvailablePaths {
+    cwd: Option<PathBuf>,
+    file: Option<PathBuf>,
 }
 
 type Property = (
@@ -97,16 +105,45 @@ impl SessionInfoView {
                 if let ConversationEvent::Changed(changes) = event
                     && (changes.catalog || changes.sessions.contains_key(&this.key))
                 {
+                    this.check_paths(cx);
                     cx.notify();
                 }
             },
         );
-        Self {
+        let mut view = Self {
             state,
             key,
             scroll: ScrollHandle::new(),
+            paths: AvailablePaths::default(),
+            path_check: None,
             _subscription: subscription,
-        }
+        };
+        view.check_paths(cx);
+        view
+    }
+
+    fn check_paths(&mut self, cx: &mut Context<Self>) {
+        let cached = CachedSession::read(self.state.read(cx), &self.key);
+        let cwd = cached.info.as_ref().map(|info| info.cwd.clone());
+        let file = session_file(
+            cached.stats.as_ref(),
+            cached.state.as_ref(),
+            cached.info.as_ref(),
+            cached.temporary,
+        );
+        let probe = cx.background_spawn(async move {
+            AvailablePaths {
+                cwd: cwd.filter(|path| path.is_dir()),
+                file: file.filter(|path| path.is_file()),
+            }
+        });
+        self.path_check = Some(cx.spawn(async move |owner, cx| {
+            let paths = probe.await;
+            let _ = owner.update(cx, |this, cx| {
+                this.paths = paths;
+                cx.notify();
+            });
+        }));
     }
 }
 
@@ -139,7 +176,6 @@ fn session_file(
                 .filter(|path| !path.trim().is_empty())
                 .map(PathBuf::from)
         })
-        .filter(|path| path.is_file())
 }
 
 fn context_value(
@@ -301,15 +337,28 @@ impl Render for SessionInfoView {
             .map(|info| super::navigation::display_title(info, cx))
             .unwrap_or_else(|| unknown.clone());
         let cwd = info.and_then(|info| path_text(&info.cwd));
-        let cwd_reveal = info
-            .map(|info| info.cwd.clone())
-            .filter(|path| path.is_dir());
-        let file = session_file(
-            cached.stats.as_ref(),
-            cached.state.as_ref(),
-            info,
-            cached.temporary,
-        );
+        let cwd_reveal = self
+            .paths
+            .cwd
+            .as_ref()
+            .filter(|path| info.is_some_and(|info| info.cwd == **path))
+            .cloned();
+        let known_file = info
+            .filter(|info| !cached.temporary && !info.path.as_os_str().is_empty())
+            .map(|info| &info.path);
+        let file = known_file.cloned().or_else(|| {
+            let candidate = session_file(
+                cached.stats.as_ref(),
+                cached.state.as_ref(),
+                info,
+                cached.temporary,
+            );
+            self.paths
+                .file
+                .as_ref()
+                .filter(|path| candidate.as_ref() == Some(*path))
+                .cloned()
+        });
         let file_not_saved = cached.temporary
             || file.is_none()
                 && cached.loaded
@@ -324,7 +373,7 @@ impl Render for SessionInfoView {
         let file_copy = (!file_not_saved)
             .then(|| file.as_deref().and_then(path_text))
             .flatten();
-        let file_reveal = file.filter(|path| path.is_file());
+        let file_reveal = file.filter(|path| self.paths.file.as_ref() == Some(path));
         let stats = cached.stats.as_ref();
         let loading = cached.stats_loading && stats.is_none();
         let usage = stats.map(|stats| &stats.tokens);

@@ -77,12 +77,12 @@ impl ResourcesView {
     ) -> Vec<SettingsRow> {
         [
             (
-                "SYSTEM.md",
+                io::SYSTEM_PROMPTS[0],
                 "settings-system-replace",
                 "settings-system-replace-help",
             ),
             (
-                "APPEND_SYSTEM.md",
+                io::SYSTEM_PROMPTS[1],
                 "settings-system-append",
                 "settings-system-append-help",
             ),
@@ -129,7 +129,7 @@ impl ResourcesView {
         };
         // In a project, a missing file means Pi falls back to the global one.
         // An existing file, even an empty one, replaces it.
-        let present = project.is_some() && path.exists();
+        let present = project.is_some() && catalog.has_system_prompt(file);
         let open = Open {
             path: path.clone(),
             kind: Kind::Prompt,

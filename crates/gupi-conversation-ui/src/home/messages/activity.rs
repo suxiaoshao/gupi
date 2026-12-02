@@ -1,5 +1,6 @@
 //! Pi content projection for the conversation activity stream.
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::tools::ToolIndex;
 
@@ -71,7 +72,7 @@ pub(in crate::home) struct Tool {
     pub entries: Vec<String>,
     pub name: String,
     pub args: Option<Value>,
-    pub result: Value,
+    pub result: Arc<Value>,
     pub status: ToolStatus,
     pub nested: Box<super::nested_calls::NestedCalls>,
 }
@@ -392,8 +393,8 @@ mod tests {
         // cannot replace the last assistant attempt's outcome.
         assert_eq!(run_outcome(&messages[..2]), RunOutcome::Failed);
         let mut final_failure = messages.clone();
-        final_failure[5].value["stopReason"] = json!("error");
-        final_failure[5].value["errorMessage"] = json!("Final failure");
+        final_failure[5].value_mut()["stopReason"] = json!("error");
+        final_failure[5].value_mut()["errorMessage"] = json!("Final failure");
         final_failure.push(message(
             "after",
             json!({"role":"custom", "content":"Notice"}),
@@ -586,14 +587,14 @@ mod tests {
             RunContent::project(std::slice::from_ref(reply), &[], active)
         };
         assert!(!project(&reply, true).has_process());
-        reply.value["content"]
+        reply.value_mut()["content"]
             .as_array_mut()
             .unwrap()
             .push(json!({"type":"text", "text":"Direct answer"}));
         let pending = project(&reply, true);
         assert_eq!(pending.answer_text, "Direct answer");
         assert!(!pending.has_process());
-        reply.value["stopReason"] = json!("stop");
+        reply.value_mut()["stopReason"] = json!("stop");
         for active in [true, false] {
             let content = project(&reply, active);
             assert!(content.final_started);
@@ -651,8 +652,8 @@ mod tests {
             true
         );
         let mut result = tool_result("complete", false);
-        result.value["details"] = json!({"patch":"actual patch"});
-        result.value["content"]
+        result.value_mut()["details"] = json!({"patch":"actual patch"});
+        result.value_mut()["content"]
             .as_array_mut()
             .unwrap()
             .push(json!({"type":"image", "mimeType":"image/png", "data":"bytes"}));
@@ -761,7 +762,7 @@ mod tests {
             true
         )));
 
-        messages[2].value["content"] = json!([{"type":"thinking", "thinking":""}]);
+        messages[2].value_mut()["content"] = json!([{"type":"thinking", "thinking":""}]);
         let content = RunContent::project(&messages, &[], true);
         assert!(matches!(content.activities.last(), Some(Activity::Text {
             id, text, thinking: true, running: true,
@@ -771,7 +772,7 @@ mod tests {
             if items.len() == 2 && matches!(items.last(), Some(Activity::Text { running: true, .. })))
         );
 
-        messages[2].value["content"][0]["thinking"] = json!("Checking the next step");
+        messages[2].value_mut()["content"][0]["thinking"] = json!("Checking the next step");
         assert!(has_running_thought(&RunContent::project(
             &messages,
             &[],
@@ -790,7 +791,7 @@ mod tests {
             true
         )));
         messages[2].completed_at = None;
-        messages[2].value["content"]
+        messages[2].value_mut()["content"]
             .as_array_mut()
             .unwrap()
             .push(json!({
@@ -811,7 +812,7 @@ mod tests {
                 entries: vec![],
                 name: "read".into(),
                 args: None,
-                result: Value::Null,
+                result: Value::Null.into(),
                 status: ToolStatus::Complete,
                 nested: Default::default(),
             })
@@ -866,7 +867,7 @@ mod tests {
             ]}),
         );
         assert!(!RunContent::project(&[m.clone()], &[], true).final_started);
-        m.value["stopReason"] = json!("stop");
+        m.value_mut()["stopReason"] = json!("stop");
         m.final_answer_part = Some(3);
         let content = RunContent::project(&[m.clone()], &[], true);
         assert!(content.final_started); // text_start arrives before any final text delta.
@@ -874,17 +875,17 @@ mod tests {
         assert!(
             matches!(&content.activities[0], Activity::Text { text, .. } if text == "Checking files")
         );
-        m.value["content"][3]["text"] = json!("The result");
+        m.value_mut()["content"][3]["text"] = json!("The result");
         let content = RunContent::project(&[m.clone()], &[], true);
         assert_eq!(content.answer_text, "The result");
         m.final_answer_part = None;
-        m.value["content"][3]["textSignature"] =
+        m.value_mut()["content"][3]["textSignature"] =
             json!(r#"{"v":1,"id":"final","phase":"final_answer"}"#);
         assert_eq!(
             RunContent::project(&[m.clone()], &[], false).answer_text,
             "The result"
         );
-        m.value["stopReason"] = json!("error");
+        m.value_mut()["stopReason"] = json!("error");
         let failed = RunContent::project(&[m], &[], true);
         assert!(!failed.final_started);
         assert!(failed.interrupted);
@@ -901,16 +902,16 @@ mod tests {
         let pending = RunContent::project(&[m.clone()], &[], true);
         assert_eq!(pending.answer_text, "Reply");
         assert!(!pending.final_started);
-        m.value["stopReason"] = json!("toolUse");
-        m.value["content"]
+        m.value_mut()["stopReason"] = json!("toolUse");
+        m.value_mut()["content"]
             .as_array_mut()
             .unwrap()
             .push(json!({"type":"toolCall", "id":"next", "name":"ls", "arguments":{}}));
         let continued = RunContent::project(&[m.clone()], &[], true);
         assert_eq!(continued.answer, None);
         assert!(!continued.final_started);
-        m.value["content"].as_array_mut().unwrap().pop();
-        m.value["stopReason"] = json!("stop");
+        m.value_mut()["content"].as_array_mut().unwrap().pop();
+        m.value_mut()["stopReason"] = json!("stop");
         m.completed_at = Some(123);
         assert!(RunContent::project(&[m], &[], true).final_started);
     }

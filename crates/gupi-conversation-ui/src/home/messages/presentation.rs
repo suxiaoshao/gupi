@@ -529,7 +529,7 @@ mod tests {
             entries: vec![],
             name: "bash".into(),
             args: None,
-            result: serde_json::Value::Null,
+            result: serde_json::Value::Null.into(),
             status,
             nested: Default::default(),
         };

@@ -556,7 +556,7 @@ impl ResourcesView {
                 );
             }
         }
-        if !package.is_delta() && !package.path.exists() {
+        if !package.is_delta() && !package.files_present {
             heading = heading.child(
                 h_flex().child(
                     Tag::danger()

@@ -437,10 +437,10 @@ impl ResourcesView {
                 );
             }
             if let Some(text) = preview.content.data() {
-                content = content.child(TextView::markdown(
-                    id("markdown"),
-                    preview_body(text).to_owned(),
-                ));
+                content = content.child(
+                    TextView::markdown(id("markdown"), preview_body(text).to_owned())
+                        .on_link_click(super::open_preview_link),
+                );
             }
             card = card.content(content);
         }

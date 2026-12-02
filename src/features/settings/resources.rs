@@ -33,6 +33,19 @@ mod packages;
 mod prompts;
 mod skills;
 
+fn open_preview_link(url: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+    use gupi_resources::links;
+
+    if url.starts_with('#') || !links::activates_link(event) {
+        return;
+    }
+    if let Some(url) = links::external_url(url) {
+        cx.open_url(url.as_str());
+    } else {
+        window.push_notification(Notification::warning(t(cx, "link-not-opened")), cx);
+    }
+}
+
 #[derive(Clone, Default, PartialEq, FormSchema)]
 struct TextDraft {
     text: String,

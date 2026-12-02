@@ -99,14 +99,8 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 产品回归覆盖恢复默认进入草稿、放弃和保存、本层存在性、快捷键 hover/清除/确认/回焦/录制/冲突、集合 Add 的 Escape/Enter，以及搜索零结果导航。原生验证使用固定隔离 HOME、Gupi config/data/log、Pi agent/session 和项目目录的 fail-closed 启动器；缺失目录时拒绝启动，系统重启不回退用户默认目录。虚构模型、凭据、资源和本地失败 MCP 命令用于验证，不访问真实 Pi 配置。
 
-原生截图、来源 JSON、哈希清单和各捕获阶段的具体覆盖范围在忽略目录 `build/design/issue-138/native-full/`。截图包含页面布局、主题选择/hover/焦点、快捷键胶囊默认/hover/录制/草稿，以及 Pi 草稿和编辑器。未覆盖真实凭据有效性、成功 MCP/OAuth、公共包安装、其它平台及全部语言/缩放组合；这些截图不证明未执行场景。
+原生验证覆盖页面布局、主题选择、快捷键胶囊的各状态，以及 Pi 草稿和编辑器。真实凭据、成功的 MCP/OAuth、公共包安装、其他平台及全部语言和缩放组合未纳入验证。
 
-## 本地设计参考与源码
-
-交互参考页为 [#138 设置页](http://127.0.0.1:8715/issue-138/review.html)，源码在 `build/design-src/`，构建产物在 `build/design/`；目录已忽略。参考页使用 shadcn 组件标注 Kit 对应物，提供布局和行为参考；原生外观、字体、焦点和控件交互由 Kit 决定。启动参考站：
-
-```sh
-python3 -m http.server 8715 --bind 127.0.0.1 --directory build/design
-```
+## 源码
 
 源码入口：[设置所有者](../../../src/features/settings.rs)、[页面布局](../../../src/features/settings/layout.rs)、[行组合](../../../src/features/settings/composition.rs)、[键盘](../../../src/features/settings/keys.rs)、[文件编辑器](../../../src/features/settings/config_files/editor.rs)、[认证](../../../src/features/settings/auth.rs)、[资源](../../../src/features/settings/resources.rs)。规范为 [GPUI Kit Design Guides](https://gpui-kit.com/docs/design-guides/)。

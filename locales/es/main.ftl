@@ -1368,6 +1368,8 @@ diff-invalid-path = El nombre del archivo no es UTF-8 válido y no se puede leer
 diff-no-text-changes = Sin cambios de texto
 
 resource-open-failed = No se pudo abrir el archivo. Puede que ya no exista o que no haya una aplicación disponible.
+link-not-opened = Este tipo de enlace no se puede abrir aquí.
+resource-shown-runnable = Gupi mostró { $name } en su carpeta porque el archivo puede ejecutar programas.
 
 diff-conflict-label = Conflicto
 diff-read-failed = No se pudieron leer los cambios. Vuelve a intentarlo.

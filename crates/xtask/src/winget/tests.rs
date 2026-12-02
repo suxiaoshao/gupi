@@ -6,6 +6,7 @@ fn release() -> PublishedRelease {
         draft: false,
         prerelease: false,
         published_at: Some("2026-10-01T00:00:00Z".into()),
+        immutable: true,
     }
 }
 
@@ -35,6 +36,10 @@ fn accepts_only_published_stable_tags() {
         },
         PublishedRelease {
             published_at: None,
+            ..release()
+        },
+        PublishedRelease {
+            immutable: false,
             ..release()
         },
     ] {

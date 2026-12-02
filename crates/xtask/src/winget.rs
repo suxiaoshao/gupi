@@ -25,6 +25,14 @@ struct PublishedRelease {
     draft: bool,
     prerelease: bool,
     published_at: Option<String>,
+    // Immutable releases lock assets and tag at publication and carry an attestation.
+    #[serde(default)]
+    immutable: bool,
+}
+
+#[derive(Deserialize)]
+struct LatestRelease {
+    tag_name: String,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +60,8 @@ pub fn run(args: WingetArgs) -> Result<()> {
         &format!("repos/suxiaoshao/gupi/releases/tags/{}", args.tag),
     ])?)?;
     release.verify(&args.tag)?;
+    // WinGet follows the same channel as the in-app updater: GitHub's Latest release.
+    let latest: LatestRelease = decode(&gh(&["api", "repos/suxiaoshao/gupi/releases/latest"])?)?;
 
     // Read-only GitHub access: a preparation run never creates a fork, branch or PR.
     let entries = community_entries()?;
@@ -69,7 +79,11 @@ pub fn run(args: WingetArgs) -> Result<()> {
         "--json",
         "url,files",
     ])?)?;
-    let reason = submission_blocker(&version, &entries, &proposals)?;
+    let reason = if latest.tag_name != args.tag {
+        Some(format!("{} is not the Latest release", args.tag))
+    } else {
+        submission_blocker(&version, &entries, &proposals)?
+    };
 
     let download = tempfile::tempdir()?;
     let name = format!("Gupi_{version}_distribution.tar.gz");
@@ -84,7 +98,17 @@ pub fn run(args: WingetArgs) -> Result<()> {
         "--dir",
         &download.path().to_string_lossy(),
     ])?;
-    let manifests = archived_manifests(&download.path().join(name), &version)?;
+    let archive = download.path().join(name);
+    // The submit job downloads the archive again and checks it the same way.
+    gh(&[
+        "release",
+        "verify-asset",
+        &args.tag,
+        &archive.to_string_lossy(),
+        "--repo",
+        REPOSITORY,
+    ])?;
+    let manifests = archived_manifests(&archive, &version)?;
     // Refuse stale output rather than mixing files from different versions.
     fs::create_dir(&args.output)?;
     for (name, contents) in manifests {
@@ -127,8 +151,11 @@ impl PublishedRelease {
             || self.draft
             || self.prerelease
             || self.published_at.as_deref().is_none_or(str::is_empty)
+            || !self.immutable
         {
-            return Err(XtaskError::msg("WinGet requires a public stable release"));
+            return Err(XtaskError::msg(
+                "WinGet requires a public, stable and immutable release",
+            ));
         }
         Ok(())
     }
@@ -195,7 +222,7 @@ fn archived_manifests(path: &Path, version: &Version) -> Result<BTreeMap<String,
         }
         let mut contents = String::new();
         entry.read_to_string(&mut contents)?;
-        // These two fields belong to our generator; WinGetCreate performs schema validation.
+        // These two fields belong to our generator; winget-pkgs validates the schema on the PR.
         if scalar(&contents, "PackageIdentifier") != Some(PACKAGE)
             || scalar(&contents, "PackageVersion") != Some(version.to_string().as_str())
         {

@@ -129,7 +129,7 @@ References: [GitHub runner labels](https://docs.github.com/en/actions/reference/
    ```
 
 3. Follow **Release packages** in Actions. Tag creation triggers all builds, package checks, distribution-manifest generation and a draft Release automatically. No automatic version increment or tag creation is performed.
-4. Download the packages and verify intended-platform launch. After release-workflow changes, complete the [formal draft checks](#verify-the-first-formal-draft-after-a-workflow-change). Review the release notes and publish the draft when ready, selecting **Set as the latest release** for the stable version users should receive. The draft is created with `--latest=false`; the application reads GitHub's `/releases/latest` endpoint, so merely pushing a tag or leaving a draft does not announce an update. Tag automation intentionally stops at the draft.
+4. Download the packages and verify intended-platform launch. After release-workflow changes, complete the [formal draft checks](#verify-the-first-formal-draft-after-a-workflow-change). Review the release notes and publish the draft when ready, selecting **Set as the latest release** for the stable version users should receive. Publication starts [WinGet preparation](#winget-prepare-and-submit-later-versions), and Latest controls eligibility for submission. The draft is created with `--latest=false`; the application reads GitHub's `/releases/latest` endpoint, so merely pushing a tag or leaving a draft does not announce an update. Tag automation intentionally stops at the draft.
 5. Update download links and installation instructions in both READMEs, verify the public package and appcast URLs, and record any outstanding validation or distribution work in the issue. Keep release-status tracking out of the product documentation.
 
 To retry a failed tag build, rerun failed jobs in Actions or dispatch the existing tag:
@@ -334,7 +334,7 @@ Builds without a public key keep check-for-updates and manual downloads. Develop
 
 ## Homebrew and WinGet
 
-The collection job produces `Gupi_<version>_distribution.tar.gz` as a permanent release asset and a **distribution-manifests** Actions artifact. Both contain reviewable files generated from the actual packages, not placeholder URLs or hashes. Package artifacts expire after 14 days and manifest artifacts after 30 days; channel updates use the release asset so retries do not depend on Actions retention. Collection itself does not submit to external repositories. The v0.1.0 archive was backfilled from its successful build's manifests, with Homebrew formatting corrected; its installers and update feeds were not replaced.
+The collection job produces `Gupi_<version>_distribution.tar.gz` as a permanent release asset and a **distribution-manifests** Actions artifact. Both contain reviewable files generated from the actual packages, not placeholder URLs or hashes. Package artifacts expire after 14 days and manifest artifacts after 30 days; channel updates use the release asset so retries do not depend on Actions retention. Collection itself does not submit to external repositories; WinGet submission is a separate, opt-in workflow that runs after publication. The v0.1.0 archive was backfilled from its successful build's manifests, with Homebrew formatting corrected; its installers and update feeds were not replaced.
 
 - Homebrew: `homebrew/Casks/g/gupi.rb`, with architecture-specific DMG URLs and SHA256. Generated only in `developer-id` mode; development runs omit the Cask so unsigned/unnotarized downloads are not presented as a supported Homebrew installation.
 - WinGet: `winget/manifests/s/suxiaoshao/Gupi/<version>/`, containing version, default English locale and installer manifests. All nine MSI languages are listed. The cross-platform Rust MSI reader extracts ProductCode, UpgradeCode and publisher directly from each installer, checking its version, architecture, scope and language against bundle settings. Hashes are calculated from those same files; there is no separate metadata artifact or Windows inspection script. Machine-wide MSI installation declares `ElevationRequirement: elevationRequired`. The community package ID is `suxiaoshao.Gupi`.
@@ -359,7 +359,9 @@ The workflow uses only the tap repository's `GITHUB_TOKEN`, with `contents: writ
 
 Validate installation, launch, uninstall and data retention when introducing a channel or changing installer behavior. Record the actual architectures and upgrade paths tested. `auto_updates true` advertises the app's own updater; `--greedy` explicitly includes this Cask in Homebrew upgrades. Homebrew upgrade checks and the application's native update handoff are separate validations.
 
-### WinGet: submit a new package version
+### WinGet: manual submission and local validation
+
+Use this procedure for local installation checks and whenever the automatic submission below is disabled or cannot be used.
 
 Start from the permanent manifest archive of a public, stable Release. Compare its hashes and MSI identity with the published installers. Check the community directory and open PRs for the same identifier/version before creating a version branch in a fork. The generator includes `ElevationRequirement: elevationRequired` in the installer manifest and `PrivacyUrl` in the default `en-US` locale manifest. `PrivacyUrl` points to the [English privacy policy](https://github.com/suxiaoshao/gupi/blob/main/PRIVACY.md) on `main`, so the same policy URL works across release tags. Use the schema version declared by the generated manifests (currently 1.28.0).
 
@@ -383,6 +385,31 @@ Open a new PR against [microsoft/winget-pkgs](https://github.com/microsoft/winge
 
 After merge, refresh the public source with `winget source update --name winget`. Use `winget show --id suxiaoshao.Gupi --exact --source winget` to verify that the new version is indexed, then verify installation or upgrade by that ID on the test machine. GitHub merge and public index refresh may happen at different times.
 
-WinGet PR automation is not connected yet. Cross-repository submission cannot use Gupi's repository-scoped `GITHUB_TOKEN` alone. Before enabling it, review the workflow and its credential permissions: release/metadata reads, writes only to the submitting fork, and permission to open the upstream PR. Prefer a narrowly scoped GitHub App where supported; if using the manifest creator's token flow, review its documented token requirements and secure storage. Do not pass a token on the command line or include it in logs. Submission failures must remain independent of the already-published GitHub Release. Windows packages are currently unsigned; Authenticode signing and community acceptance are not implied by manifest validation.
+### WinGet: prepare and submit later versions
+
+[Prepare WinGet update](../.github/workflows/winget.yml) runs when a stable release is published. For a manual run, select a stable tag that includes the workflow, for example `gh workflow run winget.yml --ref v0.1.15`. Add `-f submit=true` to request submission after enabling automation.
+
+| Job | Credential | Runs |
+| --- | --- | --- |
+| `prepare` | read-only `GITHUB_TOKEN` | `xtask winget` at the tag |
+| `submit` | `WINGET_SUBMIT_TOKEN` in the `winget` environment with repository-token permissions set to `{}` | `gh`, `jq`, `tar` and coreutils from the runner |
+
+`xtask winget --tag <tag> --output <new directory>` only reads GitHub. It requires a published, non-prerelease, immutable release and verifies its manifest archive against GitHub's release attestation. The workflow uploads the three extracted manifests as `winget-<version>` for review. The run summary records why it skips submission when the release is not GitHub's Latest, the package still needs an initial manual submission, the community already has this or a newer version, or a matching open or closed PR touches this version's manifest path.
+
+`submit` runs on a tag when `prepare` reports an eligible version, the repository variable `WINGET_AUTOMATION_ENABLED` is `true`, and the run is a release event or a manual run with `submit=true`. It independently downloads the permanent release archive, verifies it against the attestation and proposes its three files unchanged in one commit on `<account>:suxiaoshao.Gupi-<version>`. It checks for the merged manifest path and an open PR from that fork branch before attempting to sync the fork and commit. A rerun can reset a branch left by an interrupted run. Submission failures leave the published release intact. Community validation and moderator feedback happen on the PR.
+
+Configure once:
+
+| Where | Setting |
+| --- | --- |
+| Gupi **Settings → General → Releases** | Enable release immutability. `prepare` refuses a mutable release. |
+| Gupi **Settings → Environments → `winget`** | Deployment branches and tags: selected, tag pattern `v*` only. |
+| `winget` environment secret `WINGET_SUBMIT_TOKEN` | Expiring classic token from the dedicated machine account with `public_repo` and `workflow`. The latter lets the fork sync upstream workflow changes. |
+| Machine account | Enable 2FA, create its fork of microsoft/winget-pkgs and keep the account separate from Gupi and the Homebrew tap. Respond to the Microsoft CLA prompt as this account on its first PR. |
+| Repository variable `WINGET_AUTOMATION_ENABLED` | Leave unset while checking the preparation run. Set to `true` to enable submission. |
+
+Before enabling submission, dispatch a preparation run on a stable immutable release tag and use the [manual validation steps](#winget-manual-submission-and-local-validation) to check the resulting artifact on Windows. If fork synchronization or release attestation is temporarily unavailable, check the job log and rerun from the same tag after resolving the error.
+
+The token can push to every public repository its account owns and open PRs anywhere public. Revoke it at once if it leaks; Gupi's releases are unaffected. Windows packages are currently unsigned; Authenticode signing and community acceptance are not implied by manifest validation.
 
 References: [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook), [custom taps](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap), [WinGet manifest format](https://learn.microsoft.com/en-us/windows/package-manager/package/manifest), and [WinGet authoring and validation](https://github.com/microsoft/winget-pkgs/blob/master/doc/Authoring.md).

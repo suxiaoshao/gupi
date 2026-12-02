@@ -39,11 +39,6 @@ struct Submission {
     id: String,
 }
 
-#[derive(Deserialize)]
-struct SubmissionStatus {
-    status: String,
-}
-
 enum WaitOutcome {
     Accepted,
     Retry(String),
@@ -150,58 +145,82 @@ impl Notarytool<'_> {
 }
 
 fn classify_wait(output: &Output) -> WaitOutcome {
-    let response = plist::from_bytes::<SubmissionStatus>(&output.stdout);
-    if let Ok(response) = &response
-        && matches!(response.status.as_str(), "Invalid" | "Rejected")
-    {
-        return WaitOutcome::Failed(format!("Apple reported {}", response.status));
-    }
-    if output.status.success() {
-        return match response {
-            Ok(response) => match response.status.as_str() {
-                "Accepted" => WaitOutcome::Accepted,
-                "In Progress" => {
-                    WaitOutcome::Retry("Apple is still processing the submission".into())
-                }
-                status => WaitOutcome::Failed(format!("unexpected notarization status: {status}")),
-            },
-            Err(err) => WaitOutcome::Failed(format!("invalid notarytool wait response: {err}")),
-        };
+    let response = plist::from_bytes::<plist::Dictionary>(&output.stdout).ok();
+    let field = |name| response.as_ref()?.get(name)?.as_string();
+    let status = field("status");
+    match status {
+        Some("Accepted") => return WaitOutcome::Accepted,
+        Some(status @ ("Invalid" | "Rejected")) => {
+            return WaitOutcome::Failed(format!("Apple reported {status}"));
+        }
+        _ => {}
     }
 
+    let message = field("message").unwrap_or_default();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let reason = format!("notarytool wait failed: {}", failure_detail(output));
-    if is_transient_wait_error(&stderr) {
-        WaitOutcome::Retry(reason)
+    let plain_stdout = if response.is_none() {
+        String::from_utf8_lossy(&output.stdout)
     } else {
-        WaitOutcome::Failed(reason)
+        "".into()
+    };
+    let diagnostics = [message.trim(), stderr.trim(), plain_stdout.trim()];
+    if let Some(detail) = diagnostics
+        .into_iter()
+        .find(|detail| is_permanent_wait_error(detail))
+    {
+        return WaitOutcome::Failed(format!("notarytool wait failed: {detail}"));
     }
+
+    // A timeout can have a message without a status. Without a final result or a
+    // known permanent problem, let the caller spend the remaining budget on this ID.
+    let reason = if let Some(detail) = diagnostics.into_iter().find(|detail| !detail.is_empty()) {
+        format!("notarytool wait: {detail}")
+    } else if let Some(status) = status {
+        format!("Apple reported {status}")
+    } else {
+        format!(
+            "notarytool wait returned no final status ({})",
+            output.status
+        )
+    };
+    WaitOutcome::Retry(reason)
 }
 
-fn is_transient_wait_error(stderr: &str) -> bool {
-    // An HTTP response takes precedence over a nested network error in its diagnostic.
-    if let Some((_, status)) = stderr.split_once("HTTPError(statusCode: ")
+fn is_permanent_wait_error(detail: &str) -> bool {
+    if let Some((_, status)) = detail.split_once("HTTPError(statusCode: ")
         && let Some(code) = status
             .trim_start_matches("Optional(")
             .get(..3)
             .and_then(|digits| digits.parse::<u16>().ok())
+        && matches!(code, 400 | 401 | 403 | 404 | 405 | 410 | 422)
     {
-        return matches!(code, 408 | 429 | 500 | 502..=504);
-    }
-    // notarytool reports a separate diagnostic when its own --timeout elapses.
-    if stderr.contains("second(s) was reached before processing completed.") {
         return true;
     }
-    let url_error = stderr
+
+    let url_error = detail
         .split_once("Error Domain=NSURLErrorDomain Code=")
         .and_then(|(_, code)| {
             code.split(|ch: char| ch != '-' && !ch.is_ascii_digit())
                 .next()
-        });
-    matches!(
-        url_error,
-        Some("-1001" | "-1003" | "-1004" | "-1005" | "-1006" | "-1009")
-    )
+        })
+        .and_then(|code| code.parse::<i16>().ok());
+    if matches!(url_error, Some(-1206..=-1201 | -1013..=-1012)) {
+        return true;
+    }
+
+    let detail = detail.to_ascii_lowercase();
+    [
+        "authentication failed",
+        "invalid credentials",
+        "credential validation failed",
+        "must provide credentials",
+        "no keychain password item found",
+        "keychain profile not found",
+        "submission does not exist",
+        "does not belong to your team",
+    ]
+    .iter()
+    .any(|message| detail.contains(message))
 }
 
 fn failure_detail(output: &Output) -> String {
@@ -236,17 +255,33 @@ mod tests {
         ] {
             run_notarization([
                 tool_error(error),
-                plist_output(0, "status", "In Progress"),
-                plist_output(0, "status", "Accepted"),
+                plist_output(0, [("status", "In Progress")]),
+                plist_output(0, [("status", "Accepted")]),
             ])
             .unwrap();
         }
     }
 
     #[test]
+    fn continues_on_the_same_id_when_the_wait_has_no_final_status() {
+        for result in [
+            plist_output(1, [("message", WAIT_TIMEOUT_ERROR)]),
+            Output {
+                status: ExitStatus::from_raw(124 << 8),
+                ..tool_error("")
+            },
+            tool_error(WAIT_TIMEOUT_ERROR),
+            plist_output(0, [("status", "Unknown")]),
+            plist_output(0, [("id", ID)]),
+        ] {
+            run_notarization([result, plist_output(0, [("status", "Accepted")])]).unwrap();
+        }
+    }
+
+    #[test]
     fn rejected_submissions_fail_immediately_with_the_log_command() {
         for (code, status) in [(0, "Invalid"), (1, "Rejected")] {
-            let error = run_notarization([plist_output(code, "status", status)])
+            let error = run_notarization([plist_output(code, [("status", status)])])
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(&format!("Apple reported {status}")));
@@ -254,6 +289,13 @@ mod tests {
                 "xcrun notarytool log '{ID}' --keychain-profile 'test profile' --keychain '/tmp/test keychain'"
             )));
         }
+        let error = run_notarization([plist_output(
+            124,
+            [("status", "Invalid"), ("message", WAIT_TIMEOUT_ERROR)],
+        )])
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Apple reported Invalid"));
     }
 
     #[test]
@@ -271,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn authentication_and_unexpected_responses_fail_without_retrying() {
+    fn authentication_and_missing_submissions_fail_without_retrying() {
         for (output, expected) in [
             (
                 tool_error(
@@ -280,16 +322,22 @@ mod tests {
                 "Optional(401)",
             ),
             (
-                tool_error("Error: Keychain profile not found"),
-                "Keychain profile",
+                tool_error("Error: No Keychain password item found for profile: test profile"),
+                "No Keychain password item found",
             ),
             (
-                plist_output(0, "status", "Unknown"),
-                "unexpected notarization status",
+                plist_output(1, [("message", "Authentication failed.")]),
+                "Authentication failed",
             ),
             (
-                plist_output(0, "id", ID),
-                "invalid notarytool wait response",
+                plist_output(
+                    1,
+                    [(
+                        "message",
+                        "Submission does not exist or does not belong to your team.",
+                    )],
+                ),
+                "Submission does not exist",
             ),
         ] {
             let error = run_notarization([output]).unwrap_err().to_string();
@@ -304,7 +352,7 @@ mod tests {
         let archive = directory.path().join("upload/Gupi.zip");
         let app = directory.path().join("Gupi.app");
         let record = directory.path().join(".Gupi.app.notary-submission-id");
-        let mut responses = std::iter::once(plist_output(0, "id", ID)).chain(waits);
+        let mut responses = std::iter::once(plist_output(0, [("id", ID)])).chain(waits);
         let mut commands = 0;
         let mut delays = Vec::new();
         let notarytool = Notarytool {
@@ -352,13 +400,9 @@ mod tests {
         result
     }
 
-    fn plist_output(code: i32, key: &str, value: &str) -> Output {
+    fn plist_output<const N: usize>(code: i32, fields: [(&str, &str); N]) -> Output {
         let mut stdout = Vec::new();
-        plist::to_writer_xml(
-            &mut stdout,
-            &std::collections::BTreeMap::from([(key, value)]),
-        )
-        .unwrap();
+        plist::to_writer_xml(&mut stdout, &std::collections::BTreeMap::from(fields)).unwrap();
         Output {
             status: ExitStatus::from_raw(code << 8),
             stdout,

@@ -73,7 +73,7 @@ The v0.1.0 macOS arm64 and Intel packages passed Developer ID signing, Apple not
 
 ### Diagnose a notarization failure
 
-After uploading the app ZIP or DMG, xtask logs the submission ID and records it in a hidden file beside the signed app or DMG, such as `.Gupi.app.notary-submission-id`. Each submission gets up to three 10-minute status waits. If Apple is still processing the submission, a wait times out, or the status request encounters a transient network or service error, xtask waits 15 seconds and tries the same ID again. `Invalid`, `Rejected` and non-transient errors fail immediately.
+After uploading the app ZIP or DMG, xtask logs the submission ID and records it in a hidden file beside the signed app or DMG, such as `.Gupi.app.notary-submission-id`. Each submission gets up to three 10-minute status waits. When a status query ends without a final result, including on a timeout or transient network error, xtask waits 15 seconds and tries the same ID again. `Invalid`, `Rejected` and known permanent errors such as invalid credentials or an unknown submission fail immediately.
 
 If signing fails after upload, check the recorded ID and the `notarytool log` command printed in the job log. Apple may still be processing a submission when the wait budget runs out. Use a keychain profile for the same Apple team to inspect the status and retrieve the log once processing finishes:
 

@@ -129,8 +129,16 @@ References: [GitHub runner labels](https://docs.github.com/en/actions/reference/
    ```
 
 3. Follow **Release packages** in Actions. Tag creation triggers all builds, package checks, distribution-manifest generation and a draft Release automatically. No automatic version increment or tag creation is performed.
-4. Download the packages and verify intended-platform launch. After release-workflow changes, complete the [formal draft checks](#verify-the-first-formal-draft-after-a-workflow-change). Review the release notes and publish the draft when ready, selecting **Set as the latest release** for the stable version users should receive. Publication starts [WinGet preparation](#winget-prepare-and-submit-later-versions), and Latest controls eligibility for submission. The draft is created with `--latest=false`; the application reads GitHub's `/releases/latest` endpoint, so merely pushing a tag or leaving a draft does not announce an update. Tag automation intentionally stops at the draft.
-5. Update download links and installation instructions in both READMEs, verify the public package and appcast URLs, and record any outstanding validation or distribution work in the issue. Keep release-status tracking out of the product documentation.
+4. Download the packages and verify intended-platform launch. After release-workflow changes, complete the [formal draft checks](#verify-the-first-formal-draft-after-a-workflow-change).
+5. Before publishing as Latest, use the maintainer's locally authenticated `gh` with the `workflow` scope to sync the WinGet fork. With upstream as the comparison head, `ahead_by=0` means upstream has no commits missing from the fork. The submission token is deliberately limited to `public_repo`, so the workflow cannot sync a fork or create a version branch when that write would introduce upstream workflow-file changes.
+
+   ```sh
+   gh api -X POST repos/suxiaoshao/winget-pkgs/merge-upstream -f branch=master
+   gh api repos/suxiaoshao/winget-pkgs/compare/master...microsoft:master --jq .ahead_by
+   ```
+
+6. Review the release notes and publish the draft when ready, selecting **Set as the latest release** for the stable version users should receive. Publication starts [WinGet preparation](#winget-prepare-and-submit-later-versions), and Latest controls eligibility for submission. The draft is created with `--latest=false`; the application reads GitHub's `/releases/latest` endpoint, so merely pushing a tag or leaving a draft does not announce an update. Tag automation intentionally stops at the draft.
+7. Update download links and installation instructions in both READMEs, verify the public package and appcast URLs, and record any outstanding validation or distribution work in the issue. Keep release-status tracking out of the product documentation.
 
 To retry a failed tag build, rerun failed jobs in Actions or dispatch the existing tag:
 
@@ -407,7 +415,7 @@ The maintainer configures these GitHub settings before enabling submission.
 | `winget` environment secret `WINGET_SUBMIT_TOKEN` | Expiring classic personal access token for `suxiaoshao` with only `public_repo`. |
 | Repository variable `WINGET_AUTOMATION_ENABLED` | Submission is off by default. Leave it unset while checking the preparation run, then set it to `true` to enable submission. |
 
-Before enabling submission, dispatch a preparation run on a stable immutable release tag and use the [manual validation steps](#winget-manual-submission-and-local-validation) to check the resulting artifact on Windows. Fork sync can fail when upstream has changed workflow files because the token omits the `workflow` scope. The job continues from upstream's commit. If GitHub rejects the branch write, use **Sync fork** on `suxiaoshao/winget-pkgs` and rerun from the same tag.
+Before enabling submission, dispatch a preparation run on a stable immutable release tag and use the [manual validation steps](#winget-manual-submission-and-local-validation) to check the resulting artifact on Windows. If GitHub rejects the version branch write after upstream has advanced, sync the fork with the maintainer's local `gh` as described in the [release steps](#create-a-versioned-release), then dispatch submission from the same tag.
 
 The tag-only environment controls which runs can access the secret, and the submit script sends its writes to the verified fork and the upstream WinGet PR. A leaked `public_repo` token carries the maintainer's permissions on public repositories, subject to their rules. Reuse outside this workflow could therefore affect other public repositories the maintainer can write to, including Gupi and the Homebrew tap. Revoke the token if it leaks and review activity in those repositories. Windows packages are currently unsigned; Authenticode signing and community acceptance are not implied by manifest validation.
 

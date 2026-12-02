@@ -21,7 +21,7 @@
 
 ## 安装
 
-macOS 可以通过 Homebrew 安装，也可以从 [GitHub Releases](https://github.com/suxiaoshao/gupi/releases/latest) 下载预编译安装包。WinGet 待社区收录，进入公共源前请使用 Windows MSI。
+macOS 可以通过 Homebrew 安装，Windows 可以通过 WinGet 安装。也可以从 [GitHub Releases](https://github.com/suxiaoshao/gupi/releases/latest) 下载预编译安装包。
 
 ### 准备 Pi
 
@@ -52,6 +52,14 @@ brew uninstall --cask suxiaoshao/tap/gupi
 ```
 
 Gupi 带有内置更新功能，`--greedy` 会将它的 Cask 纳入 Homebrew 升级。卸载会保留 Gupi 偏好和 Pi 数据。
+
+### WinGet（Windows）
+
+```powershell
+winget install suxiaoshao.Gupi
+```
+
+WinGet 会从社区源安装 Windows x64 MSI。Pi 仍需单独安装配置。
 
 ### 下载 Gupi
 
@@ -363,7 +371,7 @@ macOS 系统通知需要应用 bundle 和系统授权，专注模式可能影响
 
 macOS 发现新版后，可选择**下载并安装…**，并在更新窗口中继续。可通过**查看更新进度…**重新打开该窗口。安装前，Gupi 会保存草稿、关闭 Pi 连接，并重新启动新版。下载由你主动开始。跳过某个版本后，不再自动提醒该版本，仍可手动检查并安装。
 
-Windows 0.1.10 修复了安装路径含空格（包括默认 `C:\Program Files\Gupi`）时，应用内 MSI 更新报错 1639 的问题。旧客户端仍会运行旧版更新助手：请先退出 Gupi，使用与已安装语言一致的 MSI 手动安装一次 0.1.10 或更高版本，以取得修复；后续更新使用修正后的助手。WinGet 分发仍待社区收录。
+Windows 0.1.10 修复了安装路径含空格（包括默认 `C:\Program Files\Gupi`）时，应用内 MSI 更新报错 1639 的问题。旧客户端仍会运行旧版更新助手：请先退出 Gupi，使用与已安装语言一致的 MSI 手动安装一次 0.1.10 或更高版本，以取得修复；后续更新使用修正后的助手。
 
 保存设置时，**下载并安装…**暂不可用。更新窗口打开期间暂停设置修改，窗口关闭且进行中的保存完成后恢复。
 

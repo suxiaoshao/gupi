@@ -12915,6 +12915,7 @@ dependencies = [
  "gupi-appcast",
  "image",
  "libc",
+ "mach2",
  "md5",
  "msi",
  "plist",

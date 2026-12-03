@@ -40,6 +40,7 @@ md5 = "0.8.1"
 # App icon for bundle/macos_app.rs; the same encoder tauri-bundler 2.10 used.
 [target.'cfg(target_os = "macos")'.dependencies]
 icns = { package = "tauri-icns", version = "0.1.0" }
+mach2 = "0.6.0"
 
 [dev-dependencies]
 ar = "0.9.0"

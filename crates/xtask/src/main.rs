@@ -5,6 +5,7 @@ mod context;
 mod error;
 mod gallery;
 mod manifest;
+mod performance;
 mod release;
 mod updater;
 mod winget;
@@ -27,6 +28,7 @@ fn main() {
     let result = match cli.command {
         cli::Commands::Bundle(args) => bundle::run(args),
         cli::Commands::Gallery { command } => gallery::run(command),
+        cli::Commands::Performance { command } => performance::run(command),
         cli::Commands::Release { command } => release::run(command),
         cli::Commands::Updater { command } => updater::run(command),
         cli::Commands::Winget(args) => winget::run(args),

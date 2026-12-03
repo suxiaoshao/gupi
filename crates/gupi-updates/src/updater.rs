@@ -13,14 +13,17 @@ pub enum Event {
     #[cfg(target_os = "macos")]
     Ready,
     Finished,
+    #[cfg(target_os = "windows")]
     Failed,
+    #[cfg(target_os = "macos")]
+    SparkleFailed(Option<SparkleFailure>),
     Skipped,
     #[cfg(target_os = "windows")]
     Installer(tempfile::TempDir),
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::Driver;
+pub use macos::{Driver, SparkleFailure, SparkleStage};
 #[cfg(target_os = "windows")]
 pub use windows::Driver;
 

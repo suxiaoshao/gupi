@@ -683,6 +683,9 @@ updates-error-response = 無法讀取版本資訊，請稍後重試。
 updates-install = 下載並安裝…
 updates-native-progress = 請在更新視窗中完成更新。
 updates-install-failed = 無法完成更新。請重試，或重新開啟 Gupi 並查看日誌。
+updates-installing = 正在更新至 Gupi { $version }
+updates-install-failed-title = 無法安裝 Gupi { $version }
+updates-install-failed-help = 目前版本仍可繼續使用。可以重試，或在日誌中查看原因。
 updates-restart-help = 安裝時會儲存草稿、關閉 Pi 連線並重新啟動 Gupi。
 updates-show-progress = 查看更新進度…
 

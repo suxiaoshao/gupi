@@ -84,8 +84,28 @@ fn handle(event: Event, cx: &mut App) {
             // Sparkle resumes its installer and terminates/relaunches the app.
             cx.global::<Updater>().driver.as_ref().unwrap().resume();
         }),
+        #[cfg(target_os = "macos")]
+        Event::SparkleFailed(failure) => {
+            let owner = updates::get(cx);
+            if let Some(failure) = failure {
+                tracing::warn!(
+                    stage = failure.stage().as_str(),
+                    host = failure.host(),
+                    errors = %failure,
+                    "Sparkle update failed"
+                );
+                owner.update(cx, |owner, cx| owner.sparkle_failed(&failure, cx));
+            } else {
+                tracing::warn!("Sparkle update failed without an error diagnostic");
+                owner.update(cx, |owner, cx| owner.finish_install(true, cx));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Event::Finished => {
+            updates::get(cx).update(cx, |owner, cx| owner.finish_install(false, cx));
+        }
+        #[cfg(target_os = "windows")]
         Event::Finished | Event::Failed => {
-            #[cfg(target_os = "windows")]
             if cx.global::<Updater>().prepare.is_some() {
                 return;
             }

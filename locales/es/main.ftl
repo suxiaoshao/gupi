@@ -682,6 +682,9 @@ updates-error-response = No se pudo leer la información de la versión. Intént
 updates-install = Descargar e instalar…
 updates-native-progress = Completa la actualización en su ventana.
 updates-install-failed = No se pudo completar la actualización. Inténtalo de nuevo o vuelve a abrir Gupi y consulta los registros.
+updates-installing = Actualizando a Gupi { $version }
+updates-install-failed-title = No se pudo instalar Gupi { $version }
+updates-install-failed-help = Puedes seguir usando esta versión. Inténtalo de nuevo o consulta los registros para ver la causa.
 updates-restart-help = La instalación guardará los borradores, cerrará las conexiones con Pi y reiniciará Gupi.
 updates-show-progress = Ver el progreso de la actualización…
 

@@ -12925,6 +12925,7 @@ dependencies = [
  "sysinfo 0.40.5",
  "tar",
  "tauri-bundler",
+ "tauri-icns",
  "tauri-utils",
  "tempfile",
  "thiserror 2.0.21",

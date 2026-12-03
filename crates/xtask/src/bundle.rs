@@ -3,13 +3,16 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub mod common;
+#[cfg(any(not(target_os = "macos"), test))]
+mod common;
 #[cfg(any(target_os = "linux", test))]
 mod deb;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod macos_app;
 pub mod settings;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod stage;
@@ -23,7 +26,7 @@ use crate::cmd::run_cmd;
 use crate::context::workspace_root;
 use crate::error::{Result, XtaskError};
 use crate::manifest::get_main_binary_name;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
 use tauri_bundler::{BundleBinary, PackageType, SettingsBuilder};
 use tracing::info;
 
@@ -48,18 +51,21 @@ pub fn run(args: BundleArgs) -> Result<()> {
     }
     let manifest_path = project_dir.join("Cargo.toml");
     let main_bin_name = get_main_binary_name(&manifest_path)?;
-    let (package_settings, mut bundle_settings, localizations) =
+    let (package_settings, bundle_settings, localizations) =
         settings::read_bundle_settings(&manifest_path)?;
-    let bundle_icons = common::prepare_bundle_icons(&project_dir)?;
-    bundle_icons.apply_to_bundle_settings(&mut bundle_settings);
+    #[cfg(not(target_os = "macos"))]
+    let (mut bundle_settings, _bundle_icons) = {
+        let icons = common::prepare_bundle_icons(&project_dir)?;
+        let mut bundle_settings = bundle_settings;
+        icons.apply_to_bundle_settings(&mut bundle_settings);
+        (bundle_settings, icons)
+    };
     #[cfg(target_os = "macos")]
     let product_name = package_settings.product_name.clone();
     #[cfg(target_os = "macos")]
     let version = package_settings.version.clone();
     let updater_key = crate::updater::public_key()?;
 
-    #[cfg(target_os = "macos")]
-    macos::prepare_bundle_settings(&mut bundle_settings, &localizations)?;
     #[cfg(not(target_os = "macos"))]
     let _ = localizations;
 
@@ -156,19 +162,54 @@ pub fn run(args: BundleArgs) -> Result<()> {
         info!(artifact = %destination.display());
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let icon_source = project_dir.join("build-assets/icon/app-icon.png");
+        let minimum_system_version = env::var("MACOSX_DEPLOYMENT_TARGET")
+            .unwrap_or_else(|_| gupi_appcast::MACOS_MINIMUM_VERSION.to_owned());
+        let app_path = macos_app::bundle_app(
+            &package_settings,
+            &bundle_settings,
+            &localizations,
+            &out_dir.join(&main_bin_name),
+            &icon_source,
+            &minimum_system_version,
+            &out_dir.join("bundle/macos"),
+        )?;
+        if args.macos_signing == MacosSigning::DeveloperId
+            && let Some(key) = updater_key
+        {
+            macos::embed_updater(&project_dir, &app_path, target, &key)?;
+        }
+        macos::inject_liquid_glass_icon(&project_dir, &app_path, &icon_source)?;
+        if args.phase == BundlePhase::Stage {
+            let staged = stage::stage_archive(&project_dir, target);
+            stage::write_stage(&app_path, &staged)?;
+            info!(stage = %staged.display(), "unsigned app staged for the signing job");
+            return Ok(());
+        }
+        finish_macos(
+            &app_path,
+            &dist_dir,
+            target,
+            &product_name,
+            &version,
+            &project_dir,
+            &args,
+        )?;
+    }
+
+    #[cfg(target_os = "windows")]
     {
         let mut settings_builder = SettingsBuilder::new()
             .project_out_directory(&out_dir)
             .target(target.to_owned())
-            .package_types(default_package_types())
+            .package_types(vec![PackageType::WindowsMsi])
             .package_settings(package_settings)
             .bundle_settings(bundle_settings)
             .binaries(vec![BundleBinary::new(main_bin_name, true)])
             // Gupi does not embed Tauri's bundle-type marker.
-            .binary_patching(false)
-            // All macOS mutations must precede our final signature and notarization.
-            .no_sign(cfg!(target_os = "macos"));
+            .binary_patching(false);
 
         if let Some(local_tools_dir) = env::var_os("TAURI_BUNDLER_TOOLS_DIR") {
             settings_builder = settings_builder.local_tools_directory(local_tools_dir);
@@ -178,58 +219,25 @@ pub fn run(args: BundleArgs) -> Result<()> {
             .map_err(|err| XtaskError::msg(format!("failed to build bundle settings: {err}")))?;
         let bundles = tauri_bundler::bundle_project(&settings)
             .map_err(|err| XtaskError::msg(format!("failed to bundle Gupi: {err}")))?;
-
-        #[cfg(target_os = "macos")]
-        {
-            let app_path = macos::find_app_bundle(&out_dir.join("bundle"), &product_name)?
-                .ok_or_else(|| XtaskError::msg("bundler did not produce a macOS .app"))?;
-            if args.macos_signing == MacosSigning::DeveloperId
-                && let Some(key) = updater_key
-            {
-                macos::embed_updater(&project_dir, &app_path, target, &key)?;
-            }
-            macos::inject_liquid_glass_icon(&project_dir, &app_path, &bundle_icons)?;
-            let _ = bundles;
-            if args.phase == BundlePhase::Stage {
-                let staged = stage::stage_archive(&project_dir, target);
-                stage::write_stage(&app_path, &staged)?;
-                info!(stage = %staged.display(), "unsigned app staged for the signing job");
-                return Ok(());
-            }
-            finish_macos(
-                &app_path,
-                &dist_dir,
-                target,
-                &product_name,
-                &version,
-                &project_dir,
-                &args,
-            )?;
+        let artifacts: Vec<PathBuf> = bundles
+            .into_iter()
+            .flat_map(|bundle| bundle.bundle_paths)
+            .filter(|path| path.is_file())
+            .collect();
+        if artifacts.is_empty() {
+            return Err(XtaskError::msg("bundler did not produce an installer"));
         }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            let artifacts: Vec<PathBuf> = bundles
-                .into_iter()
-                .flat_map(|bundle| bundle.bundle_paths)
-                .filter(|path| path.is_file())
-                .collect();
-            if artifacts.is_empty() {
-                return Err(XtaskError::msg("bundler did not produce an installer"));
-            }
-            reset_directory(&dist_dir)?;
-            for artifact in &artifacts {
-                let filename = artifact
-                    .file_name()
-                    .ok_or_else(|| XtaskError::msg("installer has no filename"))?;
-                let destination = dist_dir.join(filename);
-                fs::copy(artifact, &destination)?;
-                info!(artifact = %destination.display());
-            }
-            #[cfg(target_os = "windows")]
-            if args.install {
-                windows::install_windows_artifact(&artifacts)?;
-            }
+        reset_directory(&dist_dir)?;
+        for artifact in &artifacts {
+            let filename = artifact
+                .file_name()
+                .ok_or_else(|| XtaskError::msg("installer has no filename"))?;
+            let destination = dist_dir.join(filename);
+            fs::copy(artifact, &destination)?;
+            info!(artifact = %destination.display());
+        }
+        if args.install {
+            windows::install_windows_artifact(&artifacts)?;
         }
     }
 
@@ -389,16 +397,6 @@ pub(crate) fn preferred_windows_artifact(artifacts: &[PathBuf]) -> Option<&PathB
                 .find(|path| path.extension() == Some(OsStr::new("msi")))
         })
         .or_else(|| artifacts.first())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn default_package_types() -> Vec<PackageType> {
-    #[cfg(target_os = "macos")]
-    return vec![PackageType::MacOsBundle];
-    #[cfg(target_os = "windows")]
-    return vec![PackageType::WindowsMsi];
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    vec![]
 }
 
 #[cfg(test)]

@@ -46,5 +46,7 @@ skill 若实际导致暂停或额外确认，链接并引用具体条款，说�
 - 使用用户要求的验证环境，不擅自改为模拟或隔离环境；测试结论与实际验证范围一致。
 - 提交和集成遵循实际 hooks 与 `.github/workflows/ci.yml`；Issue、PR 使用 `.github/` 模板。汇报实际结果和影响交付的限制。
 - macOS / Linux 本地开发依赖集中维护在 `flake.nix` / `flake.lock`，Rust 版本由 `rust-toolchain.toml` 声明。CI 与发行工作流使用原生 Rustup + Xcode / 系统库。发行包必须在 Nix 外构建，并使用独立 target 目录避免混用缓存；打包入口为 `cargo run -p xtask --locked -- bundle`，具体流程见发行指南。
+- 在主检出目录切分支工作。本地 cargo 检查经 MBX 复用共享缓存，发行打包用发行指南的 `target/native`，任务的日志、截图等记录放在 `build/<任务名>/`，统一沿用仓库的 `target`、`build/` 和 Nix 开发环境；不在 /tmp 建检出或构建目录，不按任务另建 target。需要 git worktree 时先征得用户同意，并复用上述目录；任务合并后删除 worktree 和 `build/<任务名>/`。
+- 开发与测试工具（gallery、xtask 测试入口）保持简单：保留保护用户数据的隔离，不为它们建立系统级的严格校验。
 
 文件查找用 `fd`，内容搜索用 `rg`，模糊筛选用 `fzf --filter`；按任务选择非交互和结构化输出。

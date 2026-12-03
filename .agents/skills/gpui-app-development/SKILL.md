@@ -44,6 +44,14 @@ Applications import `gpui_kit` and `gpui_kit::component`; shared crate aliases
 follow the root manifest. Official skills may describe newer APIs: verify the
 locked dependency source before using them.
 
+- When GPUI Kit lacks a capability or has a defect, first file an upstream issue
+  or contribute the implementation. Build it in Gupi only when upstream declines
+  or the user decides not to wait. Do not add temporary app workarounds that
+  hide a Kit defect.
+- Load persisted preferences before the first render; show a loading state when
+  they are not ready instead of rendering defaults and replacing them later.
+  Keep one source of truth for each piece of state.
+
 - Shared `app-theme` owns editor and Markdown syntax colors. Do not force reparsing
   or create another app-specific syntax palette just to update colors.
 - For gradient-capable surfaces use `Theme.tokens.<role>.background`; use semantic

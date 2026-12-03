@@ -30,6 +30,9 @@ Git revision; inspect the locked source before changing integration.
 
 Applications enter through `gpui_kit::application()` and `gpui_kit::init(cx)`. Dependency paths and versions follow the root manifest.
 
+Write long-lived development tooling in Rust under `xtask`. Write Pi extensions
+and fixtures in TypeScript. This project does not use Python.
+
 Use the relevant focused skill:
 
 - `gpui-kit`: framework APIs, components, state ownership and coding guides.

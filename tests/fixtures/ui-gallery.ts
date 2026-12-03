@@ -1,4 +1,13 @@
 // Loaded explicitly by the isolated gallery launcher, never installed globally.
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+type Answers = {
+  selected?: string;
+  confirmed?: boolean;
+  input?: string;
+  edited?: string;
+};
+
 const scenes = {
   select: "单选 · 三个选项",
   "select-long": "单选 · 长文本与 24 个选项",
@@ -20,10 +29,10 @@ const scenes = {
 };
 const prefill = "# 测试草稿\n\n这是一段可编辑的中文。请尝试选中、换行和输入法组词。\n\n```rust\nfn main() {\n    println!(\"Hello, Gupi!\");\n}\n```\n\n最后一段：提交后检查下方收到的文本。";
 
-export default function (pi) {
+export default function (pi: ExtensionAPI) {
   let revision = 0;
-  const timers = new Set();
-  const result = (ctx, scene, value) => {
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const result = (ctx: ExtensionContext, scene: string, value: unknown) => {
     const text = JSON.stringify({ scene, value: value ?? null }, null, 2);
     ctx.ui.setWidget("gupi-gallery-result", ["最近一次交互结果", ...text.split("\n")], {
       placement: "belowEditor",
@@ -72,7 +81,7 @@ export default function (pi) {
           result(ctx, scene, await ctx.ui.editor("编辑测试草稿", prefill));
           break;
         case "sequence": {
-          const values = {};
+          const values: Answers = {};
           values.selected = await ctx.ui.select("1/4 · 选择语言", ["中文", "English", "日本語"]);
           if (values.selected === undefined) { result(ctx, scene, values); break; }
           values.confirmed = await ctx.ui.confirm("2/4 · 确认选择", `已选择 ${values.selected}，继续填写？`);
@@ -84,7 +93,7 @@ export default function (pi) {
           break;
         }
         case "notify":
-          for (const type of ["info", "warning", "error"]) ctx.ui.notify(`${type}：这是一条演示通知，不代表实际故障。`, type);
+          for (const type of ["info", "warning", "error"] as const) ctx.ui.notify(`${type}：这是一条演示通知，不代表实际故障。`, type);
           break;
         case "custom-message": {
           const message = {
@@ -96,7 +105,7 @@ export default function (pi) {
               { type: "text", text: "图片之后的文字。可以复制整条消息并点击预览图片。" },
             ],
             details: { scene: "custom-message", privateMetadata: true },
-          };
+          } satisfies Parameters<ExtensionAPI["sendMessage"]>[0];
           pi.sendMessage(message, { triggerTurn: false });
           pi.sendMessage({ customType: "gallery-hidden", display: false, content: "此条只留在原始历史，不应出现在正文中。" }, { triggerTurn: false });
           pi.sendMessage(message, { triggerTurn: false });
@@ -130,7 +139,7 @@ export default function (pi) {
           ctx.ui.setEditorText("这是插件回填的普通草稿，可以继续编辑；不是模型消息。");
           break;
         case "timeout": {
-          const values = {};
+          const values: Answers = {};
           values.selected = await ctx.ui.select("1/3 · 8 秒后自动结束", ["也可以提前选择"], { timeout: 8000 });
           values.confirmed = await ctx.ui.confirm("2/3 · 8 秒后自动结束", "不操作即可观察超时", { timeout: 8000 });
           values.input = await ctx.ui.input("3/3 · 8 秒后自动结束", "可以提前输入或取消", { timeout: 8000 });

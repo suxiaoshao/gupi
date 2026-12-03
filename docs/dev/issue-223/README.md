@@ -32,32 +32,9 @@ Gupi 已迁入独立仓库，根包和打包器只处理一个产品。当前命
 
 macOS 非默认主题优先加载 Assets.car 中具名图标；未打包的开发运行使用同源 Icon Composer 导出的 PNG。经典主题恢复 bundle 默认。Windows/Linux 目前只更新应用内标记，不声称改变系统任务栏或启动器图标。设置说明已明确范围。
 
-`script/generate-icon-themes.py` 从官方 SVG 路径与配色定义生成变体、各 `.icon` 源目录和应用运行所需的 PNG；源目录/运行资源提交，编译的 Assets.car、icns/iconset 等仍在打包阶段生成。xtask 读取 `build-assets/icon/default-icon` 选择默认图标并一次编译所有 `.icon`。
+在 macOS 上运行 `cargo xtask icons`，从官方 SVG 路径与配色定义生成各 `.icon` 源目录和 SVG，并用 Xcode Icon Composer 的 `ictool` 导出运行时 PNG。源文件和 PNG 随仓库提交，Assets.car 和 icns/iconset 在打包阶段生成。xtask 读取 `build-assets/icon/default-icon` 选择默认图标并一次编译所有 `.icon`。
 
 经典保留原有系统明暗外观；其余六款使用 Default / Dark 相同的有色基底（淡蓝紫、蓝灰、淡紫或明紫）。Pi 渐变遵循官方三色的空间关系，采用上方珊瑚、左下蓝、右下金的三向融合；乌克兰渐变在蓝黄两端之间加入亮青过渡，减少暗淡的橄榄色中段。乌克兰两款背景使用明紫 `#A67AD8`，Default / Dark 导出预览均已检查；此次仅更换背景，蓝黄 SVG 标记及其渐变保持原样。具体颜色与生成方法见[图标资源说明](../../../build-assets/icon/README.md)。
-
-### 独立图标程序
-
-[构建脚本](icon-probe/build.py) 与 [AppKit 程序](icon-probe/main.swift) 仅用于开发验证，不加入 Gupi 的运行路径，不读写其用户配置，不连接 Pi，也不修改 Finder 或已安装应用。
-
-构建时在独立临时目录生成：
-
-- `Classic.icon`：复用当前 `Gupi.icon` 的浅色/深色配置。
-- `Color.icon`：复用同一结构，使用官网三色 SVG，并去掉会覆盖三色的统一前景填充。
-- 两份资源由 `actool` 一起编译为 `Assets.car`；默认使用 Classic，保留编译器输出的图标 plist 字段与 `.icns`。
-- `ictool` 从 Color.icon 导出 PNG，用于比较位图与编译资源的动态切换。
-
-程序提供恢复默认、切换 PNG、切换编译资源三项操作，以及独立的模板 Tray。切换 PNG 会请求测试数字 1，恢复默认会清除数字；Dock 数字仍受系统 Badge 授权影响，不把数字出现作为图标验证的前提。
-
-复现命令（从仓库根目录执行，需要 Xcode 的 actool、Swift、Icon Composer/ictool）：
-
-```sh
-python3 docs/dev/issue-223/icon-probe/build.py
-# 使用输出的确切路径打开 Gupi Icon Probe.app。
-# 验证结束退出该程序，临时目录中的产物可删除。
-```
-
-脚本不下载资源，不安装应用。生成的 `.icon`、`.car`、`.icns`、PNG 和 app bundle 不提交 Git；可从同一脚本重建。经典主源继续归属 `build-assets/icon/Gupi.icon`。
 
 ## 命令搜索环境
 
@@ -195,7 +172,7 @@ macOS 的明确语言选择在创建 GPUI 应用之前写入进程的 volatile `
 
 ### 2026-09-25 本机验收
 
-使用当前 release 包的独立副本、独立配置/数据/日志/Pi 目录及 Pi 0.87.1，本地 faux provider 复用 `script/gupi-runtime-gallery` 与 `tests/fixtures/runtime-gallery.mjs`。不读取真实会话、不请求外部模型、不改变用户设置。应用副本、测试进程和测试工作区在记录结果后清理。
+使用当前 release 包的独立副本、独立配置/数据/日志/Pi 目录及 Pi 0.87.1，本地 faux provider 复用 `script/gupi-runtime-gallery` 与 `tests/fixtures/runtime-gallery.ts`。不读取真实会话、不请求外部模型、不改变用户设置。应用副本、测试进程和测试工作区在记录结果后清理。
 
 - 长会话：生成并由 Pi 读取 1000 组 user/assistant 消息（2000 条、约 2.07 MiB），包含段落、代码和表格。打包应用加载到第 1000 轮，连续向前滚动到第 987 轮、跳回末尾及折叠/展开侧栏成功；观察范围内没有空白内容或崩溃。没有逐条遍历全部消息，也没有测量帧率。
 - 并发：从界面依次发送三个普通会话，再发送一个临时会话，四个任务使用各自的 Pi 实例并重叠运行。A/B/C 的每份 session 均有 34 条 entry（2 user、14 assistant、13 toolResult 等，包含预置的一轮），本次运行各产生 13 条 assistant 和 13 条工具结果；最终 stopReason 为 stop，无 error/aborted，报告为“全部完成”。临时窗口运行中关闭，重新创建窗口后原会话及完整最终回答仍在，运行状态已结束，界面显示 3m 5s；临时会话按既定行为不写会话 JSONL。

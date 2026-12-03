@@ -32,6 +32,8 @@ pub enum Commands {
     },
     /// Build and package Gupi for the current operating system.
     Bundle(BundleArgs),
+    /// Regenerate icon theme SVGs, Icon Composer sources and runtime PNGs (macOS only).
+    Icons,
     /// Prepare a release tag or collect its packages and distribution manifests.
     Release {
         #[command(subcommand)]

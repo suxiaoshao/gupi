@@ -58,7 +58,7 @@ fn ui(args: UiArgs) -> Result<()> {
             server.endpoint()
         );
     }
-    let wrapper = wrapper(&root, "pi-gallery", &pi, &repo, "ui-gallery.mjs", &[])?;
+    let wrapper = wrapper(&root, "pi-gallery", &pi, &repo, "ui-gallery.ts", &[])?;
     config(&root, &wrapper, true)?;
     fs::write(
         root.join("environment.json"),
@@ -131,7 +131,7 @@ pub(super) fn runtime(
         "pi-runtime",
         &pi,
         &repo,
-        "runtime-gallery.mjs",
+        "runtime-gallery.ts",
         &[
             "--provider",
             "gupi-runtime",

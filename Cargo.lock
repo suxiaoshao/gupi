@@ -11135,6 +11135,7 @@ dependencies = [
  "md5",
  "msi",
  "plist",
+ "roxmltree 0.21.2",
  "semver",
  "serde",
  "serde_json",

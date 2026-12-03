@@ -24,7 +24,7 @@ rsvg-convert -w 36 -h 36 assets/brand/tray-template.svg -o assets/brand/tray-tem
 
 ## 主题资源
 
-运行 `python3 script/generate-icon-themes.py` 重新生成七种主题（需要 Xcode Icon Composer 的 ictool）。官方 SVG 是几何来源，脚本只更换配色；经典 `Gupi.icon` 为材质/外观模板。生成的各 `.icon/icon.json`、SVG 图层和运行时 PNG 需要同步提交；Assets.car 与 icns/iconset 由 xtask 在临时目录派生，不提交。`default-icon` 明确指定 Gupi，xtask 会一次编译目录下全部主题。
+在 macOS 的仓库根目录运行 `cargo xtask icons`，使用 Xcode Icon Composer 的 `ictool` 重新生成七种主题。官方 SVG 提供图形路径，经典 `Gupi.icon` 提供材质和外观模板。生成的 `.icon/icon.json`、SVG 图层和运行时 PNG 需要同步提交。打包时，xtask 按 `default-icon` 选用 Gupi 作为默认图标，将所有主题编译进 Assets.car，并派生 icns/iconset。
 
 彩虹主题的十格按行使用红橙黄、绿蓝、紫红橙、绿蓝，复用红、橙、黄、绿、蓝、紫六种纯色；不提供彩虹渐变。彩虹与乌克兰主题均用官方路径裁切外轮廓。彩虹按方格赋色；乌克兰主题继续使用上下蓝黄双色。
 

@@ -1,10 +1,10 @@
 # Release packaging
 
-xtask writes the macOS app bundle and the Linux x64 Debian package directly, exports the macOS ZIP and DMG, and uses Tauri Bundler 2.10 for nine localized Windows x64 MSI installers. The root `Cargo.toml` owns the product version and bundle metadata. The bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
+xtask writes the macOS app bundle and the Linux x64 Debian package directly, exports the macOS ZIP and DMG, and builds nine localized Windows x64 MSI installers from `build-assets/wix/gupi.wxs` with WiX Toolset 7. The root `Cargo.toml` owns the product version and bundle metadata. The bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
 
 ## Build locally
 
-Use the Rust version in `rust-toolchain.toml`. macOS packaging needs full Xcode, including Metal tools. Windows packaging needs the MSVC toolchain; tauri-bundler downloads its WiX tools. Linux packaging needs the native build packages listed in [the setup action](../.github/actions/setup/action.yml), including `dpkg-dev` and `binutils`.
+Use the Rust version in `rust-toolchain.toml`. macOS packaging needs full Xcode, including Metal tools. Windows packaging needs the MSVC toolchain and acceptance of the WiX Toolset EULA (see [Windows MSI](#windows-msi)); xtask downloads its pinned WiX itself. Linux packaging needs the native build packages listed in [the setup action](../.github/actions/setup/action.yml), including `dpkg-dev` and `binutils`.
 
 For distributable macOS and Linux packages, use a native rustup toolchain outside the Nix development shell. xtask rejects binaries whose Mach-O dependencies/load commands or ELF interpreter/RPATH contain `/nix/store/`. Keep the native build output separate when you also use Nix for development:
 
@@ -16,8 +16,8 @@ CARGO_TARGET_DIR=target/native MACOSX_DEPLOYMENT_TARGET=12.0 \
 # Linux, with native Ubuntu libraries and rustup:
 CARGO_TARGET_DIR=target/native cargo run -p xtask --locked -- bundle
 
-# Windows, in an MSVC development environment:
-cargo run -p xtask --locked -- bundle
+# Windows, in an MSVC development environment, after reading the WiX EULA terms:
+cargo run -p xtask --locked -- bundle --wix-accept-eula wix7
 ```
 
 Ensure `cargo` in the active PATH comes from rustup. A native Cargo target directory alone does not remove Nix compiler/linker environment variables.
@@ -39,7 +39,7 @@ Windows `--install` opens the English MSI, falling back to another MSI if Englis
 
 ## Bundle resources
 
-Windows MSVC builds enable `target-feature=+crt-static` in `.cargo/config.toml`. The main application and update helper statically link the CRT, so direct MSI and WinGet installations do not need a separate VC++ Redistributable installation. MSI packages omit the Visual Studio CRT DLLs and disable Tauri’s WebView2 bootstrapper. Native dependencies built from source must use the same CRT linkage; prebuilt DLLs must be checked separately.
+Windows MSVC builds enable `target-feature=+crt-static` in `.cargo/config.toml`. The main application and update helper statically link the CRT, so direct MSI and WinGet installations do not need a separate VC++ Redistributable installation. MSI packages contain neither the Visual Studio CRT DLLs nor a WebView2 installer. Native dependencies built from source must use the same CRT linkage; prebuilt DLLs must be checked separately.
 
 Build from the workspace so Cargo reads this configuration. `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` override Cargo's configured flags; if supplying either, preserve `-C target-feature=+crt-static` for Windows MSVC builds. Runtime security fixes require updating the build tools, rebuilding and releasing Gupi. Microsoft runtime components retain their applicable license terms; see [Redistributing Visual C++ files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files).
 
@@ -50,6 +50,22 @@ Do not replace already published installers with rebuilt bytes under the same ve
 xtask derives iconsets and ICO files from `build-assets/icon/app-icon.png` in temporary directories and encodes the macOS `Gupi.icns` from the same image. The app bundle contains `Info.plist`, the executable, that icon, the third-party notices and the macOS `.lproj` localizations. Later packaging stages add Sparkle, the Liquid Glass icon and the signature. It compiles the seven macOS icon themes when the installed Xcode supports them, with the existing ordinary-icon fallback. Localization resources map the nine declared application locales to macOS `.lproj` directories and WiX cultures; Windows exports one MSI per culture.
 
 The minimum macOS bundle version defaults to 12.0 and follows `MACOSX_DEPLOYMENT_TARGET` when configured. The workflow sets it to 12.0 for both architectures. The Liquid Glass icon compilation target is separate from the application's minimum OS version.
+
+## Windows MSI
+
+[`build-assets/wix/gupi.wxs`](../build-assets/wix/gupi.wxs) is Gupi's installer source. It retains attribution to the tauri-bundler 2.10.6 template. Each culture uses its own `build-assets/locales/wix/<culture>.wxl` file and a separate `wix build` invocation. WiX's UI extension supplies the dialogs. Gupi stages the third-party notices and, when update support is configured, WinSparkle and the update helper beside `gupi.exe`.
+
+Keep the UpgradeCode, five identity component GUIDs, four registry value names, upgrade sequence, per-machine scope, ARP flags and launch checkbox consistent with the installed product. The WiX source records these values and uses `IgnoreLanguage="yes"` so upgrading can replace an installation in a different language.
+
+xtask verifies the SHA-256 of the WiX 7.0.1 command-line installer and extracts it with `msiexec /a` into `<target-root>/wix/`. WiX runs on the .NET Framework included with Windows. Read the [WiX Open Source Maintenance Fee EULA](https://docs.firegiant.com/wix/osmf/) before opting in. The maintainers have accepted it for the Windows CI and release builds. For a local build, `--wix-accept-eula wix7` or `GUPI_WIX_ACCEPT_EULA=wix7` supplies the acceptance to each WiX invocation.
+
+`release compare-msi <baseline> <candidate>` compares the eight identity tables. It normalizes generated IDs and package-version fields and reports expected payload and WiX UI differences. Either argument can be an MSI or a directory of tables exported with `msiinfo`. Before collecting a release, the workflow downloads the nine installers from the latest stable release, checks each against that release's `SHA256SUMS`, and compares every culture. `release collect` also requires Gupi's UpgradeCode for every candidate.
+
+To validate a branch on Windows without a release, run the existing CI workflow with `validate_windows_msi=true` on that branch. The job uses `windows-2025` and the same MSI identity comparison as the release workflow. Download the nine compared installers from the `windows-msi-validation` artifact. The package version comes from that branch's workspace manifest.
+
+```sh
+gh workflow run ci.yml --ref <branch> -f validate_windows_msi=true
+```
 
 ## macOS signature modes
 
@@ -113,13 +129,13 @@ Jobs that compile never receive a secret, a write token or an unlocked keychain.
 | `tools` | none | `cargo build -p xtask` (per runner) and `cargo build -p gupi-appcast`, each alone in its job |
 | `build` | none | `xtask bundle`; for `developer-id`, `bundle --phase stage` leaves an unsigned app |
 | `sign-macos` | Developer ID keychain, notary key | prebuilt `xtask bundle --phase sign` |
-| `collect` | none | prebuilt `xtask release collect` |
+| `collect` | read-only `GITHUB_TOKEN` (published MSIs) | prebuilt `xtask release compare-msi` and `xtask release collect` |
 | `feeds` | update private key, no `GITHUB_TOKEN` scopes | prebuilt `gupi-appcast` |
 | `publish` | `contents: write` | `gh release create` with the collected files |
 
 Each `sign-macos` job imports credentials into a temporary keychain with a generated password, adds it to the job's user search list, and stores a validated notarization profile there. It imports the Developer ID private key as non-extractable, removes the temporary key files, and deletes the keychain in its cleanup step. Signing credentials are available only to these jobs. Each job runs on a fresh GitHub-hosted VM, so processes started while compiling cannot reach a later credential. Signing jobs download their tools by the artifact IDs emitted by the corresponding tool-build jobs.
 
-The Rust commands own the package and signature formats. `release prepare` verifies the tag and version. `bundle` builds and signs packages. `release collect` checks the combined asset set, hashes the files, reads MSI identity directly, and writes the distribution manifests and draft inputs. `gupi-appcast` signs the update feeds. GitHub Actions coordinates the runners, uploads and the draft. The only release shell script imports temporary macOS signing credentials.
+The Rust commands own the package and signature formats. `release prepare` verifies the tag and version. `bundle` builds and signs packages. `release compare-msi` checks each MSI's upgrade identity against the latest published release. `release collect` checks the combined asset set, hashes the files, reads MSI identity directly, and writes the distribution manifests and draft inputs. `gupi-appcast` signs the update feeds. GitHub Actions coordinates the runners, uploads and the draft. The only release shell script imports temporary macOS signing credentials.
 
 Workspace tests run in normal CI. Tag builds do not repeat the complete test suite, mount DMGs again, or install/uninstall MSI packages on every release. First-public-release validation and changes to installer behavior should include a targeted native install, launch and upgrade check; an English MSI install/uninstall without launch or an old-version upgrade would provide only limited evidence.
 
@@ -287,19 +303,18 @@ On Linux, compare the Debian control fields and installed paths, modes and owner
 )
 ```
 
-Read each locale's MSI properties with `msiinfo`. Compare `UpgradeCode`, product name, publisher, language and machine scope with the previous installer. Check that each new `ProductVersion` matches the tag and that the new `ProductCode` and `UpgradeCode` match the corresponding entry in the new WinGet installer manifest. A new build can generate a different `ProductCode`.
+Compare each locale's MSI with the previous installer using `release compare-msi` (see [Windows MSI](#windows-msi)) and review the listed payload changes. Check that the new `ProductCode` and `UpgradeCode` match the corresponding entry in the new WinGet installer manifest. A new build can generate a different `ProductCode`.
 
 ```bash
 (
   set -euo pipefail
+  for locale in en-US zh-CN zh-TW ja-JP ko-KR de-DE fr-FR es-ES pt-BR; do
+    cargo run -p xtask --locked -- release compare-msi \
+      "$OLD/Gupi_${OLD#v}_x64_$locale.msi" "$NEW/Gupi_${NEW#v}_x64_$locale.msi"
+  done
   for tag in "$OLD" "$NEW"; do
     mkdir -p "$tag-manifests"
     tar -xf "$tag/Gupi_${tag#v}_distribution.tar.gz" -C "$tag-manifests"
-    for locale in en-US zh-CN zh-TW ja-JP ko-KR de-DE fr-FR es-ES pt-BR; do
-      printf '%s %s\n' "$tag" "$locale"
-      msiinfo export "$tag/Gupi_${tag#v}_x64_$locale.msi" Property |
-        awk -F '\t' '$1 ~ /^(Product(Name|Language|Version|Code)|UpgradeCode|Manufacturer|ALLUSERS)$/'
-    done
     grep -E '(InstallerLocale|ProductCode|UpgradeCode):' \
       "$tag-manifests/winget/manifests/s/suxiaoshao/Gupi/${tag#v}/suxiaoshao.Gupi.installer.yaml"
   done
@@ -360,7 +375,7 @@ Builds without a public key keep check-for-updates and manual downloads. Develop
 The collection job produces `Gupi_<version>_distribution.tar.gz` as a permanent release asset and a **distribution-manifests** Actions artifact. Both contain reviewable files generated from the actual packages, not placeholder URLs or hashes. Package artifacts expire after 14 days and manifest artifacts after 30 days; channel updates use the release asset so retries do not depend on Actions retention. Collection itself does not submit to external repositories; WinGet submission is a separate, opt-in workflow that runs after publication. The v0.1.0 archive was backfilled from its successful build's manifests, with Homebrew formatting corrected; its installers and update feeds were not replaced.
 
 - Homebrew: `homebrew/Casks/g/gupi.rb`, with architecture-specific DMG URLs and SHA256. Generated only in `developer-id` mode; development runs omit the Cask so unsigned/unnotarized downloads are not presented as a supported Homebrew installation.
-- WinGet: `winget/manifests/s/suxiaoshao/Gupi/<version>/`, containing version, default English locale and installer manifests. All nine MSI languages are listed. The cross-platform Rust MSI reader extracts ProductCode, UpgradeCode and publisher directly from each installer, checking its version, architecture, scope and language against bundle settings. Hashes are calculated from those same files; there is no separate metadata artifact or Windows inspection script. Machine-wide MSI installation declares `ElevationRequirement: elevationRequired`. The community package ID is `suxiaoshao.Gupi`.
+- WinGet: `winget/manifests/s/suxiaoshao/Gupi/<version>/`, containing version, default English locale and installer manifests. All nine MSI languages are listed. The cross-platform Rust MSI reader extracts ProductCode, UpgradeCode and publisher directly from each installer, checking its version, architecture, scope and language against bundle settings and its UpgradeCode against Gupi's. Hashes are calculated from those same files; there is no separate metadata artifact or Windows inspection script. Machine-wide MSI installation declares `ElevationRequirement: elevationRequired`. The community package ID is `suxiaoshao.Gupi`.
 
 These manifests reference the corresponding GitHub Release download URLs, which become available after publication. Only publish package-manager changes for a stable, public Release. Never replace assets under a published version; use a new version for changed binaries. Pi remains a separate prerequisite; neither channel silently installs it or deletes Pi data on uninstall.
 

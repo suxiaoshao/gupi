@@ -1,3 +1,4 @@
+use super::distribution::UPGRADE_CODE;
 use super::*;
 
 // LCIDs come from build-assets/locales/wix/*.wxl, including regional variants.
@@ -24,7 +25,7 @@ fn release() -> Release {
     }
 }
 
-fn msi_fixture(path: &Path, version: &str, language: u16) {
+fn msi_fixture(path: &Path, version: &str, language: u16, upgrade_code: &str) {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -53,10 +54,7 @@ fn msi_fixture(path: &Path, version: &str, language: u16) {
             "ProductCode",
             format!("{{00000000-0000-0000-0000-{language:012}}}"),
         ),
-        (
-            "UpgradeCode",
-            "{11111111-1111-1111-1111-111111111111}".to_owned(),
-        ),
+        ("UpgradeCode", upgrade_code.to_owned()),
     ] {
         package
             .insert_rows(
@@ -79,6 +77,7 @@ fn packages(root: &Path, release: &Release) {
             &dist.join(format!("Gupi_{}_x64_{culture}.msi", release.version)),
             &release.version,
             code,
+            UPGRADE_CODE,
         );
     }
 }
@@ -184,18 +183,20 @@ fn collect_reads_msi_identity_and_removes_stale_cask_on_development_rebuild() {
 }
 
 #[test]
-fn collect_refuses_an_msi_for_a_different_version() {
+fn collect_refuses_an_msi_for_another_version_or_upgrade_code() {
     let root = tempfile::tempdir().unwrap();
     let release = release();
     packages(root.path(), &release);
-    msi_fixture(
-        &root.path().join("dist/Gupi_1.2.3_x64_en-US.msi"),
-        "1.2.2",
-        1033,
-    );
-    let error = release.collect(root.path(), false).unwrap_err().to_string();
-    assert!(error.contains("MSI identity, version, scope or language differs"));
-    assert!(!root.path().join("dist/SHA256SUMS").exists());
+    let msi = root.path().join("dist/Gupi_1.2.3_x64_en-US.msi");
+    for (version, upgrade_code) in [
+        ("1.2.2", UPGRADE_CODE),
+        ("1.2.3", "{11111111-1111-1111-1111-111111111111}"),
+    ] {
+        msi_fixture(&msi, version, 1033, upgrade_code);
+        let error = release.collect(root.path(), false).unwrap_err().to_string();
+        assert!(error.contains("MSI identity, version, scope or language differs"));
+        assert!(!root.path().join("dist/SHA256SUMS").exists());
+    }
 }
 
 #[test]

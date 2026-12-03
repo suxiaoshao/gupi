@@ -155,6 +155,9 @@ jobs:
           - name: Windows x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
+            # The maintainers accept the WiX Toolset v7 OSMF EULA for MSI builds; see
+            # docs/releasing.md. A WiX major upgrade needs its own EULA id here.
+            wix_eula: wix7
           - name: Linux x64
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
@@ -163,6 +166,7 @@ jobs:
         shell: bash
     env:
       GUPI_TARGET: ${{ matrix.target }}
+      GUPI_WIX_ACCEPT_EULA: ${{ matrix.wix_eula }}
       GUPI_MACOS_SIGNING: ${{ contains(matrix.target, '-apple-darwin') && needs.prepare.outputs.macos_signing || 'development' }}
       # Developer ID apps are finished by sign-macos; everything else is complete here.
       GUPI_BUNDLE_PHASE: ${{ contains(matrix.target, '-apple-darwin') && needs.prepare.outputs.macos_signing == 'developer-id' && 'stage' || 'all' }}
@@ -321,14 +325,25 @@ jobs:
           artifact-ids: ${{ env.TOOL_ARTIFACT_ID }}
           path: ${{ runner.temp }}/tools
 
+      - name: Unpack xtask
+        run: tar -xf "$RUNNER_TEMP/tools/xtask.tar" -C "$RUNNER_TEMP/tools"
+
+      - name: Compare MSI identity with the latest published release
+        # An MSI with another identity installs a second Gupi beside the first (#167).
+        uses: ./.github/actions/compare-msi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          repository: ${{ needs.prepare.outputs.repository }}
+          xtask: ${{ runner.temp }}/tools/xtask
+          packages: dist
+
       - name: Collect packages, checksums, manifests and draft inputs
         env:
           GUPI_TAG: ${{ needs.prepare.outputs.tag }}
           GUPI_MACOS_SIGNING: ${{ needs.prepare.outputs.macos_signing }}
           GUPI_UPDATE_PUBLIC_KEY: ${{ vars.GUPI_UPDATE_PUBLIC_KEY }}
-        run: |
-          tar -xf "$RUNNER_TEMP/tools/xtask.tar" -C "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/xtask" release collect --tag "$GUPI_TAG" --macos-signing "$GUPI_MACOS_SIGNING"
+        run: '"$RUNNER_TEMP/tools/xtask" release collect --tag "$GUPI_TAG" --macos-signing "$GUPI_MACOS_SIGNING"'
 
       - name: Upload distribution manifests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

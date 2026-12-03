@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<WixLocalization Culture="zh-CN" xmlns="http://schemas.microsoft.com/wix/2006/localization">
-    <String Id="TauriLanguage">2052</String>
-    <String Id="TauriCodepage">936</String>
-    <String Id="LaunchApp">安装完成后启动 Gupi</String>
-    <String Id="DowngradeErrorMessage">已安装较新版本的 Gupi。</String>
-    <String Id="PathEnvVarFeature">将 Gupi 的安装位置添加到系统 PATH 环境变量，以便从任意位置调用 Gupi。</String>
-    <String Id="InstallAppFeature">安装 Gupi。</String>
+<WixLocalization Culture="zh-CN" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+    <String Id="PackageLanguage" Value="2052" />
+    <String Id="PackageCodepage" Value="936" />
+    <String Id="LaunchApp" Value="安装完成后启动 Gupi" />
+    <String Id="PathEnvVarFeature" Value="将 Gupi 的安装位置添加到系统 PATH 环境变量，以便从任意位置调用 Gupi。" />
+    <String Id="InstallAppFeature" Value="安装 Gupi。" />
 </WixLocalization>

@@ -10,9 +10,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
-use tauri_bundler::{AppCategory, BundleSettings, PackageSettings};
-
-use crate::bundle::settings::BundleLocalization;
+use crate::bundle::settings::{
+    BundleCategory, BundleLocalization, BundleSettings, PackageSettings,
+};
 use crate::error::{Result, XtaskError};
 
 /// Metadata written to `Contents/Info.plist`.
@@ -49,12 +49,6 @@ pub(crate) fn bundle_app(
     minimum_system_version: &str,
     bundle_dir: &Path,
 ) -> Result<PathBuf> {
-    // The previous bundler turned these into CFBundleURLTypes; refuse rather than drop them.
-    if bundle.deep_link_protocols.is_some() {
-        return Err(XtaskError::msg(
-            "deep link protocols are not supported by the macOS app writer",
-        ));
-    }
     let identifier = bundle
         .identifier
         .as_deref()
@@ -68,20 +62,11 @@ pub(crate) fn bundle_app(
         executable,
         identifier,
         version: &package.version,
-        category: bundle
-            .category
-            .map(AppCategory::macos_application_category_type),
+        category: bundle.category.map(BundleCategory::macos),
         minimum_system_version,
         localizations,
     };
-    let no_resources = HashMap::new();
-    write_app(
-        &spec,
-        binary,
-        icon_source,
-        bundle.resources_map.as_ref().unwrap_or(&no_resources),
-        bundle_dir,
-    )
+    write_app(&spec, binary, icon_source, &bundle.resources, bundle_dir)
 }
 
 /// Writes `<bundle_dir>/<product>.app` and returns its path.

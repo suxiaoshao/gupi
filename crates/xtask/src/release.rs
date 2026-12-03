@@ -1,4 +1,5 @@
 mod distribution;
+mod msi_identity;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +35,7 @@ pub fn run(command: ReleaseCommand) -> Result<()> {
             let updates_enabled = crate::updater::public_key()?.is_some();
             Release::load(&root, release)?.collect(&root, updates_enabled)
         }
+        ReleaseCommand::CompareMsi(args) => msi_identity::run(&args.baseline, &args.candidate),
     }
 }
 

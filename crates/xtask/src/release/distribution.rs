@@ -7,6 +7,8 @@ use crate::cli::MacosSigning;
 use crate::error::{Result, XtaskError};
 
 const IDENTIFIER: &str = "suxiaoshao.Gupi";
+/// Every Gupi MSI since the first release; build-assets/wix/gupi.wxs writes it.
+pub(super) const UPGRADE_CODE: &str = "{F313F9E4-E812-52D2-BCC7-2E5A5473D456}";
 const SCHEMA: &str = "1.28.0";
 
 impl Release {
@@ -69,6 +71,8 @@ end
                 || property("Manufacturer")? != self.publisher
                 || property("ALLUSERS")? != "1"
                 || property("ProductLanguage")? != language_code(culture).to_string()
+                // Another UpgradeCode installs beside Gupi instead of upgrading it.
+                || property("UpgradeCode")? != UPGRADE_CODE
             {
                 return Err(XtaskError::msg(format!(
                     "{name}: MSI identity, version, scope or language differs from bundle settings"

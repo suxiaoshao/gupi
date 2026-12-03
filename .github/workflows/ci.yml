@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      validate_windows_msi:
+        description: Build and compare the nine Windows MSIs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ env:
 jobs:
   changes:
     name: Classify changes
+    if: ${{ !inputs.validate_windows_msi }}
     runs-on: ubuntu-26.04
     outputs:
       run: ${{ steps.changes.outputs.run }}
@@ -65,7 +71,7 @@ jobs:
     needs: changes
     # Expand the matrix even for docs so required check names are preserved.
     # A failed classifier still runs the full checks.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.validate_windows_msi }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -125,3 +131,49 @@ jobs:
       - name: Cargo clippy
         if: ${{ needs.changes.outputs.run != 'false' }}
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  validate-windows-msi:
+    name: Validate Windows MSI identity
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_windows_msi }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: target/native
+      GUPI_TARGET: x86_64-pc-windows-msvc
+      GUPI_UPDATE_PUBLIC_KEY: ${{ vars.GUPI_UPDATE_PUBLIC_KEY }}
+      # The maintainers accept the WiX Toolset v7 OSMF EULA for these builds.
+      GUPI_WIX_ACCEPT_EULA: wix7
+    steps:
+      - name: Checkout selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up native toolchain
+        uses: ./.github/actions/setup
+        with:
+          target: x86_64-pc-windows-msvc
+
+      - name: Build Windows packages
+        run: cargo run -p xtask --locked -- bundle
+
+      - name: Compare with the latest stable release
+        uses: ./.github/actions/compare-msi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          repository: ${{ github.repository }}
+          xtask: ./target/native/debug/xtask.exe
+          packages: dist/x86_64-pc-windows-msvc
+
+      - name: Upload validated packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-validation
+          path: dist/x86_64-pc-windows-msvc/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

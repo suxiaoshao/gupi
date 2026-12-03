@@ -2,9 +2,9 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
+use super::settings::BundleSettings;
 use crate::error::{Result, XtaskError};
 use image::codecs::ico::{IcoEncoder, IcoFrame};
-use tauri_bundler::BundleSettings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BundleIconOutputKind {
@@ -60,21 +60,7 @@ pub(crate) struct BundleIconAssets {
 }
 
 impl BundleIconAssets {
-    pub(crate) fn apply_to_bundle_settings(&self, bundle_settings: &mut BundleSettings) {
-        bundle_settings.icon = Some(
-            self.bundle_icon_paths()
-                .into_iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect(),
-        );
-
-        #[allow(deprecated)]
-        {
-            bundle_settings.windows.icon_path = self.windows_icon_path();
-        }
-    }
-
-    fn windows_icon_path(&self) -> PathBuf {
+    pub(crate) fn windows_icon_path(&self) -> PathBuf {
         BUNDLE_ICON_OUTPUTS
             .into_iter()
             .find(|output| output.kind == BundleIconOutputKind::WindowsIco)
@@ -82,11 +68,12 @@ impl BundleIconAssets {
             .expect("bundle icon outputs should include a Windows ICO")
     }
 
-    fn bundle_icon_paths(&self) -> Vec<PathBuf> {
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn iconset_png_paths(&self) -> impl Iterator<Item = PathBuf> {
         BUNDLE_ICON_OUTPUTS
             .into_iter()
+            .filter(|output| output.kind == BundleIconOutputKind::MacOsIconset)
             .map(|output| self.staged_icon_dir.join(output.relative_path))
-            .collect()
     }
 }
 
@@ -183,4 +170,22 @@ fn save_windows_ico(source_image: &image::DynamicImage, path: &Path) -> Result<(
     let file = File::create(path)?;
     IcoEncoder::new(BufWriter::new(file)).encode_images(&frames)?;
     Ok(())
+}
+
+/// Resources installed beside the executable on Windows and Linux, sorted by
+/// destination: everything but the macOS `.lproj` folders that tauri-bundler also
+/// shipped there.
+pub(crate) fn installed_resources(bundle: &BundleSettings) -> Vec<(&String, &String)> {
+    let mut resources: Vec<_> = bundle
+        .resources
+        .iter()
+        .filter(|(_, destination)| {
+            !destination
+                .split(['/', '\\'])
+                .next()
+                .is_some_and(|first| first.ends_with(".lproj"))
+        })
+        .collect();
+    resources.sort_by(|a, b| a.1.cmp(b.1));
+    resources
 }

@@ -1,0 +1,57 @@
+name: Compare Windows MSI identity
+description: Compare the nine candidate installers with the latest stable release.
+
+inputs:
+  repository:
+    description: Repository that publishes the stable Gupi installers
+    required: true
+  xtask:
+    description: Path to the built xtask executable
+    required: true
+  packages:
+    description: Directory containing the candidate Windows installers
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Verify published checksums and compare each culture
+      shell: bash
+      env:
+        GUPI_REPOSITORY: ${{ inputs.repository }}
+        MSI_XTASK: ${{ inputs.xtask }}
+        MSI_PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        cultures=(en-US zh-CN zh-TW ja-JP ko-KR de-DE fr-FR es-ES pt-BR)
+        candidates=("$MSI_PACKAGES"/Gupi_*_x64_*.msi)
+        if (( ${#candidates[@]} != ${#cultures[@]} )); then
+          echo 'Expected nine Windows MSI candidates' >&2
+          exit 1
+        fi
+        published=$(gh api "repos/$GUPI_REPOSITORY/releases/latest" --jq .tag_name)
+        if [[ ! "$published" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          printf 'Unexpected stable release tag: %s\n' "$published" >&2
+          exit 1
+        fi
+        baseline="$RUNNER_TEMP/published-msi"
+        gh release download "$published" --repo "$GUPI_REPOSITORY" \
+          --pattern '*.msi' --pattern SHA256SUMS --dir "$baseline"
+        for culture in "${cultures[@]}"; do
+          matches=("$MSI_PACKAGES"/Gupi_*_x64_"$culture".msi)
+          if (( ${#matches[@]} != 1 )); then
+            printf 'Expected exactly one Windows MSI candidate for %s\n' "$culture" >&2
+            exit 1
+          fi
+          asset="Gupi_${published#v}_x64_$culture.msi"
+          digest=$(awk -v name="$asset" '$2 == name {print $1}' "$baseline/SHA256SUMS")
+          if [[ ! "$digest" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            printf 'Expected one valid checksum for %s\n' "$asset" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$digest" "$asset" | (cd "$baseline" && sha256sum --check --strict -)
+          "$MSI_XTASK" release compare-msi "$baseline/$asset" "${matches[0]}"
+        done
+        printf 'Compared all nine Windows MSIs with %s after verifying baseline checksums.\n' \
+          "$published" >> "$GITHUB_STEP_SUMMARY"

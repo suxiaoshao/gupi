@@ -2,8 +2,11 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::{fs, process::Command};
 
+use super::{
+    common::BundleIconAssets,
+    settings::{BundleSettings, PackageSettings},
+};
 use crate::error::{Result, XtaskError};
-use tauri_bundler::{BundleSettings, PackageSettings};
 
 use super::deb::{DebControl, DebFile, write_deb};
 
@@ -67,18 +70,10 @@ pub(crate) fn bundle_deb(
     binary_name: &str,
     package: &PackageSettings,
     bundle: &BundleSettings,
+    icons: &BundleIconAssets,
     depends: Vec<String>,
     target: &str,
 ) -> Result<PathBuf> {
-    if bundle
-        .deep_link_protocols
-        .as_ref()
-        .is_some_and(|protocols| !protocols.is_empty())
-    {
-        return Err(XtaskError::msg(
-            "deep link protocols are not supported by the deb writer",
-        ));
-    }
     let arch = match target.split('-').next() {
         Some("x86_64") => "amd64",
         Some("aarch64") => "arm64",
@@ -94,20 +89,8 @@ pub(crate) fn bundle_deb(
         format!("usr/share/applications/{product}.desktop"),
         desktop_entry(binary_name, product, bundle),
     ));
-    files.extend(hicolor_icons(bundle, binary_name)?);
-    let mut resources: Vec<(&String, &String)> = bundle
-        .resources_map
-        .iter()
-        .flatten()
-        .filter(|(_, destination)| {
-            !destination
-                .split(['/', '\\'])
-                .next()
-                .is_some_and(|first| first.ends_with(".lproj"))
-        })
-        .collect();
-    resources.sort_by(|a, b| a.1.cmp(b.1));
-    for (source, destination) in resources {
+    files.extend(hicolor_icons(icons, binary_name)?);
+    for (source, destination) in super::common::installed_resources(bundle) {
         files.push(DebFile::file(
             format!("usr/lib/{product}/{}", destination.replace('\\', "/")),
             source,
@@ -154,10 +137,7 @@ pub(crate) fn bundle_deb(
 fn desktop_entry(binary_name: &str, product: &str, bundle: &BundleSettings) -> String {
     let mut entry = String::from("[Desktop Entry]\n");
     if let Some(category) = bundle.category {
-        entry.push_str(&format!(
-            "Categories={}\n",
-            category.freedesktop_categories()
-        ));
+        entry.push_str(&format!("Categories={}\n", category.freedesktop()));
     }
     if let Some(comment) = bundle
         .short_description
@@ -172,21 +152,21 @@ fn desktop_entry(binary_name: &str, product: &str, bundle: &BundleSettings) -> S
     entry
 }
 
-/// One PNG per size; `@2x` sources keep tauri-bundler's `<pixels>x<pixels>@2` directories.
-fn hicolor_icons(bundle: &BundleSettings, binary_name: &str) -> Result<Vec<DebFile>> {
+/// Hicolor directories encode the logical size and the scale separately.
+fn hicolor_icons(assets: &BundleIconAssets, binary_name: &str) -> Result<Vec<DebFile>> {
     let mut icons = std::collections::BTreeMap::new();
-    for icon in bundle.icon.iter().flatten() {
-        let path = PathBuf::from(icon);
-        if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
-            continue;
-        }
+    for path in assets.iconset_png_paths() {
         let (width, height) = image::image_dimensions(&path)
             .map_err(|err| XtaskError::msg(format!("failed to read {}: {err}", path.display())))?;
         let retina = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| stem.ends_with("@2x"));
-        let size = format!("{width}x{height}{}", if retina { "@2" } else { "" });
+        let size = if retina {
+            format!("{}x{}@2", width / 2, height / 2)
+        } else {
+            format!("{width}x{height}")
+        };
         icons.entry(size).or_insert(path);
     }
     if icons.is_empty() {
@@ -232,10 +212,9 @@ mod tests {
     #[test]
     fn gupi_deb_contains_the_published_install_paths_and_runtime_dependencies() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (package, mut bundle, _) =
+        let (package, bundle, _) =
             super::super::settings::read_bundle_settings(&root.join("Cargo.toml")).unwrap();
         let icons = super::super::common::prepare_bundle_icons(&root).unwrap();
-        icons.apply_to_bundle_settings(&mut bundle);
         let staging = tempfile::tempdir().unwrap();
         fs::write(staging.path().join("gupi"), b"staged executable").unwrap();
         let depends = ["libc6 (>= 2.35)", "libvulkan1", "libwayland-client0"];
@@ -244,6 +223,7 @@ mod tests {
             "gupi",
             &package,
             &bundle,
+            &icons,
             depends.map(str::to_owned).to_vec(),
             "x86_64-unknown-linux-gnu",
         )
@@ -288,16 +268,18 @@ mod tests {
                 .contains("Categories=Development;\n")
         );
         assert!(data.contains_key("usr/lib/Gupi/THIRD_PARTY_NOTICES.md"));
-        for size in [
-            "32x32",
-            "128x128",
-            "256x256",
-            "512x512",
-            "256x256@2",
-            "512x512@2",
-            "1024x1024@2",
+        for (directory, pixels) in [
+            ("32x32", 32),
+            ("128x128", 128),
+            ("256x256", 256),
+            ("512x512", 512),
+            ("128x128@2", 256),
+            ("256x256@2", 512),
+            ("512x512@2", 1024),
         ] {
-            assert!(data.contains_key(&format!("usr/share/icons/hicolor/{size}/apps/gupi.png")));
+            let icon = &data[&format!("usr/share/icons/hicolor/{directory}/apps/gupi.png")].1;
+            let icon = image::load_from_memory(icon).unwrap();
+            assert_eq!((icon.width(), icon.height()), (pixels, pixels));
         }
         let checksums = std::str::from_utf8(&control["md5sums"].1).unwrap();
         for (path, (_, data)) in &data {

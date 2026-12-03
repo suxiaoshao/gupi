@@ -13,6 +13,8 @@ mod linux;
 pub mod macos;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos_app;
+#[cfg(target_os = "windows")]
+mod msi;
 pub mod settings;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod stage;
@@ -26,8 +28,6 @@ use crate::cmd::run_cmd;
 use crate::context::workspace_root;
 use crate::error::{Result, XtaskError};
 use crate::manifest::get_main_binary_name;
-#[cfg(target_os = "windows")]
-use tauri_bundler::{BundleBinary, PackageType, SettingsBuilder};
 use tracing::info;
 
 pub fn run(args: BundleArgs) -> Result<()> {
@@ -54,19 +54,16 @@ pub fn run(args: BundleArgs) -> Result<()> {
     let (package_settings, bundle_settings, localizations) =
         settings::read_bundle_settings(&manifest_path)?;
     #[cfg(not(target_os = "macos"))]
-    let (mut bundle_settings, _bundle_icons) = {
-        let icons = common::prepare_bundle_icons(&project_dir)?;
-        let mut bundle_settings = bundle_settings;
-        icons.apply_to_bundle_settings(&mut bundle_settings);
-        (bundle_settings, icons)
-    };
+    let bundle_icons = common::prepare_bundle_icons(&project_dir)?;
+    #[cfg(not(target_os = "macos"))]
+    let mut bundle_settings = bundle_settings;
     #[cfg(target_os = "macos")]
     let product_name = package_settings.product_name.clone();
     #[cfg(target_os = "macos")]
     let version = package_settings.version.clone();
     let updater_key = crate::updater::public_key()?;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let _ = localizations;
 
     run_cmd(
@@ -109,7 +106,7 @@ pub fn run(args: BundleArgs) -> Result<()> {
             Some(&project_dir),
         )?;
         let sdk = crate::updater::sdk(&project_dir, "windows")?.join("WinSparkle-0.9.4");
-        let resources = bundle_settings.resources_map.get_or_insert_default();
+        let resources = &mut bundle_settings.resources;
         resources.insert(
             sdk.join("x64/Release/WinSparkle.dll")
                 .to_string_lossy()
@@ -143,13 +140,17 @@ pub fn run(args: BundleArgs) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     {
-        let depends =
-            linux::deb_dependencies(&out_dir, &main_bin_name, bundle_settings.deb.depends.take())?;
+        let depends = linux::deb_dependencies(
+            &out_dir,
+            &main_bin_name,
+            bundle_settings.deb_dependencies.take(),
+        )?;
         let deb = linux::bundle_deb(
             &out_dir,
             &main_bin_name,
             &package_settings,
             &bundle_settings,
+            &bundle_icons,
             depends,
             target,
         )?;
@@ -201,32 +202,18 @@ pub fn run(args: BundleArgs) -> Result<()> {
 
     #[cfg(target_os = "windows")]
     {
-        let mut settings_builder = SettingsBuilder::new()
-            .project_out_directory(&out_dir)
-            .target(target.to_owned())
-            .package_types(vec![PackageType::WindowsMsi])
-            .package_settings(package_settings)
-            .bundle_settings(bundle_settings)
-            .binaries(vec![BundleBinary::new(main_bin_name, true)])
-            // Gupi does not embed Tauri's bundle-type marker.
-            .binary_patching(false);
-
-        if let Some(local_tools_dir) = env::var_os("TAURI_BUNDLER_TOOLS_DIR") {
-            settings_builder = settings_builder.local_tools_directory(local_tools_dir);
+        let artifacts = msi::MsiBuild {
+            project_dir: &project_dir,
+            target_root: &target_root,
+            out_dir: &out_dir,
+            executable: &out_dir.join(format!("{main_bin_name}.exe")),
+            product_name: &package_settings.product_name,
+            version: &package_settings.version,
+            icon: &bundle_icons.windows_icon_path(),
+            localizations: &localizations,
+            accept_eula: args.wix_accept_eula.as_deref().filter(|id| !id.is_empty()),
         }
-        let settings = settings_builder
-            .build()
-            .map_err(|err| XtaskError::msg(format!("failed to build bundle settings: {err}")))?;
-        let bundles = tauri_bundler::bundle_project(&settings)
-            .map_err(|err| XtaskError::msg(format!("failed to bundle Gupi: {err}")))?;
-        let artifacts: Vec<PathBuf> = bundles
-            .into_iter()
-            .flat_map(|bundle| bundle.bundle_paths)
-            .filter(|path| path.is_file())
-            .collect();
-        if artifacts.is_empty() {
-            return Err(XtaskError::msg("bundler did not produce an installer"));
-        }
+        .run(&bundle_settings)?;
         reset_directory(&dist_dir)?;
         for artifact in &artifacts {
             let filename = artifact

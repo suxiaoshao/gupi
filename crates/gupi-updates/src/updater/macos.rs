@@ -1,21 +1,34 @@
 use super::Event;
-use std::ffi::CString;
+use std::ffi::{CStr, CString, c_char};
 use std::sync::OnceLock;
+
+mod failure;
+pub use failure::{SparkleFailure, SparkleStage};
 
 static EVENTS: OnceLock<smol::channel::Sender<Event>> = OnceLock::new();
 unsafe extern "C" {
-    fn gupi_updater_init(callback: extern "C" fn(i32)) -> i32;
-    fn gupi_updater_install(feed: *const std::ffi::c_char) -> i32;
+    fn gupi_updater_init(callback: extern "C" fn(i32, *const c_char)) -> i32;
+    fn gupi_updater_install(feed: *const c_char) -> i32;
     fn gupi_updater_resume();
     fn gupi_updater_show();
 }
-extern "C" fn event(value: i32) {
+extern "C" fn event(value: i32, payload: *const c_char) {
     if let Some(sender) = EVENTS.get() {
         let _ = sender.try_send(match value {
             1 => Event::Ready,
             2 => Event::Finished,
             4 => Event::Skipped,
-            _ => Event::Failed,
+            3 => {
+                // The native callback owns the NUL-terminated buffer until we return.
+                let payload = (!payload.is_null()).then(|| unsafe { CStr::from_ptr(payload) });
+                let failure = SparkleFailure::from_bridge(payload);
+                if failure.as_ref().is_some_and(SparkleFailure::deferred) {
+                    Event::Finished
+                } else {
+                    Event::SparkleFailed(failure)
+                }
+            }
+            _ => return,
         });
     }
 }

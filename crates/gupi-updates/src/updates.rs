@@ -2,6 +2,8 @@ use crate::releases;
 use crate::releases::Cache;
 use crate::releases::Problem;
 use crate::releases::Release;
+#[cfg(target_os = "macos")]
+use crate::updater::{SparkleFailure, SparkleStage};
 use gpui_kit::App;
 use gpui_kit::AppContext;
 use gpui_kit::Context;
@@ -26,6 +28,11 @@ pub enum Status {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     InstallFailed(Release),
     Failed(Problem),
+    #[cfg(target_os = "macos")]
+    NativeCheckFailed {
+        release: Release,
+        problem: Problem,
+    },
 }
 
 pub struct Updates {
@@ -78,7 +85,7 @@ impl Updates {
     pub fn set_skipped(&mut self, version: Option<String>) {
         self.skipped = version;
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_status_for_test(&mut self, status: Status) {
         self.status = status;
     }
@@ -95,6 +102,8 @@ impl Updates {
             Status::Available(release) => Some(release),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             Status::InstallFailed(release) => Some(release),
+            #[cfg(target_os = "macos")]
+            Status::NativeCheckFailed { release, .. } => Some(release),
             _ => None,
         }
     }
@@ -171,10 +180,7 @@ impl Updates {
         if self.stopped {
             return None;
         }
-        let release = match &self.status {
-            Status::Available(release) | Status::InstallFailed(release) => release.clone(),
-            _ => return None,
-        };
+        let release = self.installable_release()?.clone();
         self.status = Status::Installing(release.clone());
         cx.notify();
         Some(release)
@@ -193,6 +199,29 @@ impl Updates {
             };
             cx.notify();
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn sparkle_failed(&mut self, failure: &SparkleFailure, cx: &mut Context<Self>) {
+        if self.stopped {
+            return;
+        }
+        let Status::Installing(release) = &self.status else {
+            return;
+        };
+        let problem = match failure.stage() {
+            SparkleStage::Feed => failure.feed_problem(),
+            SparkleStage::Download => Problem::Network,
+            SparkleStage::Verify | SparkleStage::Install => {
+                self.finish_install(true, cx);
+                return;
+            }
+        };
+        self.status = Status::NativeCheckFailed {
+            release: release.clone(),
+            problem,
+        };
+        cx.notify();
     }
 
     fn complete(&mut self, result: Result<Cache, Problem>, cx: &mut Context<Self>) {

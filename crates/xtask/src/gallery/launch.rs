@@ -1,4 +1,4 @@
-use super::{GalleryCommand, RuntimeArgs, UiArgs, cleanup};
+use super::{GalleryCommand, RuntimeArgs, UiArgs, cleanup, updates};
 use crate::{
     context,
     error::{Result, XtaskError},
@@ -67,7 +67,19 @@ fn ui(args: UiArgs) -> Result<()> {
         })
     })
     .collect::<Result<_>>()?;
-    environment.extend(overrides.clone());
+    environment.extend(overrides);
+    let update_server = args
+        .updates
+        .map(|scenario| updates::Server::start(scenario, &repo))
+        .transpose()?;
+    if let Some(server) = &update_server {
+        environment.insert("GUPI_UPDATE_ENDPOINT".into(), server.endpoint());
+        println!("Update mock: {}", server.endpoint());
+        println!(
+            "Switch with: curl -X POST {}/__gupi_gallery/scenario/<scenario>",
+            server.endpoint()
+        );
+    }
     let wrapper = wrapper(&root, "pi-gallery", &pi, &repo, "ui-gallery.mjs", &[])?;
     config(&root, &wrapper, true)?;
     fs::write(

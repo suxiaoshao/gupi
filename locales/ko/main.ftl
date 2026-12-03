@@ -676,6 +676,9 @@ updates-error-response = 릴리스 정보를 읽을 수 없습니다. 나중에 
 updates-install = 다운로드 및 설치…
 updates-native-progress = 업데이트 창에서 업데이트를 완료하세요.
 updates-install-failed = 업데이트를 완료할 수 없습니다. 다시 시도하거나 Gupi를 다시 열고 로그를 확인하세요.
+updates-installing = Gupi { $version } 버전으로 업데이트하는 중
+updates-install-failed-title = Gupi { $version } 버전을 설치할 수 없습니다
+updates-install-failed-help = 현재 버전은 계속 사용할 수 있습니다. 다시 시도하거나 로그에서 원인을 확인하세요.
 updates-restart-help = 설치 시 초안을 저장하고 Pi 연결을 종료한 후 Gupi를 다시 시작합니다.
 updates-show-progress = 업데이트 진행 상황 보기…
 

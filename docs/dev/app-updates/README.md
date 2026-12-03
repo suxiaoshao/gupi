@@ -1,12 +1,13 @@
 # 应用更新
 
-Gupi 统一负责检查新版和提醒；macOS 使用 Sparkle 2.9.6，Windows 使用 WinSparkle 0.9.4 下载并验证更新包，再经过 Gupi 的退出流程安装和重启。Linux 保留新版提示与发行页入口，安装使用包管理器。密钥、产物和发布操作见[发行指南](../../releasing.md#application-update-signing)。
+Gupi 统一负责检查新版和提醒；macOS 使用 Sparkle 2.10.1，Windows 使用 WinSparkle 0.9.4 下载并验证更新包，再经过 Gupi 的退出流程安装和重启。Linux 保留新版提示与发行页入口，安装使用包管理器。密钥、产物和发布操作见[发行指南](../../releasing.md#application-update-signing)。
 
 ## 产品行为
 
 - 菜单「检查更新…」与设置「关于 → 更新」共用状态和操作。检查只接受公开的稳定版 GitHub Latest Release，草稿、预发布和单独推送的 tag 不会触发更新。
 - 打包版默认自动检查，启动后延迟 10 秒，之后每小时一次；源码运行默认关闭，可以在设置中修改。关闭自动检查不会取消用户主动发起的检查。
 - 后台检查失败不弹窗，同一新版在一次运行中最多提醒一次。原生窗口中的「跳过此版本」保存到 `skipped_update`，后续自动检查不再提醒该版本；手动检查和安装仍然可用。
+- 设置「关于 → 更新」一行：左侧为标题、状态、说明和发行页链接，右侧只放当前状态的命令。已知有新版或正在安装时不显示「检查更新」。检查失败显示警告图标和「重试」，已知版本时保留发行页链接。安装失败显示错误图标、「显示日志」和「下载并安装…」，并保留发行页链接用于手动下载。窄窗口和菜单对话框上下排列，菜单对话框只显示一次标题。
 - 下载由用户选择「下载并安装…」后开始。原生窗口负责进度、取消、签名错误和安装确认；Gupi 提供「查看更新进度」重新打开正在进行的更新。安装期间不启动另一轮检查。
 - 配置操作与原生更新窗口互斥：配置忙时不能打开新的原生更新窗口；更新窗口存续期间禁止修改配置，关闭或失败后恢复。「跳过此版本」使用同一配置保存入口写入文件，保存成功后才更新内存中的跳过记录，不排队保存。
 - 用户确认安装后，先保存配置、草稿和布局，关闭 Pi 连接，再交给平台安装器；后台发现新版不会中断 Pi。更新不升级 Pi、插件或用户会话文件。
@@ -33,9 +34,11 @@ Gupi 统一负责检查新版和提醒；macOS 使用 Sparkle 2.9.6，Windows �
 
 ## macOS
 
-`build.rs` 编译薄 Objective-C 桥，运行时从应用自己的 `Contents/Frameworks/Sparkle.framework` 加载公开 API。源码运行不依赖已安装的 Framework。xtask 嵌入 Framework、许可证、更新公钥和 feed 配置，然后走原有应用签名及公证流程。固定 Sparkle 2.9.6 保留 Gupi 的 macOS 11 基线。
+`build.rs` 编译薄 Objective-C 桥，运行时从应用自己的 `Contents/Frameworks/Sparkle.framework` 加载公开 API。源码运行不依赖已安装的 Framework。xtask 嵌入 Framework、许可证、更新公钥和 feed 配置，然后走原有应用签名及公证流程。
 
 Sparkle 验证更新 ZIP 的 Ed25519 签名并负责应用替换、必要的授权和重新启动。`shouldPostponeRelaunchForUpdate:untilInvokingBlock:` 保存安装回调，通过通道通知应用层；Gupi 完成 `quit_then` 后再恢复回调。打开原生窗口和恢复安装均调度到下一次主线程循环，避免原生窗口激活或退出同步回调重入正在借用的 GPUI `App`。
+
+读取 appcast 或下载失败时，Gupi 用检查失败样式保留发行页链接，「重试」再次请求同一版本的原生更新。验证、解包和安装失败使用安装失败样式。Sparkle 回调提供的阶段、失败请求的主机和 NSError 链（域、错误码、描述）写入 Gupi 应用日志。记录前会移除 URL 中的查询串和片段，包括错误描述中嵌入的 URL。
 
 回调只发送事件；更新器在成功取得单实例所有权后初始化，并随应用存活。自动更新使用正式签名的 ZIP；DMG 继续用于用户首次安装。开发包不会进入公开 macOS appcast。
 
@@ -58,6 +61,29 @@ MSI 的原生运行、UAC 取消、回滚与重启仍需在 Windows 机器验证
 - Ed25519 签名不代替 Developer ID、公证或 Authenticode。私钥保管和公钥迁移是发行责任，不能直接更换公钥让旧客户端失去信任链。
 - Homebrew Cask 仅在正式 macOS 包且配置了更新公钥时声明 `auto_updates true`。WinGet 继续识别 MSI 注册的版本。包管理器发布步骤见发行指南。
 - Gupi 的九种界面语言均覆盖更新入口、进度、失败和重启说明；原生引擎使用自带本地化。
+
+## Gallery 更新场景
+
+运行 `cargo run -p xtask --locked -- gallery ui --updates available`，在真实 Gupi 的「关于 → 更新」中检查，或打开菜单「检查更新…」。`--no-build` 可以复用已经构建的当前 debug 二进制。每次 Gallery 启动都会在 `127.0.0.1` 分配临时端口，并沿用隔离的配置、日志和数据目录。关闭 Gallery 后端口释放。再次试用时用 Gallery 命令启动。
+
+| 场景 | 本地服务的响应 |
+| --- | --- |
+| `available` | Latest 返回较新版本 |
+| `current` | Latest 返回当前工作区版本 |
+| `unpublished` | Latest 返回 404 |
+| `rate-limited` | Latest 返回 429 |
+| `invalid-response` | Latest 返回无效 JSON |
+| `connection-drop` | 读完请求后断开连接 |
+| `download-failed` | Latest 和 appcast 正常，ZIP 请求返回 503 |
+| `signature-mismatch` | Latest 和 appcast 正常，ZIP 的签名无效 |
+
+从启动输出取得 `Update mock` 地址。以 `http://127.0.0.1:49152` 为例，在 Gallery 运行中切换场景，然后回到 Gupi 点「重试」或重新检查。
+
+```sh
+curl --noproxy 127.0.0.1 -X POST http://127.0.0.1:49152/__gupi_gallery/scenario/current
+```
+
+`GUPI_UPDATE_ENDPOINT` 只在 debug 编译时接受 `http://127.0.0.1` 上的 HTTP 基地址，可以指定端口。无效地址会在检查时报告响应错误。Latest、发行页和 appcast 路径与 GitHub 路径一致，由本地基地址派生。release 二进制始终使用 GitHub。源码 Gallery 可以看到空闲、检查中、已是最新、未发布、有新版和检查失败。下载失败与签名不符的 HTTP 路径可单独检查，Sparkle／WinSparkle 的安装中和安装失败界面仍需通过应用状态回归和隔离打包链路验证。
 
 ## 已执行验证（2026-09-30）
 

@@ -5,7 +5,8 @@ use semver::Version;
 use serde::Deserialize;
 use std::time::Duration;
 
-const LATEST: &str = "https://api.github.com/repos/suxiaoshao/gupi/releases/latest";
+const LATEST_PATH: &str = "/repos/suxiaoshao/gupi/releases/latest";
+const RELEASE_TAG_PATH: &str = "/suxiaoshao/gupi/releases/tag/";
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ struct PublishedRelease {
     prerelease: bool,
 }
 
-fn parse(bytes: &[u8]) -> Result<Option<Release>, Problem> {
+fn parse(bytes: &[u8], release_base: &str) -> Result<Option<Release>, Problem> {
     let release: PublishedRelease =
         serde_json::from_slice(bytes).map_err(|_| Problem::InvalidResponse)?;
     if release.draft || release.prerelease {
@@ -70,8 +71,8 @@ fn parse(bytes: &[u8]) -> Result<Option<Release>, Problem> {
     if !version.pre.is_empty() {
         return Ok(None);
     }
-    // Construct the destination from our fixed repository, never a remote URL field.
-    let mut url = url::Url::parse("https://github.com/suxiaoshao/gupi/releases/tag/").unwrap();
+    // Construct the destination from the configured repository, never a remote URL field.
+    let mut url = url::Url::parse(release_base).map_err(|_| Problem::InvalidResponse)?;
     url.path_segments_mut()
         .unwrap()
         .pop_if_empty()
@@ -93,18 +94,61 @@ pub async fn latest(cache: Option<Cache>) -> Result<Cache, Problem> {
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| Problem::Network)?;
-    fetch(&client, LATEST, cache).await
+        .redirect(reqwest::redirect::Policy::none());
+
+    #[cfg(debug_assertions)]
+    if let Some(origin) = local_update_origin()? {
+        let client = client
+            .https_only(false)
+            .no_proxy()
+            .build()
+            .map_err(|_| Problem::Network)?;
+        return fetch(&client, &origin, &origin, cache).await;
+    }
+
+    let client = client.build().map_err(|_| Problem::Network)?;
+    fetch(
+        &client,
+        "https://api.github.com",
+        "https://github.com",
+        cache,
+    )
+    .await
 }
 
-async fn fetch(client: &Client, endpoint: &str, cache: Option<Cache>) -> Result<Cache, Problem> {
-    let response = request(client, endpoint, cache.as_ref())
+#[cfg(debug_assertions)]
+fn local_update_origin() -> Result<Option<String>, Problem> {
+    let Some(raw) = std::env::var_os("GUPI_UPDATE_ENDPOINT") else {
+        return Ok(None);
+    };
+    let url = raw.to_str().and_then(|raw| url::Url::parse(raw).ok());
+    // The debug override is a local fixture, with no redirects to remote hosts.
+    url.filter(|url| {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+    .map(|url| Some(url.origin().ascii_serialization()))
+    .ok_or(Problem::InvalidResponse)
+}
+
+async fn fetch(
+    client: &Client,
+    api_origin: &str,
+    release_origin: &str,
+    cache: Option<Cache>,
+) -> Result<Cache, Problem> {
+    let endpoint = format!("{api_origin}{LATEST_PATH}");
+    let release_base = format!("{release_origin}{RELEASE_TAG_PATH}");
+    let response = request(client, &endpoint, cache.as_ref())
         .send()
         .await
         .map_err(|_| Problem::Network)?;
-    read_response(response, cache).await
+    read_response(response, cache, &release_base).await
 }
 
 fn request(client: &Client, endpoint: &str, cache: Option<&Cache>) -> reqwest::RequestBuilder {
@@ -121,6 +165,7 @@ fn request(client: &Client, endpoint: &str, cache: Option<&Cache>) -> reqwest::R
 async fn read_response(
     mut response: reqwest::Response,
     cache: Option<Cache>,
+    release_base: &str,
 ) -> Result<Cache, Problem> {
     match response.status() {
         StatusCode::NOT_MODIFIED => return cache.ok_or(Problem::InvalidResponse),
@@ -146,7 +191,7 @@ async fn read_response(
     }
     Ok(Cache {
         etag,
-        release: parse(&body)?,
+        release: parse(&body, release_base)?,
     })
 }
 

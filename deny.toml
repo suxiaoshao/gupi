@@ -18,15 +18,6 @@ all-features = true
 unmaintained = "workspace"
 unsound = "workspace"
 yanked = "deny"
-# Linux and macOS xtask still compile tauri-bundler for shared bundle settings
-# types. Only the Windows MSI path calls it.
-# Ignores apply to every version of the advisory's crate.
-ignore = [
-  { id = "RUSTSEC-2023-0071", expiry = "2027-03-01", reason = "rsa 0.9 comes from xtask -> tauri-bundler -> tauri-macos-sign on macOS and from its rpm -> pgp branch on Linux. macOS writes the app itself and signs with Apple codesign. Linux writes debs directly. Neither path uses these RSA private-key operations. No fixed rsa release." },
-  { id = "RUSTSEC-2025-0144", expiry = "2027-03-01", reason = "ml-dsa 0.0.4 comes from Linux xtask -> tauri-bundler -> rpm -> pgp. The Debian writer never invokes RPM or PGP." },
-  { id = "RUSTSEC-2026-0387", expiry = "2027-03-01", reason = "crypto-bigint 0.5.5 comes from Linux xtask -> tauri-bundler -> rpm -> pgp, including its curve dependencies. The Debian writer never invokes RPM or PGP." },
-  { id = "RUSTSEC-2026-0620", expiry = "2027-03-01", reason = "curve25519-dalek 4.1.3 comes from Linux xtask -> tauri-bundler -> rpm -> pgp, including its Ed25519 and X25519 dependencies. The Debian writer never invokes RPM or PGP. The separate 5.x line stays at 5.1.0 or later." },
-]
 
 [licenses]
 # Licenses present in the current graph. A new license needs a review.
@@ -38,7 +29,6 @@ allow = [
   "BSD-3-Clause",
   "BSL-1.0",
   "CC0-1.0",
-  "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
   "MIT-0",
@@ -46,7 +36,6 @@ allow = [
   "Unicode-3.0",
   "Unlicense",
   "Zlib",
-  "bzip2-1.0.6",
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "deny"
@@ -61,7 +50,6 @@ ignore-sources = ["https://github.com/suxiaoshao/gpui"]
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
-# The advisory ignore below the 5.x line is by ID, so forbid the unfixed 5.x release separately.
 deny = [{ crate = "curve25519-dalek:>=5.0.0,<5.1.0", reason = "RUSTSEC-2026-0620 is fixed in 5.1.0." }]
 
 [sources]

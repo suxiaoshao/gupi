@@ -61,37 +61,7 @@ pub fn sdk(root: &Path, platform: &str) -> Result<PathBuf> {
         _ => return Err(XtaskError::msg("updater platform must be macos or windows")),
     };
     let cache = root.join("target/updater");
-    fs::create_dir_all(&cache)?;
-    let archive = cache.join(url.rsplit('/').next().unwrap());
-    if !archive.is_file() {
-        let download = tempfile::NamedTempFile::new_in(&cache)?;
-        crate::cmd::run_cmd_os(
-            "curl",
-            &[
-                "--fail".as_ref(),
-                "--location".as_ref(),
-                "--silent".as_ref(),
-                "--show-error".as_ref(),
-                "--proto".as_ref(),
-                "=https".as_ref(),
-                "--max-time".as_ref(),
-                "180".as_ref(),
-                "--output".as_ref(),
-                download.path().as_os_str(),
-                url.as_ref(),
-            ],
-            None,
-        )?;
-        if crate::release::sha256(download.path())? != hash {
-            return Err(XtaskError::msg("updater SDK checksum mismatch"));
-        }
-        download
-            .persist(&archive)
-            .map_err(|error| XtaskError::msg(error.to_string()))?;
-    }
-    if crate::release::sha256(&archive)? != hash {
-        return Err(XtaskError::msg("cached updater SDK checksum mismatch"));
-    }
+    let archive = pinned_download(&cache, url, hash)?;
     let unpacked = cache.join(name);
     if !unpacked.join(".verified").is_file() {
         if unpacked.exists() {
@@ -111,4 +81,43 @@ pub fn sdk(root: &Path, platform: &str) -> Result<PathBuf> {
         fs::write(unpacked.join(".verified"), hash)?;
     }
     Ok(unpacked)
+}
+
+/// Downloads `url` into `cache` once and returns it after checking its SHA-256.
+pub(crate) fn pinned_download(cache: &Path, url: &str, hash: &str) -> Result<PathBuf> {
+    fs::create_dir_all(cache)?;
+    let archive = cache.join(url.rsplit('/').next().unwrap());
+    if !archive.is_file() {
+        let download = tempfile::NamedTempFile::new_in(cache)?;
+        crate::cmd::run_cmd_os(
+            "curl",
+            &[
+                "--fail".as_ref(),
+                "--location".as_ref(),
+                "--silent".as_ref(),
+                "--show-error".as_ref(),
+                "--proto".as_ref(),
+                "=https".as_ref(),
+                "--max-time".as_ref(),
+                "180".as_ref(),
+                "--output".as_ref(),
+                download.path().as_os_str(),
+                url.as_ref(),
+            ],
+            None,
+        )?;
+        if crate::release::sha256(download.path())? != hash {
+            return Err(XtaskError::msg(format!("{url}: checksum mismatch")));
+        }
+        download
+            .persist(&archive)
+            .map_err(|error| XtaskError::msg(error.to_string()))?;
+    }
+    if crate::release::sha256(&archive)? != hash {
+        return Err(XtaskError::msg(format!(
+            "{}: cached download checksum mismatch",
+            archive.display()
+        )));
+    }
+    Ok(archive)
 }

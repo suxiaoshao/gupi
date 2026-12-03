@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Gupi Windows installer, built by `xtask bundle` with WiX Toolset 7.
+
+  Derived from tauri-bundler 2.10.6 src/bundle/windows/msi/main.wxs:
+    Copyright 2016-2019 Cargo-Bundle developers <https://github.com/burtonageo/cargo-bundle>
+    Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+    SPDX-License-Identifier: Apache-2.0
+    SPDX-License-Identifier: MIT
+
+  Changes: WiX v4+ schema; Gupi's values written in; WebView2, deep links, file
+  associations, merge modules, external fragments, banners, license, homepage and the
+  elevated update task removed; payload harvested by Files instead of generated
+  components with random GUIDs.
+
+  IDENTITY: every value marked below comes from the published v0.1.16 MSIs (all nine
+  cultures). Changing one installs a second Gupi beside the first. The component GUIDs
+  are written out because WiX v4+ derives a different GUID for a registry key path
+  than WiX 3 did. `xtask release compare-msi` checks them.
+
+  Build variables: Version, MainExe, PayloadDir, IconFile.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- IDENTITY: UpgradeCode, Manufacturer, Name, perMachine. -->
+  <Package Name="Gupi"
+           Manufacturer="CN=Sushao"
+           Version="$(var.Version)"
+           UpgradeCode="{F313F9E4-E812-52D2-BCC7-2E5A5473D456}"
+           Language="!(loc.PackageLanguage)"
+           Codepage="!(loc.PackageCodepage)"
+           InstallerVersion="450"
+           Scope="perMachine"
+           Compressed="yes">
+    <SummaryInformation Keywords="Installer" Codepage="!(loc.PackageCodepage)" />
+
+    <!-- Reinstall all files, registry entries and shortcuts. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- Set by gupi-update-helper's passive install to start Gupi afterwards. -->
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <Property Id="LAUNCHAPPARGS" Secure="yes" />
+
+    <!-- IDENTITY: RemoveExistingProducts right after InstallInitialize; any installed
+         version and culture is replaced, older ones included (tauri-bundler's default).
+         Without IgnoreLanguage WiX 4+ limits the Upgrade row to this MSI's language, so
+         another culture's MSI would install beside the existing Gupi. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" IgnoreLanguage="yes" />
+
+    <InstallExecuteSequence>
+      <RemoveShortcuts Condition="Installed AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="LaunchApplication" After="InstallFinalize" Condition="AUTOLAUNCHAPP AND NOT Installed" />
+    </InstallExecuteSequence>
+
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+    <Icon Id="ProductIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <!-- IDENTITY: no Repair or Modify in Apps & Features. -->
+    <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
+    <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute" />
+    <!-- Gupi's updater reads InstallLocation to find the installed culture. -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
+
+    <!-- IDENTITY: reuse the previous install directory. The last successful search wins,
+         so the MSI's InstallDir value takes priority over the key's default value. -->
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\CN=Sushao\Gupi" Type="raw" />
+      <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\CN=Sushao\Gupi" Name="InstallDir" Type="raw" />
+    </Property>
+
+    <!-- IDENTITY: an upgrade re-creates the desktop shortcut only if the user kept it. -->
+    <Property Id="DESKTOPSHORTCUTEXISTS" Secure="yes">
+      <DirectorySearch Id="DesktopShortcutSearch" Path="[DesktopFolder]" Depth="0">
+        <FileSearch Id="DesktopShortcutFile" Name="Gupi.lnk" />
+      </DirectorySearch>
+    </Property>
+
+    <!-- IDENTITY: launch checkbox on the last dialog, checked by default. -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchApplication" Impersonate="yes" FileRef="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLDIR" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+      <!-- No license dialog. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="1" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="1" />
+    </UI>
+
+    <StandardDirectory Id="DesktopFolder">
+      <!-- IDENTITY: GUID, condition and registry key path. -->
+      <Component Id="ApplicationShortcutDesktop" Guid="{B0023A55-D9AD-5802-9645-4BBE59661539}" Condition="NOT WIX_UPGRADE_DETECTED OR DESKTOPSHORTCUTEXISTS">
+        <Shortcut Id="ApplicationDesktopShortcut" Name="Gupi" Description="Runs Gupi" Target="[!Path]" WorkingDirectory="INSTALLDIR" />
+        <RemoveFolder Id="DesktopFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\CN=Sushao\Gupi" Name="Desktop Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="Gupi" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Gupi" />
+    </StandardDirectory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <!-- IDENTITY: GUID and the InstallDir value read back by PrevInstallDirWithName. -->
+      <Component Id="RegistryEntries" Guid="{32457E38-BE48-5770-83A6-AE2FCAF7F09A}">
+        <RegistryKey Root="HKCU" Key="Software\CN=Sushao\Gupi">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+
+      <!-- IDENTITY: GUID (tauri-bundler's v5 UUID of top.sushao.gupi), file id and name. -->
+      <Component Id="Path" Guid="{BEB3C201-4AD0-548B-A84E-9D0970B27037}">
+        <File Id="Path" Source="$(var.MainExe)" Name="gupi.exe" KeyPath="yes" Checksum="yes" />
+      </Component>
+
+      <!-- IDENTITY: GUID and registry key path. -->
+      <Component Id="CMP_UninstallShortcut" Guid="{F157D52A-6EE5-557B-8768-CDC98E8C5D63}">
+        <Shortcut Id="UninstallShortcut" Name="Uninstall Gupi" Description="Uninstalls Gupi" Target="[System64Folder]msiexec.exe" Arguments="/x [ProductCode]" />
+        <RemoveFolder Id="INSTALLDIR" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\CN=Sushao\Gupi" Name="Uninstaller Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <!-- IDENTITY: GUID and registry key path; the AppUserModelID matches the app. -->
+      <Component Id="ApplicationShortcut" Guid="{428DCFB1-7E75-5B03-92F5-E7CE25115461}">
+        <Shortcut Id="ApplicationStartMenuShortcut" Name="Gupi" Description="Runs Gupi" Target="[!Path]" Icon="ProductIcon" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="top.sushao.gupi" />
+        </Shortcut>
+        <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\CN=Sushao\Gupi" Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Notices and, in updater builds, WinSparkle and gupi-update-helper.exe, as staged
+         by xtask. WiX derives each component GUID from the file's install path. -->
+    <ComponentGroup Id="Payload" Directory="INSTALLDIR">
+      <Files Include="$(var.PayloadDir)\**" />
+    </ComponentGroup>
+
+    <Feature Id="MainProgram" Title="Application" Description="!(loc.InstallAppFeature)" Level="1" ConfigurableDirectory="INSTALLDIR" AllowAdvertise="no" Display="expand" AllowAbsent="no">
+      <ComponentRef Id="RegistryEntries" />
+      <ComponentGroupRef Id="Payload" />
+
+      <Feature Id="ShortcutsFeature" Title="Shortcuts" Level="1">
+        <ComponentRef Id="Path" />
+        <ComponentRef Id="CMP_UninstallShortcut" />
+        <ComponentRef Id="ApplicationShortcut" />
+        <ComponentRef Id="ApplicationShortcutDesktop" />
+      </Feature>
+
+      <!-- Feature name kept for MigrateFeatureStates; it has never changed PATH. -->
+      <Feature Id="Environment" Title="PATH Environment Variable" Description="!(loc.PathEnvVarFeature)" Level="1">
+        <ComponentRef Id="Path" />
+      </Feature>
+    </Feature>
+  </Package>
+</Wix>

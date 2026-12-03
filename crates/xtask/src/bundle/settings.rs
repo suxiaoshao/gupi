@@ -2,11 +2,54 @@ use crate::error::{Result, XtaskError};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use tauri_bundler::{
-    AppCategory, BundleSettings, PackageSettings, WixLanguage, WixLanguageConfig, WixSettings,
-};
-use tauri_utils::config::{DeepLinkProtocol, WebviewInstallMode};
+use std::path::Path;
+
+pub(crate) struct PackageSettings {
+    pub(crate) product_name: String,
+    pub(crate) version: String,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) description: String,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) authors: Option<Vec<String>>,
+}
+
+pub(crate) struct BundleSettings {
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub(crate) identifier: Option<String>,
+    pub(crate) publisher: Option<String>,
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    pub(crate) category: Option<BundleCategory>,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) short_description: Option<String>,
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) long_description: Option<String>,
+    #[cfg(target_os = "linux")]
+    pub(crate) deb_dependencies: Option<Vec<String>>,
+    pub(crate) resources: HashMap<String, String>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) enum BundleCategory {
+    DeveloperTool,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+impl BundleCategory {
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub(crate) fn macos(self) -> &'static str {
+        match self {
+            Self::DeveloperTool => "public.app-category.developer-tools",
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn freedesktop(self) -> &'static str {
+        match self {
+            Self::DeveloperTool => "Development;",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BundleLocalization {
@@ -134,19 +177,10 @@ struct Manifest {
 struct ManifestPackage {
     name: String,
     version: String,
-    #[serde(default)]
+    #[cfg(any(target_os = "linux", test))]
     description: Option<String>,
-    #[serde(default)]
-    homepage: Option<String>,
-    #[serde(default)]
+    #[cfg(any(target_os = "linux", test))]
     authors: Option<Vec<String>>,
-    #[serde(rename = "default-run", default)]
-    default_run: Option<String>,
-    #[serde(default)]
-    license: Option<String>,
-    #[serde(rename = "license-file", default)]
-    license_file: Option<String>,
-    #[serde(default)]
     metadata: Option<ManifestMetadata>,
 }
 
@@ -156,33 +190,26 @@ struct ManifestMetadata {
     bundle: Option<ManifestBundle>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ManifestBundle {
-    #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
     identifier: Option<String>,
-    #[serde(default)]
     publisher: Option<String>,
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default)]
-    homepage: Option<String>,
-    #[serde(default)]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
+    category: Option<BundleCategory>,
+    #[cfg(any(target_os = "linux", test))]
     short_description: Option<String>,
-    #[serde(default)]
+    #[cfg(any(target_os = "linux", test))]
     long_description: Option<String>,
-    #[serde(default)]
-    deep_link_protocols: Option<Vec<DeepLinkProtocol>>,
-    #[serde(default)]
+    deep_link_protocols: Option<Vec<toml::Value>>,
     localizations: Option<Vec<String>>,
-    #[serde(default)]
+    #[cfg(target_os = "linux")]
     deb: Option<ManifestDeb>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct ManifestDeb {
-    #[serde(default)]
     depends: Option<Vec<String>>,
 }
 
@@ -228,62 +255,19 @@ pub fn read_bundle_settings(
     })?;
 
     let Manifest { package } = manifest;
-    let ManifestPackage {
-        name,
-        version,
-        description,
-        homepage,
-        authors,
-        default_run,
-        license,
-        license_file,
-        metadata,
-    } = package;
-    let declared_localizations = metadata
-        .as_ref()
-        .and_then(|metadata| metadata.bundle.as_ref())
-        .and_then(|bundle| bundle.localizations.clone());
-    let localizations = resolve_bundle_localizations(declared_localizations.as_deref())?;
-    let bundle = metadata.and_then(|metadata| metadata.bundle);
-
-    let product_name = bundle
-        .as_ref()
-        .and_then(|bundle| bundle.name.clone())
-        .unwrap_or(name);
-    let description = description.unwrap_or_default();
-
-    let mut bundle_settings = BundleSettings::default();
-    if let Some(bundle) = bundle {
-        bundle_settings.identifier = bundle.identifier;
-        bundle_settings.publisher = bundle.publisher.or_else(|| {
-            bundle_settings
-                .identifier
-                .as_deref()
-                .and_then(infer_publisher_from_identifier)
-        });
-        bundle_settings.category = bundle
-            .category
-            .as_deref()
-            .map(parse_app_category)
-            .transpose()?;
-        bundle_settings.short_description = bundle.short_description;
-        bundle_settings.long_description = bundle.long_description;
-        bundle_settings.homepage = bundle.homepage.or_else(|| homepage.clone());
-        bundle_settings.deep_link_protocols = bundle.deep_link_protocols;
-        if let Some(deb) = bundle.deb {
-            bundle_settings.deb.depends = deb.depends;
-        }
+    let bundle = package
+        .metadata
+        .and_then(|metadata| metadata.bundle)
+        .unwrap_or_default();
+    if bundle
+        .deep_link_protocols
+        .is_some_and(|protocols| !protocols.is_empty())
+    {
+        return Err(XtaskError::msg(
+            "deep link protocols are not supported by the bundle writers",
+        ));
     }
-
-    if bundle_settings.homepage.is_none() {
-        bundle_settings.homepage = homepage.clone();
-    }
-
-    // Gupi renders with GPUI; its MSI must not download the WebView2 bootstrapper.
-    bundle_settings.windows.webview_install_mode = WebviewInstallMode::Skip;
-    bundle_settings.license = license;
-    bundle_settings.license_file =
-        license_file.map(|path| resolve_manifest_path(manifest_dir, &path));
+    let localizations = resolve_bundle_localizations(bundle.localizations.as_deref())?;
     let mut resources = macos_bundle_localization_resources(manifest_dir, &localizations)?;
     resources.insert(
         manifest_dir
@@ -292,55 +276,35 @@ pub fn read_bundle_settings(
             .into_owned(),
         "THIRD_PARTY_NOTICES.md".into(),
     );
-    bundle_settings.resources_map = Some(resources);
-
-    if declared_localizations.is_some() {
-        let wix_languages = localizations
-            .iter()
-            .map(|localization| {
-                let relative_path =
-                    Path::new("build-assets/locales/wix").join(localization.wix_locale_file);
-                let locale_path =
-                    resolve_manifest_path(manifest_dir, &relative_path.to_string_lossy());
-                if !locale_path.is_file() {
-                    return Err(XtaskError::msg(format!(
-                        "missing WiX localization file {}",
-                        locale_path.display()
-                    )));
-                }
-                Ok((
-                    localization.wix_language.to_string(),
-                    WixLanguageConfig {
-                        locale_path: Some(locale_path),
-                    },
-                ))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        bundle_settings.windows.wix = Some(WixSettings {
-            language: WixLanguage(wix_languages),
-            ..WixSettings::default()
-        });
-    }
-
     let package_settings = PackageSettings {
-        product_name,
-        version,
-        description,
-        homepage,
-        authors,
-        default_run,
+        product_name: bundle.name.unwrap_or(package.name),
+        version: package.version,
+        #[cfg(any(target_os = "linux", test))]
+        description: package.description.unwrap_or_default(),
+        #[cfg(any(target_os = "linux", test))]
+        authors: package.authors,
+    };
+    let bundle_settings = BundleSettings {
+        publisher: bundle.publisher.or_else(|| {
+            bundle
+                .identifier
+                .as_deref()
+                .and_then(infer_publisher_from_identifier)
+        }),
+        #[cfg(any(target_os = "macos", all(test, unix)))]
+        identifier: bundle.identifier,
+        #[cfg(any(target_os = "linux", target_os = "macos", test))]
+        category: bundle.category,
+        #[cfg(any(target_os = "linux", test))]
+        short_description: bundle.short_description,
+        #[cfg(any(target_os = "linux", test))]
+        long_description: bundle.long_description,
+        #[cfg(target_os = "linux")]
+        deb_dependencies: bundle.deb.and_then(|deb| deb.depends),
+        resources,
     };
 
     Ok((package_settings, bundle_settings, localizations))
-}
-
-fn resolve_manifest_path(manifest_dir: &Path, path: &str) -> PathBuf {
-    let path = Path::new(path);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        manifest_dir.join(path)
-    }
 }
 
 fn macos_bundle_localization_resources(
@@ -420,18 +384,6 @@ fn infer_publisher_from_identifier(identifier: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn parse_app_category(category: &str) -> Result<AppCategory> {
-    category.parse().map_err(|suggestion| {
-        let message = match suggestion {
-            Some(suggestion) => {
-                format!("invalid bundle category `{category}`, did you mean `{suggestion}`?")
-            }
-            None => format!("invalid bundle category `{category}`"),
-        };
-        XtaskError::msg(message)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,16 +398,6 @@ mod tests {
             Some(package.version.as_str()),
             value["workspace"]["package"]["version"].as_str()
         );
-    }
-
-    #[test]
-    fn msi_never_installs_webview2() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (_, bundle, _) = read_bundle_settings(&root.join("Cargo.toml")).unwrap();
-        assert!(matches!(
-            bundle.windows.webview_install_mode,
-            WebviewInstallMode::Skip
-        ));
     }
 
     #[test]

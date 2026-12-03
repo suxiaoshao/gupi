@@ -63,6 +63,16 @@ pub enum ReleaseCommand {
     Prepare(ReleaseArgs),
     /// Collect packages in dist/, write checksums, distribution/ and the draft inputs.
     Collect(ReleaseArgs),
+    /// Compare the upgrade identity of an MSI with a published one of the same culture.
+    CompareMsi(CompareMsiArgs),
+}
+
+#[derive(Args)]
+pub struct CompareMsiArgs {
+    /// Published MSI, or a directory of `msiinfo export` <Table>.idt files.
+    pub baseline: PathBuf,
+    /// New MSI, or a directory of exports.
+    pub candidate: PathBuf,
 }
 
 #[derive(Args)]
@@ -81,6 +91,11 @@ pub struct BundleArgs {
     /// Open the English MSI after packaging (Windows only).
     #[arg(short = 'i', long)]
     pub install: bool,
+    /// Accept the WiX Toolset OSMF EULA with this id (`wix7`) for the MSI build only;
+    /// see docs/releasing.md. Windows only.
+    #[arg(long, env = "GUPI_WIX_ACCEPT_EULA")]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub wix_accept_eula: Option<String>,
     /// Development uses an ad-hoc signature; developer-id requires notarization.
     #[arg(long, env = "GUPI_MACOS_SIGNING", value_enum, default_value_t = MacosSigning::Development)]
     pub macos_signing: MacosSigning,

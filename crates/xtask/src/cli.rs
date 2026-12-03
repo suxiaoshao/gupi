@@ -18,6 +18,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: crate::gallery::GalleryCommand,
     },
+    /// Record and summarize Runtime Gallery performance traces.
+    Performance {
+        #[command(subcommand)]
+        command: crate::performance::PerformanceCommand,
+    },
     /// Prepare archived WinGet manifests and check whether an update can be submitted.
     Winget(WingetArgs),
     /// Prepare native updater SDKs or generate an update signing key.

@@ -3,6 +3,7 @@ use crate::error::Result;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use crate::error::XtaskError;
 use clap::{Args, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod cleanup;
@@ -58,6 +59,15 @@ pub struct RuntimeArgs {
     prepare_only: bool,
     #[arg(long)]
     changes: bool,
+    /// Load an already built Gupi into the standard Gallery app on macOS.
+    #[arg(long, conflicts_with_all = ["no_build", "prepare_only"])]
+    binary: Option<PathBuf>,
+    /// Reuse the Gallery app in this private fixture directory.
+    #[arg(long, requires = "binary")]
+    fixture: Option<PathBuf>,
+    /// Seed the fixture with one unsent draft.
+    #[arg(long)]
+    draft: Option<String>,
 }
 pub fn run(command: GalleryCommand) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -71,4 +81,23 @@ pub fn run(command: GalleryCommand) -> Result<()> {
             "Gallery supports macOS and Linux only; Windows is not supported",
         ))
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn record_runtime(
+    binary: PathBuf,
+    fixture: PathBuf,
+    capture: &crate::performance::Capture<'_>,
+) -> Result<()> {
+    launch::runtime(
+        RuntimeArgs {
+            no_build: false,
+            prepare_only: false,
+            changes: true,
+            binary: Some(binary),
+            fixture: Some(fixture),
+            draft: Some("baseline".into()),
+        },
+        Some(capture),
+    )
 }

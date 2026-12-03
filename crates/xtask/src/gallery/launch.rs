@@ -6,7 +6,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     env, fs,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -20,7 +20,7 @@ const DIRECTORIES: &[&str] = &["config", "logs", "data", "agent", "sessions"];
 pub(super) fn run(command: GalleryCommand) -> Result<()> {
     match command {
         GalleryCommand::Ui(args) => ui(args),
-        GalleryCommand::Runtime(args) => runtime(args),
+        GalleryCommand::Runtime(args) => runtime(args, None),
     }
 }
 fn ui(args: UiArgs) -> Result<()> {
@@ -43,30 +43,7 @@ fn ui(args: UiArgs) -> Result<()> {
     let binary = binary(&repo, args.no_build, args.prepare_only)?;
     let root = fixture(cleanup::PREFIX, &["project-a", "project-b"])?;
     let overrides = overrides(&root)?;
-    let mut environment: Environment = [
-        "PATH",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "LANG",
-        "LC_ALL",
-        "USER",
-        "LOGNAME",
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XDG_RUNTIME_DIR",
-        "SystemRoot",
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        env::var_os(key).map(|value| {
-            value
-                .into_string()
-                .map(|value| (key.to_owned(), value))
-                .map_err(|_| XtaskError::msg("Non-UTF-8 gallery environment"))
-        })
-    })
-    .collect::<Result<_>>()?;
+    let mut environment = launch_environment()?;
     environment.extend(overrides);
     let update_server = args
         .updates
@@ -95,7 +72,7 @@ fn ui(args: UiArgs) -> Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    let binary = bundle(&root, &binary, &environment)?;
+    let binary = bundle(&root, "project-a", &binary, &environment)?;
     #[cfg(target_os = "linux")]
     let binary = {
         // Keep the running UI executable inside its fixture so explicit
@@ -126,11 +103,36 @@ fn ui(args: UiArgs) -> Result<()> {
     }
     result
 }
-fn runtime(args: RuntimeArgs) -> Result<()> {
+pub(super) fn runtime(
+    args: RuntimeArgs,
+    capture: Option<&crate::performance::Capture<'_>>,
+) -> Result<()> {
     let repo = context::workspace_root()?;
     let pi = which::which("pi").map_err(|_| XtaskError::msg("Pi executable not found in PATH"))?;
-    let binary = binary(&repo, args.no_build, args.prepare_only)?;
-    let root = fixture("gupi-runtime-gallery-", &["project"])?;
+    let custom_binary = args.binary.map(|path| path.canonicalize()).transpose()?;
+    let binary = match &custom_binary {
+        Some(path) if path.is_file() => path.clone(),
+        Some(_) => return Err(XtaskError::msg("Gallery binary must be a file")),
+        None => binary(&repo, args.no_build, args.prepare_only)?,
+    };
+    let (root, _lease) = match args.fixture {
+        Some(path) => {
+            let root = named_fixture(&path)?;
+            let lease = fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(root.join("gallery.lock"))?;
+            lease.try_lock().map_err(|error| match error {
+                fs::TryLockError::WouldBlock => XtaskError::msg("This Gallery is already running"),
+                fs::TryLockError::Error(error) => error.into(),
+            })?;
+            create_fixture_directories(&root, &["project"])?;
+            (root, Some(lease))
+        }
+        None => (fixture("gupi-runtime-gallery-", &["project"])?, None),
+    };
     let mut overrides = overrides(&root)?;
     overrides.insert(
         "GUPI_RUNTIME_PROJECT".into(),
@@ -155,7 +157,29 @@ fn runtime(args: RuntimeArgs) -> Result<()> {
             "read,write,edit,bash,find,grep,ls,runtime_check",
         ],
     )?;
-    config(&root, &wrapper, false)?;
+    let trace = capture
+        .map(|capture| capture.trace.as_os_str().to_owned())
+        .or_else(|| env::var_os("GUPI_PERFORMANCE_TRACE"));
+    config(&root, &wrapper, trace.is_some())?;
+    if let Some(draft) = args.draft {
+        seed_draft(&root, &draft)?;
+    }
+    if let Some(trace) = trace {
+        overrides.insert(
+            "GUPI_PERFORMANCE_TRACE".into(),
+            text(Path::new(&trace))?.into(),
+        );
+    }
+    if capture.is_some() {
+        let home = root.join("home");
+        let scratch = root.join("tmp");
+        fs::create_dir(&home)?;
+        fs::create_dir(&scratch)?;
+        overrides.insert("HOME".into(), text(&home)?.into());
+        for key in ["TMPDIR", "TMP", "TEMP"] {
+            overrides.insert(key.into(), text(&scratch)?.into());
+        }
+    }
     // Only explicit fixture overrides, never inherited potentially sensitive env.
     fs::write(
         root.join("environment.json"),
@@ -172,19 +196,122 @@ fn runtime(args: RuntimeArgs) -> Result<()> {
             "发送任意文字开始，两轮思考和工具调用约需几分钟。"
         }
     );
-    if !args.prepare_only {
-        // Runtime intentionally retains inherited variables, with isolated data
-        // paths overriding them; it does not create a relaunchable bundle.
-        let status = Command::new(binary)
+    if args.prepare_only {
+        return Ok(());
+    }
+    if custom_binary.is_some() {
+        let mut environment = launch_environment()?;
+        environment.extend(overrides);
+        #[cfg(target_os = "macos")]
+        let binary = {
+            let executable = bundle(&root, "project", &binary, &environment)?;
+            println!(
+                "Gallery app: {}",
+                root.join("Gupi UI Gallery.app").display()
+            );
+            executable
+        };
+        let log = fs::File::create(root.join("logs/process.log"))?;
+        let mut process = Command::new(binary)
+            .env_clear()
+            .envs(&environment)
+            .current_dir(root.join("project"))
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()?;
+        fs::write(root.join("gupi.pid"), process.id().to_string())?;
+        println!("Gupi PID: {}; exit with Cmd+Q when finished.", process.id());
+        #[cfg(target_os = "macos")]
+        if let Some(capture) = capture {
+            return runtime_status(capture.wait(&mut process, &root)?);
+        }
+        return runtime_status(process.wait()?);
+    }
+    runtime_status(
+        Command::new(binary)
             .envs(&overrides)
             .current_dir(root.join("project"))
-            .status()?;
-        if !status.success() {
-            return Err(XtaskError::msg(format!("Runtime gallery exited: {status}")));
-        }
+            .status()?,
+    )
+}
+
+fn runtime_status(status: std::process::ExitStatus) -> Result<()> {
+    if status.success() {
+        Ok(())
+    } else {
+        Err(XtaskError::msg(format!("Runtime gallery exited: {status}")))
     }
+}
+
+fn launch_environment() -> Result<Environment> {
+    [
+        "PATH",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "LC_ALL",
+        "USER",
+        "LOGNAME",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "SystemRoot",
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        env::var_os(key).map(|value| {
+            value
+                .into_string()
+                .map(|value| (key.to_owned(), value))
+                .map_err(|_| XtaskError::msg("Non-UTF-8 gallery environment"))
+        })
+    })
+    .collect()
+}
+
+fn seed_draft(root: &Path, text_value: &str) -> Result<()> {
+    let draft = toml::Table::from_iter([
+        ("key".to_owned(), "baseline".into()),
+        ("cwd".to_owned(), text(&root.join("project"))?.into()),
+        ("path".to_owned(), "".into()),
+        ("draft".to_owned(), text_value.into()),
+    ]);
+    let workspace = toml::Table::from_iter([("drafts".to_owned(), vec![draft].into())]);
+    fs::write(
+        root.join("config/conversations.toml"),
+        workspace.to_string(),
+    )?;
     Ok(())
 }
+
+fn named_fixture(path: &Path) -> Result<PathBuf> {
+    if !path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("gupi-runtime-gallery-"))
+    {
+        return Err(XtaskError::msg(
+            "Runtime Gallery fixture needs the gupi-runtime-gallery- prefix",
+        ));
+    }
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::getuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(XtaskError::msg(
+            "Runtime Gallery fixture must be a private owned directory",
+        ));
+    }
+    Ok(path.canonicalize()?)
+}
+
 fn fixture(prefix: &str, projects: &[&str]) -> Result<PathBuf> {
     let root = tempfile::Builder::new()
         .prefix(prefix)
@@ -192,10 +319,14 @@ fn fixture(prefix: &str, projects: &[&str]) -> Result<PathBuf> {
         .keep()
         .canonicalize()?;
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+    create_fixture_directories(&root, projects)?;
+    Ok(root)
+}
+fn create_fixture_directories(root: &Path, projects: &[&str]) -> Result<()> {
     for name in DIRECTORIES.iter().chain(projects.iter()) {
         fs::create_dir(root.join(name))?;
     }
-    Ok(root)
+    Ok(())
 }
 fn text(path: &Path) -> Result<&str> {
     path.to_str()
@@ -301,15 +432,33 @@ fn c_string(value: &[u8]) -> Result<String> {
     ))
 }
 #[cfg(target_os = "macos")]
-fn bundle(root: &Path, binary: &Path, environment: &Environment) -> Result<PathBuf> {
+fn bundle(root: &Path, project: &str, binary: &Path, environment: &Environment) -> Result<PathBuf> {
     let contents = root.join("Gupi UI Gallery.app/Contents");
-    fs::create_dir_all(contents.join("MacOS"))?;
+    let executable_dir = contents.join("MacOS");
+    for directory in [
+        contents.parent().expect("bundle directory"),
+        &contents,
+        &executable_dir,
+    ] {
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(directory)?
+            }
+            Ok(_) => return Err(XtaskError::msg("Gallery bundle path is not a directory")),
+            Err(error) => return Err(error.into()),
+        }
+    }
     let executable = contents.join("MacOS/gupi-bin");
-    fs::copy(binary, &executable)?;
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+    let replacement = tempfile::NamedTempFile::new_in(&executable_dir)?;
+    fs::copy(binary, replacement.path())?;
+    fs::set_permissions(replacement.path(), fs::Permissions::from_mode(0o700))?;
+    replacement
+        .persist(&executable)
+        .map_err(|error| error.error)?;
     let directories = DIRECTORIES
         .iter()
-        .chain(["project-a"].iter())
+        .chain([project].iter())
         .map(|name| c_string(root.join(name).as_os_str().as_bytes()))
         .collect::<Result<Vec<_>>>()?
         .join(",\n");
@@ -318,7 +467,7 @@ fn bundle(root: &Path, binary: &Path, environment: &Environment) -> Result<PathB
         .map(|(key, value)| c_string(format!("{key}={value}").as_bytes()))
         .collect::<Result<Vec<_>>>()?
         .join(",\n");
-    let project = c_string(root.join("project-a").as_os_str().as_bytes())?;
+    let project = c_string(root.join(project).as_os_str().as_bytes())?;
     let executable = c_string(executable.as_os_str().as_bytes())?;
     let source = format!(
         r#"#include <stdio.h>
@@ -345,20 +494,31 @@ int main(int argc, char **argv) {{
 "#
     );
     let source_path = root.join("gallery-bootstrap.c");
-    fs::write(&source_path, source)?;
-    fs::set_permissions(&source_path, fs::Permissions::from_mode(0o600))?;
     let bootstrap = contents.join("MacOS/gupi");
-    let status = Command::new("/usr/bin/cc")
-        .args(["-Os", "-Wall", "-Wextra", "-Werror"])
-        .arg(source_path)
-        .arg("-o")
-        .arg(&bootstrap)
-        .stdin(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(XtaskError::msg("Gallery bootstrap compilation failed"));
+    if !fs::symlink_metadata(&bootstrap).is_ok_and(|metadata| metadata.is_file())
+        || fs::read_to_string(&source_path).ok().as_deref() != Some(&source)
+    {
+        let replacement = tempfile::NamedTempFile::new_in(&executable_dir)?;
+        let source_file = tempfile::NamedTempFile::new_in(root)?;
+        fs::write(source_file.path(), &source)?;
+        let status = Command::new("/usr/bin/cc")
+            .args(["-Os", "-Wall", "-Wextra", "-Werror", "-x", "c"])
+            .arg(source_file.path())
+            .arg("-o")
+            .arg(replacement.path())
+            .stdin(Stdio::null())
+            .status()?;
+        if !status.success() {
+            return Err(XtaskError::msg("Gallery bootstrap compilation failed"));
+        }
+        fs::set_permissions(replacement.path(), fs::Permissions::from_mode(0o700))?;
+        replacement
+            .persist(&bootstrap)
+            .map_err(|error| error.error)?;
+        source_file
+            .persist(source_path)
+            .map_err(|error| error.error)?;
     }
-    fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o700))?;
     let mut plist = plist::Dictionary::new();
     for (key, value) in [
         ("CFBundleExecutable", "gupi"),
@@ -379,6 +539,14 @@ int main(int argc, char **argv) {{
                 .collect(),
         ),
     );
-    plist::Value::Dictionary(plist).to_file_xml(contents.join("Info.plist"))?;
+    let plist = plist::Value::Dictionary(plist);
+    let info = contents.join("Info.plist");
+    if !fs::symlink_metadata(&info).is_ok_and(|metadata| metadata.is_file())
+        || plist::Value::from_file(&info).ok().as_ref() != Some(&plist)
+    {
+        let replacement = tempfile::NamedTempFile::new_in(&contents)?;
+        plist.to_file_xml(replacement.path())?;
+        replacement.persist(info).map_err(|error| error.error)?;
+    }
     Ok(bootstrap)
 }

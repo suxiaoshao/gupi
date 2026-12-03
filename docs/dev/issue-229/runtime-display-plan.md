@@ -87,7 +87,7 @@ Pi 不需要与 Electron 使用同名顶层字段，但必须区分内部事件�
 
 ## 临时 Gallery
 
-`tests/fixtures/runtime-gallery.mjs` 的队列现在保存 FauxResponseFactory，在每次实际请求时创建回答和时间戳，最终回答同样处理；保留慢速输出和真实工具等待，不手工递增时间戳。
+`tests/fixtures/runtime-gallery.ts` 的队列现在保存 FauxResponseFactory，在每次实际请求时创建回答和时间戳，最终回答同样处理；保留慢速输出和真实工具等待，不手工递增时间戳。
 
 工厂修复针对原样本中 13 条回答批量构造、共用时间戳的问题。新消息仍沿用角色+时间戳匹配；本次 RPC 接入另外按当前流关联 assistant 的结束消息，处理 faux 中止时改变时间戳的情况。这不宣称解决全部可能的生产碰撞。
 

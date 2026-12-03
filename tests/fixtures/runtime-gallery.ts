@@ -2,14 +2,19 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { Type, fauxProvider, fauxAssistantMessage, fauxThinking, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  fauxProvider, fauxAssistantMessage, fauxThinking, fauxText, fauxToolCall,
+  type TextContent, type ThinkingContent, type ToolCall,
+} from "@earendil-works/pi-ai";
 import {
   createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition,
   createBashToolDefinition, createGrepToolDefinition, createFindToolDefinition,
   createLsToolDefinition,
+  type ExtensionAPI, type ExtensionContext, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { Type, type TSchema } from "typebox";
 
-export default function (pi) {
+export default function (pi: ExtensionAPI) {
   if (!process.env.GUPI_RUNTIME_PROJECT) throw new Error("Use cargo run -p xtask --locked -- gallery runtime to load this fixture.");
   const project = realpathSync(process.env.GUPI_RUNTIME_PROJECT);
   const provider = "gupi-runtime";
@@ -21,16 +26,16 @@ export default function (pi) {
   });
   pi.registerProvider(faux.provider);
 
-  const result = (text) => ({ content: [{ type: "text", text }], details: {} });
-  const assertProject = (ctx) => {
+  const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+  const assertProject = (ctx: Pick<ExtensionContext, "cwd" | "model">) => {
     if (realpathSync(ctx.cwd) !== project || ctx.model?.provider !== provider) {
       throw new Error("This fixture only runs in its temporary project with Runtime Gallery selected.");
     }
   };
   // Reuse the real tools. Delays make their running markers visible in Gupi.
-  for (const create of [createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition,
-    createBashToolDefinition, createGrepToolDefinition, createFindToolDefinition, createLsToolDefinition]) {
-    const tool = create(project);
+  function registerDelayedTool<Schema extends TSchema, Details, State>(
+    tool: ToolDefinition<Schema, Details, State>,
+  ) {
     pi.registerTool({
       ...tool,
       async execute(id, args, signal, onUpdate, ctx) {
@@ -40,6 +45,13 @@ export default function (pi) {
       },
     });
   }
+  registerDelayedTool(createReadToolDefinition(project));
+  registerDelayedTool(createWriteToolDefinition(project));
+  registerDelayedTool(createEditToolDefinition(project));
+  registerDelayedTool(createBashToolDefinition(project));
+  registerDelayedTool(createGrepToolDefinition(project));
+  registerDelayedTool(createFindToolDefinition(project));
+  registerDelayedTool(createLsToolDefinition(project));
   pi.registerTool({
     name: "runtime_check",
     label: "Runtime check",
@@ -71,15 +83,17 @@ export default function (pi) {
       "---\nname: gallery-writing\ndescription: 临时写作技能\n---\n\n# 输出规则\n\n过程说明与最终回答分开。报告包含完成项与验证结果。\n");
     writeFileSync(join(project, "notes.md"), "# 测试项目\n\nTODO: 检查消息顺序。\nTODO: 观察运行图标。\n");
 
-    const thinking = (text) => fauxThinking(text);
-    const text = (value) => fauxText(value);
-    const call = (name, args) => fauxToolCall(name, args);
-    const step = (...blocks) => () => fauxAssistantMessage(blocks, { stopReason: "toolUse" });
+    const thinking = (text: string) => fauxThinking(text);
+    const text = (value: string) => fauxText(value);
+    const call = (name: string, args: ToolCall["arguments"]) => fauxToolCall(name, args);
+    const step = (...blocks: (TextContent | ThinkingContent | ToolCall)[]) =>
+      () => fauxAssistantMessage(blocks, { stopReason: "toolUse" });
     if (process.env.GUPI_RUNTIME_GALLERY_CASE === "changes") {
       writeFileSync(join(project, "net.txt"), "value: 0\nstable context\n");
       writeFileSync(join(project, "fallback.txt"), "state: 0\ncontext: original\n");
       writeFileSync(join(project, "cancel.txt"), "before\n");
-      const edit = (path, oldText, newText) => call("edit", { path, edits: [{ oldText, newText }] });
+      const edit = (path: string, oldText: string, newText: string) =>
+        call("edit", { path, edits: [{ oldText, newText }] });
       faux.setResponses([
         step(text("展开 net.txt 观察同一个净差异视图更新；报告展示写入后的最终内容，fallback.txt 将演示无法合并的回退。"),
           edit("net.txt", "value: 0", "value: 1"),

@@ -136,7 +136,6 @@
               rust
               pkgs.pkg-config
               pkgs.nodejs_26
-              pkgs.python315 # Icon generation scripts.
             ];
             # Selected-text support generates AppKit bindings on macOS.
             nativeBuildInputs = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.rustPlatform.bindgenHook ];

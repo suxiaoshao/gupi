@@ -24,7 +24,6 @@ const WIX_INSTALLER_SHA256: &str =
 
 pub(crate) struct MsiBuild<'a> {
     pub project_dir: &'a Path,
-    pub target_root: &'a Path,
     /// Staging directory that holds the release executable.
     pub out_dir: &'a Path,
     pub executable: &'a Path,
@@ -37,8 +36,7 @@ pub(crate) struct MsiBuild<'a> {
 }
 
 impl MsiBuild<'_> {
-    pub(crate) fn run(&self, bundle: &BundleSettings) -> Result<Vec<PathBuf>> {
-        let wix = wix_toolset(self.target_root)?;
+    pub(super) fn run(&self, bundle: &BundleSettings, wix: &WixToolset) -> Result<Vec<PathBuf>> {
         let work = self.out_dir.join("msi");
         if work.exists() {
             fs::remove_dir_all(&work)?;
@@ -114,13 +112,14 @@ fn define(name: &str, path: &Path) -> OsString {
     value
 }
 
-struct WixToolset {
+pub(super) struct WixToolset {
     exe: PathBuf,
     ui_extension: PathBuf,
 }
 
-fn wix_toolset(target_root: &Path) -> Result<WixToolset> {
-    let cache = target_root.join("wix");
+pub(super) fn prepare_wix(target_root: &Path) -> Result<WixToolset> {
+    // msiexec needs DOS path separators even when Cargo was given target/native.
+    let cache = std::path::absolute(target_root.join("wix"))?;
     let installer = crate::updater::pinned_download(&cache, WIX_INSTALLER, WIX_INSTALLER_SHA256)?;
     let image = cache.join(WIX_VERSION);
     let toolset = WixToolset {
@@ -144,6 +143,7 @@ fn wix_toolset(target_root: &Path) -> Result<WixToolset> {
         let mut target = OsString::from("TARGETDIR=\"");
         target.push(&image);
         target.push("\"");
+        info!(installer = %installer.display(), "extracting WiX {WIX_VERSION} with msiexec /a");
         let status = Command::new("msiexec.exe")
             .arg("/a")
             .arg(&installer)

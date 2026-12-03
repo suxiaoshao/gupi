@@ -63,6 +63,8 @@ pub fn run(args: BundleArgs) -> Result<()> {
     let version = package_settings.version.clone();
     let updater_key = crate::updater::public_key()?;
 
+    #[cfg(target_os = "windows")]
+    let wix = msi::prepare_wix(&target_root)?;
     #[cfg(target_os = "linux")]
     let _ = localizations;
 
@@ -204,7 +206,6 @@ pub fn run(args: BundleArgs) -> Result<()> {
     {
         let artifacts = msi::MsiBuild {
             project_dir: &project_dir,
-            target_root: &target_root,
             out_dir: &out_dir,
             executable: &out_dir.join(format!("{main_bin_name}.exe")),
             product_name: &package_settings.product_name,
@@ -213,7 +214,7 @@ pub fn run(args: BundleArgs) -> Result<()> {
             localizations: &localizations,
             accept_eula: args.wix_accept_eula.as_deref().filter(|id| !id.is_empty()),
         }
-        .run(&bundle_settings)?;
+        .run(&bundle_settings, &wix)?;
         reset_directory(&dist_dir)?;
         for artifact in &artifacts {
             let filename = artifact

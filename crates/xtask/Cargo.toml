@@ -22,8 +22,9 @@ tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
-# macOS app and Windows MSI only; Linux debs come from bundle/deb.rs (#151).
-# The shared bundle metadata still uses Tauri types on all packaging hosts.
+# Windows MSI only; macOS apps come from bundle/macos_app.rs and Linux debs from
+# bundle/deb.rs (#167). The shared bundle metadata still uses Tauri types on all
+# packaging hosts until the MSI writer replaces them.
 tauri-bundler = "~2.10.6"
 tauri-utils = "~2.10.4"
 tracing = "0.1.44"
@@ -36,8 +37,13 @@ which = "8.0.6"
 ar = "0.9.0"
 md5 = "0.8.1"
 
+# App icon for bundle/macos_app.rs; the same encoder tauri-bundler 2.10 used.
+[target.'cfg(target_os = "macos")'.dependencies]
+icns = { package = "tauri-icns", version = "0.1.0" }
+
 [dev-dependencies]
 ar = "0.9.0"
+icns = { package = "tauri-icns", version = "0.1.0" }
 md5 = "0.8.1"
 
 [target.'cfg(unix)'.dependencies]

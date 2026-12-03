@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::{info, warn};
 
-use crate::bundle::{common::BundleIconAssets, settings::BundleLocalization};
+use crate::bundle::macos_app::insert_updater_keys;
 use crate::cli::{BundleArgs, MacosSigning};
 use crate::cmd::{command_exists, run_cmd_os};
 use crate::error::{Result, XtaskError};
-use tauri_bundler::{BundleSettings, PlistKind};
 
 mod notarization;
 
@@ -26,33 +25,6 @@ pub(crate) fn verify_native_libraries(binary: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn prepare_bundle_settings(
-    bundle_settings: &mut BundleSettings,
-    localizations: &[BundleLocalization],
-) -> Result<()> {
-    bundle_settings.macos.info_plist = Some(PlistKind::Plist(
-        bundle_info_plist_overrides(localizations).into(),
-    ));
-    bundle_settings.macos.minimum_system_version = Some(
-        std::env::var("MACOSX_DEPLOYMENT_TARGET")
-            .unwrap_or_else(|_| gupi_appcast::MACOS_MINIMUM_VERSION.to_owned()),
-    );
-    Ok(())
-}
-
-pub fn find_app_bundle(bundle_dir: &Path, product_name: &str) -> Result<Option<PathBuf>> {
-    let app_name = format!("{product_name}.app");
-    for bundle_subdir in ["macos", "osx"] {
-        let app_bundle_dir = bundle_dir.join(bundle_subdir);
-        let app_path = app_bundle_dir.join(&app_name);
-        if app_path.is_dir() {
-            return Ok(Some(app_path));
-        }
-    }
-
-    Ok(None)
 }
 
 pub(crate) fn embed_updater(root: &Path, app: &Path, target: &str, key: &str) -> Result<()> {
@@ -76,32 +48,12 @@ pub(crate) fn embed_updater(root: &Path, app: &Path, target: &str, key: &str) ->
     let dict = value
         .as_dictionary_mut()
         .ok_or_else(|| XtaskError::msg("invalid app plist"))?;
-    dict.insert("SUPublicEDKey".into(), plist::Value::String(key.into()));
-    let arch = target.split('-').next().unwrap();
-    dict.insert(
-        "SUFeedURL".into(),
-        plist::Value::String(format!(
-            "https://github.com/suxiaoshao/gupi/releases/latest/download/appcast-macos-{arch}.xml"
-        )),
-    );
-    for name in [
-        "SUEnableAutomaticChecks",
-        "SUAutomaticallyUpdate",
-        "SUAllowsAutomaticUpdates",
-        "SUSendProfileInfo",
-        "SUShowReleaseNotes",
-    ] {
-        dict.insert(name.into(), plist::Value::Boolean(false));
-    }
+    insert_updater_keys(dict, key, target);
     value.to_file_xml(path)?;
     Ok(())
 }
 
-pub fn inject_liquid_glass_icon(
-    app_dir: &Path,
-    app_path: &Path,
-    bundle_icon_assets: &BundleIconAssets,
-) -> Result<()> {
+pub fn inject_liquid_glass_icon(app_dir: &Path, app_path: &Path, icon_source: &Path) -> Result<()> {
     let Some((icon_dir, icon_dirs)) = find_liquid_glass_icon_dirs(app_dir)? else {
         warn!(app_dir = %app_dir.display(), "未找到 .icon 目录，跳过 Liquid Glass 图标注入");
         return Ok(());
@@ -134,13 +86,7 @@ pub fn inject_liquid_glass_icon(
     })?;
     let staged_icons = icon_dirs
         .iter()
-        .map(|icon| {
-            stage_liquid_glass_icon_dir(
-                icon,
-                &bundle_icon_assets.source_base_icon(),
-                &actool_source_dir,
-            )
-        })
+        .map(|icon| stage_liquid_glass_icon_dir(icon, icon_source, &actool_source_dir))
         .collect::<Result<Vec<_>>>()?;
 
     let actool_plist = actool_output_dir.join("assetcatalog_generated_info.plist");
@@ -585,56 +531,4 @@ fn update_bundle_icon_name(plist_path: &Path, icon_name: &str) -> Result<()> {
     );
     value.to_file_xml(plist_path)?;
     Ok(())
-}
-
-fn bundle_info_plist_overrides(localizations: &[BundleLocalization]) -> plist::Dictionary {
-    let mut dict = plist::Dictionary::new();
-    dict.insert(
-        "CFBundleDevelopmentRegion".to_string(),
-        plist::Value::String("en".to_string()),
-    );
-    dict.insert(
-        "CFBundleAllowMixedLocalizations".to_string(),
-        plist::Value::Boolean(true),
-    );
-    dict.insert(
-        "CFBundleLocalizations".to_string(),
-        plist::Value::Array(
-            localizations
-                .iter()
-                .map(|localization| {
-                    plist::Value::String(localization.bundle_locale_tag.to_string())
-                })
-                .collect(),
-        ),
-    );
-    dict
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bundle::settings::resolve_bundle_localizations;
-
-    #[test]
-    fn plist_overrides_include_bundle_localizations() {
-        let localizations = resolve_bundle_localizations(None).unwrap();
-        let dict = bundle_info_plist_overrides(&localizations);
-
-        assert_eq!(
-            dict.get("CFBundleDevelopmentRegion"),
-            Some(&plist::Value::String("en".to_string()))
-        );
-        assert_eq!(
-            dict.get("CFBundleAllowMixedLocalizations"),
-            Some(&plist::Value::Boolean(true))
-        );
-        assert_eq!(
-            dict.get("CFBundleLocalizations"),
-            Some(&plist::Value::Array(vec![
-                plist::Value::String("en".to_string()),
-                plist::Value::String("zh_CN".to_string()),
-            ]))
-        );
-    }
 }

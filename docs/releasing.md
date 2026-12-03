@@ -1,6 +1,6 @@
 # Release packaging
 
-xtask uses Tauri Bundler 2.10 for macOS app bundles and nine localized Windows x64 MSI installers. It exports the macOS ZIP and DMG and writes the Linux x64 Debian package directly. The root `Cargo.toml` owns the product version and bundle metadata. The bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
+xtask writes the macOS app bundle and the Linux x64 Debian package directly, exports the macOS ZIP and DMG, and uses Tauri Bundler 2.10 for nine localized Windows x64 MSI installers. The root `Cargo.toml` owns the product version and bundle metadata. The bundle identifier remains `top.sushao.gupi`. Pi is an external runtime and is not included in these packages.
 
 ## Build locally
 
@@ -47,7 +47,7 @@ For Windows dependency validation, inspect all packaged EXE/DLL imports (includi
 
 Do not replace already published installers with rebuilt bytes under the same version. Older releases without a bundled runtime still need Microsoft's [x64 VC++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe) or a corrected release.
 
-xtask derives iconsets and ICO files from `build-assets/icon/app-icon.png` in temporary directories. It compiles the seven macOS icon themes when the installed Xcode supports them, with the existing ordinary-icon fallback. Localization resources map the nine declared application locales to macOS `.lproj` directories and WiX cultures; Windows exports one MSI per culture.
+xtask derives iconsets and ICO files from `build-assets/icon/app-icon.png` in temporary directories and encodes the macOS `Gupi.icns` from the same image. The app bundle contains `Info.plist`, the executable, that icon, the third-party notices and the macOS `.lproj` localizations. Later packaging stages add Sparkle, the Liquid Glass icon and the signature. It compiles the seven macOS icon themes when the installed Xcode supports them, with the existing ordinary-icon fallback. Localization resources map the nine declared application locales to macOS `.lproj` directories and WiX cultures; Windows exports one MSI per culture.
 
 The minimum macOS bundle version defaults to 12.0 and follows `MACOSX_DEPLOYMENT_TARGET` when configured. The workflow sets it to 12.0 for both architectures. The Liquid Glass icon compilation target is separate from the application's minimum OS version.
 

@@ -65,7 +65,7 @@ pub struct RuntimeArgs {
     /// Reuse the Gallery app in this private fixture directory.
     #[arg(long, requires = "binary")]
     fixture: Option<PathBuf>,
-    /// Seed the fixture with one unsent draft.
+    /// Seed one unsent draft if the fixture has no conversation workspace.
     #[arg(long)]
     draft: Option<String>,
 }

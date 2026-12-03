@@ -6,6 +6,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     env, fs,
+    io::{ErrorKind, Write as _},
     os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     process::Command,
@@ -115,24 +116,7 @@ pub(super) fn runtime(
         Some(_) => return Err(XtaskError::msg("Gallery binary must be a file")),
         None => binary(&repo, args.no_build, args.prepare_only)?,
     };
-    let (root, _lease) = match args.fixture {
-        Some(path) => {
-            let root = named_fixture(&path)?;
-            let lease = fs::File::options()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(root.join("gallery.lock"))?;
-            lease.try_lock().map_err(|error| match error {
-                fs::TryLockError::WouldBlock => XtaskError::msg("This Gallery is already running"),
-                fs::TryLockError::Error(error) => error.into(),
-            })?;
-            create_fixture_directories(&root, &["project"])?;
-            (root, Some(lease))
-        }
-        None => (fixture("gupi-runtime-gallery-", &["project"])?, None),
-    };
+    let (root, _lease) = prepare_runtime_fixture(args.fixture.as_deref(), args.draft.as_deref())?;
     let mut overrides = overrides(&root)?;
     overrides.insert(
         "GUPI_RUNTIME_PROJECT".into(),
@@ -161,9 +145,6 @@ pub(super) fn runtime(
         .map(|capture| capture.trace.as_os_str().to_owned())
         .or_else(|| env::var_os("GUPI_PERFORMANCE_TRACE"));
     config(&root, &wrapper, trace.is_some())?;
-    if let Some(draft) = args.draft {
-        seed_draft(&root, &draft)?;
-    }
     if let Some(trace) = trace {
         overrides.insert(
             "GUPI_PERFORMANCE_TRACE".into(),
@@ -278,11 +259,48 @@ fn seed_draft(root: &Path, text_value: &str) -> Result<()> {
         ("draft".to_owned(), text_value.into()),
     ]);
     let workspace = toml::Table::from_iter([("drafts".to_owned(), vec![draft].into())]);
-    fs::write(
-        root.join("config/conversations.toml"),
-        workspace.to_string(),
-    )?;
-    Ok(())
+    let config = root.join("config");
+    let path = config.join("conversations.toml");
+    let mut seed = tempfile::NamedTempFile::new_in(config)?;
+    seed.write_all(workspace.to_string().as_bytes())?;
+    match seed.persist_noclobber(&path) {
+        Ok(_) => Ok(()),
+        Err(error)
+            if error.error.kind() == ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&path)?.is_file() =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error.error.into()),
+    }
+}
+
+fn prepare_runtime_fixture(
+    path: Option<&Path>,
+    draft: Option<&str>,
+) -> Result<(PathBuf, Option<fs::File>)> {
+    let (root, lease) = match path {
+        Some(path) => {
+            let root = named_fixture(path)?;
+            let lease = fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(root.join("gallery.lock"))?;
+            lease.try_lock().map_err(|error| match error {
+                fs::TryLockError::WouldBlock => XtaskError::msg("This Gallery is already running"),
+                fs::TryLockError::Error(error) => error.into(),
+            })?;
+            create_fixture_directories(&root, &["project"])?;
+            (root, Some(lease))
+        }
+        None => (fixture("gupi-runtime-gallery-", &["project"])?, None),
+    };
+    if let Some(draft) = draft {
+        seed_draft(&root, draft)?;
+    }
+    Ok((root, lease))
 }
 
 fn named_fixture(path: &Path) -> Result<PathBuf> {
@@ -324,7 +342,14 @@ fn fixture(prefix: &str, projects: &[&str]) -> Result<PathBuf> {
 }
 fn create_fixture_directories(root: &Path, projects: &[&str]) -> Result<()> {
     for name in DIRECTORIES.iter().chain(projects.iter()) {
-        fs::create_dir(root.join(name))?;
+        let path = root.join(name);
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(path)?.is_dir() => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
@@ -549,4 +574,28 @@ int main(int argc, char **argv) {{
         replacement.persist(info).map_err(|error| error.error)?;
     }
     Ok(bootstrap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preparing_a_runtime_fixture_again_keeps_its_session_and_draft() {
+        let temporary = tempfile::tempdir().unwrap();
+        let fixture = temporary.path().join("gupi-runtime-gallery-reuse");
+        let (root, lease) = prepare_runtime_fixture(Some(&fixture), Some("initial draft")).unwrap();
+        let session = root.join("sessions/session.jsonl");
+        let history = r#"{"type":"message","message":{"role":"user","content":"saved message"}}"#;
+        fs::write(&session, history).unwrap();
+        let draft = root.join("config/conversations.toml");
+        let initial_draft = fs::read_to_string(&draft).unwrap();
+        drop(lease);
+
+        let (reused, _lease) =
+            prepare_runtime_fixture(Some(&fixture), Some("different draft")).unwrap();
+        assert_eq!(reused, root);
+        assert_eq!(fs::read_to_string(session).unwrap(), history);
+        assert_eq!(fs::read_to_string(draft).unwrap(), initial_draft);
+    }
 }

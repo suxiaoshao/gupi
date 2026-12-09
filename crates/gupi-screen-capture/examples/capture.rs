@@ -94,10 +94,13 @@ impl Render for CaptureDemo {
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+        let open = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
             cx.new(CaptureDemo::new)
+        });
+        cx.spawn(async move |cx| {
+            open.await.unwrap();
+            cx.update(|cx| cx.activate(true));
         })
-        .unwrap();
-        cx.activate(true);
+        .detach();
     });
 }

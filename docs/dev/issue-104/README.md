@@ -159,7 +159,7 @@ Kit 0.11 的自定义 Markdown 块把所有内容映射到整块，范围高亮�
 | D2 · 底栏 | 左侧依次为添加附件、模型和思考等级。模型名称最长 16rem 后省略。右侧依次为 Token 用量、1rem 上下文圆环、1rem 高的竖分隔线和发送控件。窄窗先隐藏 Token 用量。组内间距及底栏与正文间距均为 0.5rem，左右和下内距 0.625rem，普通按钮高 2rem。 |
 | D3 · 补全 | 自动触发的 `/` 和 `@` 使用 28rem 宽的 Kit Command，由 `anchored` 和 `popover_style` 定位在外框上方 0.25rem。左缘对齐触发字形并限制在消息列内。数据、分组、筛选和按键沿用原有实现，Escape 回到正文。全局命令面板仍使用 Dialog。 |
 | D4 · 发送拒绝 | C1 和不可解析的引用在当前输入框上方显示可关闭的 Error Alert，间隔 0.5rem。外框使用 `danger` 边和 0.1875rem 环，亮色 20%、暗色 40%。边界错误只标出校验失败的引用。修改草稿或关闭提示即清除错误。 |
-| D5 · 行内节点 | file/skill 节点高 1.25rem，使用 0.75rem 图标、左右内距和图文间距各 0.25rem、`muted` 底色、`border` 边和 Kit 中圆角。选中使用 `selection` 底和不透明边。悬停显示完整资源路径，仍走 #103 点击入口。Kit 公开独立于 `InlineTokenContext` 的构造后，换回 Kit InputToken。[Kit #4292](https://github.com/longbridge/gpui-kit/issues/4292) |
+| D5 · 行内节点 | 文件、目录和技能节点高 1.25rem。内层采用 Kit 0.13 的 `InputToken::label`，使用 0.75rem 图标、左右内距和图文间距各 0.25rem、`muted` 底色、`border` 边和 Kit 圆角。选中使用 `selection` 底和不透明边。外层按钮保留 #103 点击入口、无障碍名称和完整路径提示。[Kit #4292](https://github.com/longbridge/gpui-kit/issues/4292) |
 | D6 · 引用竖线 | 草稿与已发送引用共用 `quote_rule = muted_foreground/40%`。草稿引用上下间距各 0.25rem，使用 2px 左边线、0.9em 缩进、来源与总行数（行高 1rem）、最多三行快照（行高 1.125rem）及评论预览。标准已发送 blockquote 保留来源映射、查找、选择和复制。 |
 | D7 · 光标 | 用 1px `caret` 颜色，x 与宽度按设备像素取整，宽度至少一个设备像素。光标贴字形前进终点或节点可见边，按软换行亲和性选行，在行盒内按 `LeafGeometry::caret_height()` 居中。闪烁读取 `Theme.cursor_blink`，默认 500ms，编辑、移动或预编辑后常亮 300ms。未聚焦或窗口未激活时隐藏。 |
 | D8 · 预编辑 | 用 `LeafGeometry` 的首尾和软换行位置在各视觉行绘制 1px 的文字色下划线，系统候选窗继续使用原生字符范围定位。 |

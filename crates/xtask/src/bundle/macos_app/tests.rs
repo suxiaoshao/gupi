@@ -1,6 +1,7 @@
 use super::*;
 use crate::bundle::settings::read_bundle_settings;
 use std::collections::BTreeMap;
+use walkdir::os::unix::PermissionsExt as _;
 
 fn project_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -9,6 +10,7 @@ fn project_root() -> PathBuf {
 /// Every file and directory below the app with its permission bits.
 fn tree(app: &Path) -> BTreeMap<String, u32> {
     walkdir::WalkDir::new(app)
+        .max_open(10)
         .min_depth(1)
         .into_iter()
         .map(|entry| {

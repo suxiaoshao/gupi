@@ -145,7 +145,7 @@ async fn editor_retains_masked_keys_on_busy_and_saves_without_exposing_existing_
     });
     cx.condition(&owner, |this, _| this.saving.is_none()).await;
     cx.run_until_parked();
-    cx.update(|window, cx| {
+    let newer_focus = cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.has_active_dialog(cx));
         assert_eq!(window.find("auth-key").value(), None);
@@ -157,10 +157,19 @@ async fn editor_retains_masked_keys_on_busy_and_saves_without_exposing_existing_
         std::fs::remove_dir(dir.path().join("auth.json.lock")).unwrap();
         // Retry the same input without retyping the key.
         window.click("auth-save", cx);
+        assert!(owner.read(cx).saving.is_some());
+        window.open_dialog(cx, |dialog, _, _| dialog.title("New modal"));
+        window.focused(cx).expect("new modal focus")
     });
     cx.condition(&owner, |this, _| this.saving.is_none()).await;
     cx.run_until_parked();
-    cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert!(newer_focus.contains_focused(window, cx));
+        window.close_dialog(cx);
+        assert!(!window.has_active_dialog(cx));
+    });
     let root: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(root["p"]["key"], "fixture-new");

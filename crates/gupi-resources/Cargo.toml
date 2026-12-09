@@ -31,7 +31,7 @@ tokio = { version = "1.54.1", features = [
 dirs-next = "2.0.0"
 globset = "0.4.22"
 ignore = "0.4.35"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_yaml_ng = "0.10.0"
 tempfile = "3.27.0"
 trash = "5.4.0"
@@ -53,4 +53,4 @@ libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 pi-rpc.workspace = true
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.101.0", features = ["Win32_UI_Shell"] }

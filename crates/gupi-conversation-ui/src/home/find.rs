@@ -279,10 +279,8 @@ impl Render for FindBar {
             .debug_selector(|| "conversation-find-scope".into())
             .w_full()
             .key_context("GupiFind")
-            .capture_action(cx.listener(|this, action: &Enter, window, cx| {
-                if this.query.update(cx, |input, cx| {
-                    input.marked_text_range(window, cx).is_some()
-                }) {
+            .capture_action(cx.listener(|this, action: &Enter, _, cx| {
+                if this.query.read(cx).is_composing() {
                     cx.propagate();
                     return;
                 }

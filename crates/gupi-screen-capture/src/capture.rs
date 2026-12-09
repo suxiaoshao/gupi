@@ -148,7 +148,7 @@ pub fn start(cx: &mut App) -> Result<Task<CaptureResult>, Error> {
     owner.phase = Phase::Opening;
     let task = cx.spawn(async move |cx| {
         let captured = smol::unblock(move || freeze(monitors)).await;
-        let opened = cx.update(|cx| open_captured(generation, captured, cx));
+        let opened = open_captured(generation, captured, cx).await;
         let result = match opened {
             Ok(handles) => {
                 let mut result = Ok(());
@@ -196,23 +196,24 @@ pub fn start(cx: &mut App) -> Result<Task<CaptureResult>, Error> {
     cx.global_mut::<Capture>().task = Some(task);
     Ok(cx.spawn(async move |_| receiver.recv().await.unwrap_or(Ok(None))))
 }
-fn open_captured(
+async fn open_captured(
     generation: u64,
     captured: Result<Vec<(u64, Arc<RenderImage>)>, Error>,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<Vec<HiddenOverlay>, Error> {
-    if !current(generation, cx) {
+    if !cx.update(|cx| current(generation, cx)) {
         return Ok(Vec::new());
     }
     let frames = captured?;
-    validate_snapshot(cx)?;
+    cx.update(|cx| validate_snapshot(cx))?;
     let mut handles = Vec::new();
     for (id, preview) in frames {
-        let bounds = cx.global::<Capture>().snapshot[&id].bounds;
-        let native = open_overlay(preview, id, bounds, generation, cx)?;
+        let bounds = cx.update(|cx| cx.global::<Capture>().snapshot[&id].bounds);
+        let native = open_overlay(preview, id, bounds, generation, cx).await?;
         handles.push(HiddenOverlay { id, bounds, native });
     }
-    Ok::<_, Error>(handles)
+    cx.update(|cx| validate_snapshot(cx))?;
+    Ok(handles)
 }
 fn capture_window_error(error: window_ext::WindowExtError) -> Error {
     match error {
@@ -238,54 +239,60 @@ fn register_overlay(window: WindowHandle<Root>, cx: &mut App) {
         native: None,
     });
 }
-fn open_overlay(
+async fn open_overlay(
     preview: Arc<RenderImage>,
     id: u64,
     bounds: Bounds<Pixels>,
     generation: u64,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<NativeWindowHandle, Error> {
-    let handle = gpui_kit::open_window(
-        WindowOptions {
-            display_id: Some(DisplayId::new(id)),
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                Point::default(),
-                bounds.size,
-            ))),
-            kind: WindowKind::PopUp,
-            titlebar: None,
-            window_background: WindowBackgroundAppearance::Opaque,
-            is_movable: false,
-            is_resizable: false,
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        cx,
-        |window, cx| {
-            window.on_window_should_close(cx, move |_, cx| {
-                finish_request(generation, Ok(None), cx);
-                false
-            });
-            cx.new(|cx| Overlay::new(preview, generation, window, cx))
-        },
-    )
-    .map_err(|e| Error::Capture(e.to_string()))?
-    .0
-    .downcast::<Root>()
-    .expect("capture root");
-    // Register before acquiring/configuring native handles so every failure cleans up.
-    register_overlay(handle, cx);
-    let native = handle
-        .update(cx, |_, window, cx| window.native_window_handle(cx))
-        .map_err(|_| Error::DisplayChanged)?
-        .map_err(|e| Error::Capture(e.to_string()))?;
-    cx.global_mut::<Capture>()
-        .windows
-        .last_mut()
-        .unwrap()
-        .native = Some(native.clone());
-    Ok(native)
+    let open = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                display_id: Some(DisplayId::new(id)),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Point::default(),
+                    bounds.size,
+                ))),
+                kind: WindowKind::PopUp,
+                titlebar: None,
+                window_background: WindowBackgroundAppearance::Opaque,
+                is_movable: false,
+                is_resizable: false,
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                // A cancellation may run after the builder and before the task resolves.
+                let handle = window
+                    .window_handle()
+                    .downcast::<Root>()
+                    .expect("capture root");
+                register_overlay(handle, cx);
+                window.on_window_should_close(cx, move |_, cx| {
+                    finish_request(generation, Ok(None), cx);
+                    false
+                });
+                cx.new(|cx| Overlay::new(preview, generation, window, cx))
+            },
+        )
+    });
+    let (handle, _) = open.await.map_err(|e| Error::Capture(e.to_string()))?;
+    cx.update(|cx| {
+        let handle = handle.downcast::<Root>().expect("capture root");
+        let native = handle
+            .update(cx, |_, window, cx| window.native_window_handle(cx))
+            .map_err(|_| Error::DisplayChanged)?
+            .map_err(|e| Error::Capture(e.to_string()))?;
+        cx.global_mut::<Capture>()
+            .windows
+            .last_mut()
+            .unwrap()
+            .native = Some(native.clone());
+        Ok(native)
+    })
 }
 fn validate_snapshot(cx: &App) -> Result<(), Error> {
     let next = display::current(cx)?;
@@ -499,15 +506,16 @@ mod tests {
         assert!(second.update(cx, |_, _, _| ()).is_err());
     }
     #[gpui_kit::test]
-    fn cancel_while_freezing_rejects_late_opening_completion(cx: &mut TestAppContext) {
+    async fn cancel_while_freezing_rejects_late_opening_completion(cx: &mut TestAppContext) {
         let receiver = cx.update(install);
         cx.update(cancel);
+        assert!(
+            open_captured(7, Ok(vec![(999, frame())]), &mut cx.to_async())
+                .await
+                .unwrap()
+                .is_empty()
+        );
         cx.update(|cx| {
-            assert!(
-                open_captured(7, Ok(vec![(999, frame())]), cx)
-                    .unwrap()
-                    .is_empty()
-            );
             complete_opening(7, Ok(()), cx);
         });
         assert!(matches!(receiver.try_recv(), Ok(Ok(None))));

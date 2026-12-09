@@ -549,9 +549,7 @@ impl CommandPalette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.input.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        }) {
+        if self.input.read(cx).is_composing() {
             return;
         }
         let rows = self.candidates(cx);
@@ -726,9 +724,7 @@ impl CommandPalette {
         });
     }
     fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.input.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        }) {
+        if self.input.read(cx).is_composing() {
             return false;
         }
         if key == "escape" {

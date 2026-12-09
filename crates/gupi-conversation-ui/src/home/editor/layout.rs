@@ -11,8 +11,9 @@ use gpui_kit::base::text::{
     markdown_ast,
 };
 use gpui_kit::component::{
-    ActiveTheme, Icon,
+    ActiveTheme, Icon, Selectable as _,
     button::{Button, ButtonVariants},
+    input::InputToken,
     menu::{ContextMenuExt as _, PopupMenuItem},
 };
 use gupi_conversation::quotes::QuoteAttachment;
@@ -221,32 +222,19 @@ impl MarkdownPlugin for TokenRenderer {
         let click = self.click.clone();
         let reference = token.clone();
         let hint = (self.hint)(token, cx);
-        let theme = cx.theme();
         Some(InlineElement::new(
             Button::new(("composer-reference", *offset))
                 .ghost()
                 .h_5()
-                .px_1()
-                .py_0()
-                .border_1()
-                .border_color(if *selected {
-                    theme.selection.alpha(1.)
-                } else {
-                    theme.border
-                })
-                .bg(if *selected {
-                    theme.selection
-                } else {
-                    theme.muted
-                })
+                .p_0()
                 .text_xs()
                 .accessibility_label(token.label().clone())
                 .tooltip(hint)
                 .child(
-                    gpui_kit::component::h_flex()
-                        .gap_1()
-                        .child(Icon::new(icon).size_3())
-                        .child(token.label().clone()),
+                    InputToken::label(token.label().clone())
+                        .icon(Icon::new(icon))
+                        .selected(*selected)
+                        .h_5(),
                 )
                 .on_click(move |event, window, cx| click(&reference, event, window, cx)),
         ))

@@ -232,6 +232,7 @@ impl Release {
             .write(File::create(&path)?, flate2::Compression::default());
         let mut archive = tar::Builder::new(compressed);
         let mut entries = walkdir::WalkDir::new(&directory)
+            .max_open(10)
             .min_depth(1)
             .into_iter()
             .collect::<std::result::Result<Vec<_>, _>>()

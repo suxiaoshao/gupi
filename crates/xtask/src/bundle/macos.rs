@@ -298,7 +298,7 @@ fn sign_developer_id(project_dir: &Path, app_path: &Path, args: &BundleArgs) -> 
     // Sign actual Mach-O files and nested code bundles from the inside out.
     // --deep is reserved for verification, not Developer ID signing.
     let mut targets = Vec::new();
-    for entry in walkdir::WalkDir::new(app_path) {
+    for entry in walkdir::WalkDir::new(app_path).max_open(10) {
         let entry =
             entry.map_err(|err| XtaskError::msg(format!("failed to inspect app: {err}")))?;
         let path = entry.path();

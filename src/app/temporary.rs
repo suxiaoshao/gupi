@@ -17,6 +17,7 @@ pub(crate) struct Temporary {
     pub config: Option<Entity<gupi_settings::config::ConfigController>>,
     prewarm: bool,
     window: Option<WindowHandle<Root>>,
+    opening: Option<u64>,
     pub draining: bool,
     pub cleanup: Option<Task<()>>,
     pub cleanup_result: Option<Result<usize, String>>,
@@ -36,6 +37,7 @@ pub fn init(cx: &mut App) {
         config: None,
         prewarm: false,
         window: None,
+        opening: None,
         draining: false,
         cleanup: None,
         cleanup_result: None,
@@ -81,6 +83,7 @@ pub(crate) fn suspend_for_capture(
 ) -> Result<Option<window_ext::NativeWindowHandle>, String> {
     let owner = cx.global::<Temporary>();
     if !owner.visible {
+        cx.global_mut::<Temporary>().opening = None;
         return Ok(None);
     }
     let window = owner.window.ok_or("Temporary window unavailable")?;
@@ -138,6 +141,10 @@ pub(crate) fn paste_answer(text: String, window: &mut Window, cx: &mut App) {
     hide_impl(window, true, Some(text), cx);
 }
 pub fn hide(window: &mut Window, cx: &mut App) {
+    let owner = cx.global_mut::<Temporary>();
+    if owner.opening.take().is_some() {
+        owner.front = None;
+    }
     hide_impl(window, true, None, cx);
 }
 pub(crate) fn on_deactivate(window: &mut Window, cx: &mut App) {
@@ -240,35 +247,62 @@ pub fn show(cx: &mut App) {
         cx.global_mut::<Temporary>().front = None;
         return;
     }
+    if cx.global::<Temporary>().opening.is_some() {
+        return;
+    }
     let display = target_display_id(cx);
     cx.global_mut::<Temporary>().recycle = None;
     let existing = cx
         .global::<Temporary>()
         .window
         .filter(|handle| handle.read(cx).is_ok());
-    let handle = match existing {
-        Some(handle) => handle,
-        None => {
-            let result = gpui_kit::open_window(window_options(display, cx), cx, |window, cx| {
-                if let Err(error) = window.set_window_level(WindowLevel::ModalPanel) {
-                    tracing::warn!(%error, "set temporary window level failed");
-                }
-                window.on_window_should_close(cx, |window, cx| {
-                    hide(window, cx);
-                    false
-                });
-                cx.new(|cx| TemporaryStartup::new(window, cx))
-            });
-            match result {
-                Ok((handle, _)) => handle.downcast::<Root>().expect("root window"),
-                Err(error) => {
-                    tracing::error!(%error, "open temporary window failed");
-                    cx.global_mut::<Temporary>().front = None;
-                    return;
-                }
-            }
+    if let Some(handle) = existing {
+        reveal(handle, display, cx);
+        return;
+    }
+    let owner = cx.global_mut::<Temporary>();
+    owner.visibility_epoch += 1;
+    let epoch = owner.visibility_epoch;
+    owner.opening = Some(epoch);
+    let open = gpui_kit::open_window(window_options(display, cx), cx, |window, cx| {
+        if let Err(error) = window.set_window_level(WindowLevel::ModalPanel) {
+            tracing::warn!(%error, "set temporary window level failed");
         }
-    };
+        window.on_window_should_close(cx, |window, cx| {
+            hide(window, cx);
+            false
+        });
+        cx.new(|cx| TemporaryStartup::new(window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = open.await;
+        cx.update(|cx| {
+            let owner = cx.global_mut::<Temporary>();
+            let current = owner.opening == Some(epoch);
+            if current {
+                owner.opening = None;
+            }
+            match result {
+                Ok((handle, _)) => {
+                    let handle = handle.downcast::<Root>().expect("root window");
+                    if current {
+                        reveal(handle, display, cx);
+                    } else {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+                Err(error) if current => {
+                    tracing::error!(%error, "open temporary window failed");
+                    owner.front = None;
+                }
+                Err(_) => {}
+            }
+        });
+    })
+    .detach();
+}
+
+fn reveal(handle: WindowHandle<Root>, display: Option<DisplayId>, cx: &mut App) {
     cx.global_mut::<Temporary>().window = Some(handle);
     let reveal = handle.update(cx, |root, window, cx| {
         if let Ok(view) = root.view().clone().downcast::<TemporaryStartup>() {
@@ -371,6 +405,7 @@ fn fitting_size(current: Size<Pixels>, display: Size<Pixels>) -> Size<Pixels> {
 pub fn drain(cx: &mut App) -> Option<Task<()>> {
     let owner = cx.global_mut::<Temporary>();
     owner.draining = true;
+    owner.opening = None;
     owner.recycle = None;
     owner.visibility_epoch += 1;
     let cleanup = owner.cleanup.take();
@@ -483,7 +518,6 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::Window;
     use gpui_kit::WindowHandle;
-    use gpui_kit::WindowOptions;
     use gpui_kit::component::Root;
     use gpui_kit::div;
     use gpui_kit::px;
@@ -497,7 +531,7 @@ mod tests {
         }
     }
     fn setup(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<ConversationState>) {
-        cx.update(|cx| {
+        let state = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::init_capability_hosts(cx);
             gupi_pi_runtime::init(cx);
@@ -506,18 +540,19 @@ mod tests {
             state.update(cx, |s, _| {
                 *s.selected_for_test() = Some("retained-selection".into())
             });
-            let window = cx
-                .open_window(WindowOptions::default(), |window, cx| {
-                    let view = cx.new(|_| EmptyView);
-                    cx.new(|cx| Root::new(view, window, cx))
-                })
-                .unwrap();
+            state
+        });
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|_| EmptyView);
+            Root::new(view, window, cx)
+        });
+        cx.update(|cx| {
             let owner = cx.global_mut::<Temporary>();
             owner.state = Some(state.clone());
             owner.window = Some(window);
             owner.visible = true;
-            (window, state)
-        })
+        });
+        (window, state)
     }
     #[gpui_kit::test]
     fn popup_opens_while_configuration_is_loading(cx: &mut TestAppContext) {
@@ -530,6 +565,10 @@ mod tests {
             gupi_pi_runtime::init(cx);
             init(cx);
             super::show(cx);
+            super::show(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             let owner = cx.global::<Temporary>();
             assert!(owner.command.is_none());
             assert!(owner.state.is_none());
@@ -537,6 +576,7 @@ mod tests {
                 .window
                 .expect("configuration loading must not prevent opening the popup");
             assert!(window.read(cx).is_ok());
+            assert_eq!(cx.windows().len(), 1, "repeated requests share one popup");
         });
     }
     #[gpui_kit::test]
@@ -580,15 +620,12 @@ mod tests {
         let (old, _) = setup(cx);
         cx.update(|cx| old.update(cx, |_, window, cx| hide(window, cx)).unwrap());
         cx.run_until_parked();
-        let newer = cx.update(|cx| {
-            let newer = cx
-                .open_window(WindowOptions::default(), |window, cx| {
-                    let view = cx.new(|_| EmptyView);
-                    cx.new(|cx| Root::new(view, window, cx))
-                })
-                .unwrap();
+        let newer = cx.add_window(|window, cx| {
+            let view = cx.new(|_| EmptyView);
+            Root::new(view, window, cx)
+        });
+        cx.update(|cx| {
             cx.global_mut::<Temporary>().window = Some(newer);
-            newer
         });
         cx.executor().advance_clock(RECYCLE_DELAY);
         cx.run_until_parked();

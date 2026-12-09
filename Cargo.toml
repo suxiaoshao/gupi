@@ -31,16 +31,16 @@ resolver = "2"
 
 [workspace.dependencies]
 # GPUI runtime and component versions are kept together.
-gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-kit = { version = "=0.11.0", features = ["x11"] }
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui-kit = { version = "=0.13.0", features = ["x11"] }
 
 # These services and their transitive workspace crates share one Git source.
-app-theme = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198", default-features = false }
-gpui-form = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198", features = ["garde-adapter"] }
-gpui-form-gpui-component = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
-gpui-operation = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
-gpui-store = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
-platform-ext = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
+app-theme = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc", default-features = false }
+gpui-form = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc", features = ["garde-adapter"] }
+gpui-form-gpui-component = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
+gpui-operation = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
+gpui-store = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
+platform-ext = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
 
 # Internal crates are released with Gupi.
 gupi-conversation-ui = { version = "0.1.17", path = "crates/gupi-conversation-ui" }
@@ -50,8 +50,8 @@ gupi-settings = { version = "0.1.17", path = "crates/gupi-settings" }
 gupi-updates = { version = "0.1.17", path = "crates/gupi-updates" }
 gupi-resources = { version = "0.1.17", path = "crates/gupi-resources" }
 gupi-pi-runtime = { version = "0.1.0", path = "crates/gupi-pi-runtime" }
-gpui-lucide = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
-gpui-tokio = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "2afbc9fcfbe551483bed6e3a7db65484992ef198" }
+gpui-lucide = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
+gpui-tokio = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "04581cb174a80190ee42cbfb5424341b7a23f2bc" }
 pi-rpc = { version = "0.1.0", path = "crates/pi-rpc" }
 window-ext = { version = "0.1.0", path = "crates/window-ext" }
 gupi-appcast = { version = "0.1.0", path = "crates/gupi-appcast" }
@@ -103,8 +103,8 @@ smol = "2.0.2"
 # Configuration, session data and local resources.
 base64 = "0.23.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 shell-words = "=1.1.1"
 tempfile = "3.27.0"
 uuid = { version = "1.29.3", features = ["v4", "v5"] }
@@ -126,12 +126,12 @@ gupi-pi-runtime = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-global-hotkey = { version = "0.10.0", features = ["serde", "tracing"] }
+global-hotkey = { version = "0.11.0", features = ["serde", "tracing"] }
 get-selected-text = "0.1.6"
-tray-icon = { version = "0.27.0", default-features = false }
+tray-icon = { version = "0.28.0", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [profile.dev]
 split-debuginfo = "unpacked"

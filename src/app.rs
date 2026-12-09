@@ -151,7 +151,7 @@ pub(crate) fn run() {
             }),
             ..TitleBar::window_options()
         };
-        match gpui_kit::open_window(options, cx, |window, cx| {
+        let open = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_window_should_close(cx, |window, cx| {
                 if cfg!(any(target_os = "macos", target_os = "windows")) {
                     match window.native_window_handle(cx) {
@@ -170,19 +170,24 @@ pub(crate) fn run() {
                 false
             });
             cx.new(|cx| StartupView::new(instance, log_warning, window, cx))
-        }) {
-            Ok((window, view)) => {
-                cx.set_global(MainWindow {
-                    window: window.downcast::<Root>().expect("root window"),
-                    view,
-                });
-                cx.activate(true);
-            }
-            Err(error) => {
-                tracing::error!(%error, "open window failed");
-                cx.quit();
-            }
-        }
+        });
+        cx.spawn(async move |cx| {
+            let result = open.await;
+            cx.update(|cx| match result {
+                Ok((window, view)) => {
+                    cx.set_global(MainWindow {
+                        window: window.downcast::<Root>().expect("root window"),
+                        view,
+                    });
+                    cx.activate(true);
+                }
+                Err(error) => {
+                    tracing::error!(%error, "open window failed");
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
 }
 /// These services may touch shared state and start conversations. Start them

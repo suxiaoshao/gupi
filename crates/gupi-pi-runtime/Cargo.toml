@@ -27,5 +27,5 @@ libc = "0.2.191"
 dirs-next = "2.0.0"
 
 [dev-dependencies]
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 gpui-kit = { workspace = true, features = ["test-support"] }

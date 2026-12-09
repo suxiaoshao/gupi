@@ -84,12 +84,11 @@ impl HomeView {
                 .views
                 .get_mut(self.shown_key.as_ref().unwrap())
                 .unwrap();
+            let input = view.shell.editor.read(cx);
             if view.shell.second_bang
-                && view.shell.editor.update(cx, |input, cx| {
-                    input.value().is_empty()
-                        && input.selected_range() == (0..0)
-                        && input.marked_text_range(window, cx).is_none()
-                })
+                && input.value().is_empty()
+                && input.selected_range() == (0..0)
+                && !input.is_composing()
             {
                 view.shell.second_bang = false;
                 view.shell.exclude = true;
@@ -195,13 +194,12 @@ impl HomeView {
         let Some(view) = self.views.get(&key).filter(|view| view.shell.open) else {
             return;
         };
-        if view.shell.editor.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        }) {
+        let input = view.shell.editor.read(cx);
+        if input.is_composing() {
             return;
         }
         let command = Command {
-            text: view.shell.editor.read(cx).value().to_string(),
+            text: input.value().to_string(),
             exclude: view.shell.exclude,
         };
         let accepted = self.state.update(cx, |state, cx| {
@@ -376,12 +374,11 @@ impl HomeView {
                 let input = home.views[home.shown_key.as_ref().unwrap()]
                     .shell
                     .editor
-                    .clone();
-                if input.update(cx, |input, cx| {
-                    input.value().is_empty()
-                        && input.selected_range().is_empty()
-                        && input.marked_text_range(window, cx).is_none()
-                }) {
+                    .read(cx);
+                if input.value().is_empty()
+                    && input.selected_range().is_empty()
+                    && !input.is_composing()
+                {
                     home.exit_shell(window, cx);
                 } else {
                     cx.propagate();
@@ -390,14 +387,12 @@ impl HomeView {
             .on_action(
                 cx.listener(|home, _: &EscapeShell, window, cx| home.escape_shell(window, cx)),
             )
-            .capture_action(cx.listener(move |home, _: &input::Escape, window, cx| {
+            .capture_action(cx.listener(move |home, _: &input::Escape, _, cx| {
                 let input = home.views[home.shown_key.as_ref().unwrap()]
                     .shell
                     .editor
-                    .clone();
-                capture_composition.set(input.update(cx, |input, cx| {
-                    input.marked_text_range(window, cx).is_some()
-                }));
+                    .read(cx);
+                capture_composition.set(input.is_composing());
             }))
             .on_action(cx.listener(move |home, _: &input::Escape, window, cx| {
                 if !composition.replace(false) {

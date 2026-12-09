@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::dialog::{DialogFooter, DialogId};
 use gpui_kit::component::{
     form::{Field, Form},
     input::{
@@ -18,6 +18,7 @@ pub(super) struct Editor {
     origin: Option<WeakFocusHandle>,
     fallback: WeakFocusHandle,
     error: Option<Error>,
+    dialog_id: Option<DialogId>,
     waiting: bool,
     confirming: bool,
     _subscriptions: Vec<Subscription>,
@@ -91,7 +92,9 @@ impl Editor {
                             Ok(()) => {
                                 this.key
                                     .update(cx, |input, cx| input.set_value("", window, cx));
-                                window.close_dialog(cx);
+                                if let Some(id) = this.dialog_id.take() {
+                                    window.close_dialog_by_id(id, cx);
+                                }
                                 AuthPage::restore_focus_if_lost(
                                     this.origin.clone(),
                                     this.fallback.clone(),
@@ -116,12 +119,14 @@ impl Editor {
                 origin,
                 fallback,
                 error: None,
+                dialog_id: None,
                 waiting: false,
                 confirming: false,
                 _subscriptions: subscriptions,
             }
         });
-        window.open_dialog(cx, move |dialog, _, cx| {
+        let editor_handle = editor.clone();
+        let dialog_id = window.open_dialog(cx, move |dialog, _, cx| {
             let submit = editor.clone();
             let cancel = editor.clone();
             dialog
@@ -179,6 +184,7 @@ impl Editor {
                     false
                 })
         });
+        editor_handle.update(cx, |this, _| this.dialog_id = Some(dialog_id));
     }
 
     fn resolved_entry(&self, cx: &App) -> Option<Entry> {

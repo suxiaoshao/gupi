@@ -283,14 +283,13 @@ fn static_refresh_keeps_geometry_scroll_selection_and_pending_body(cx: &mut Test
             window.find("git-body").bounds(),
         )
     });
-    // Source lines and their positions establish scroll retention. Kit's
-    // translated accessibility labels can change in another test's app.
+    // Kit exposes the source text as the accessibility value of each line.
     let source_lines = |window: &mut Window| {
         window
             .within("git-body")
             .find_all("source")
             .into_iter()
-            .filter_map(|e| e.label().map(|label| (label.to_owned(), e.bounds())))
+            .filter_map(|e| e.value().map(|text| (text.to_owned(), e.bounds())))
             .collect::<Vec<_>>()
     };
     let before_scroll = visual.update(|window, _| source_lines(window));

@@ -10,7 +10,7 @@ Session 和 ConversationState 的行为字段私有。UI 通过只读查询、�
 
 附件读取的任务、结果安装及通知归模型。界面发起加载、移除或错误反馈；模型拒绝重复读取，任务随会话删除或退出取消，切换选中会话不会改变结果的归属。快捷任务通过 begin_preparation / complete_preparation / finish_preparation 更新，完成时一次安装 Pi 快照、附件、模板、名称和草稿；取消准备后拒绝迟到的完成。准备允许从尚未得到 Pi 快照的新会话开始。
 
-ConfigController 的 Store、Form 弱引用和关闭标识私有。ConfigReader 只提供读取与订阅，配置变更由控制器协调；Pi Form 仍作为明确的编辑入口共享。HomeView 的引用字段不再跨 crate 可写。现有输入 binding、来源抑制、IME、撤销与滚动归属保持不变。
+ConfigController 私有持有配置操作的 Entity、Form 弱引用和关闭标识。ConfigReader 只提供读取与订阅，观察者先读取所需的配置，再更新界面。配置变更由控制器协调，Pi Form 仍作为明确的编辑入口共享。HomeView 的引用字段不再跨 crate 可写。现有输入 binding、来源抑制、IME、撤销与滚动归属保持不变。
 
 新的公共记录 PreparedTemplate、PendingTemplate、Notice、NoticeContent 使用非穷尽声明和构造入口。测试所需的状态构造与通知位于 test-support feature，生产调用方无法通过这些夹具修改模型。未恢复旧 state/foundation 转发层。
 

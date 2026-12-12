@@ -18,8 +18,6 @@ use gpui_kit::TestAppContext;
 use gpui_kit::Window;
 use gpui_kit::component::input::InputState;
 use gpui_kit::div;
-use gpui_operation::Settle;
-use gpui_operation::Transition as _;
 use gupi_pi_runtime::PiProbeController;
 use gupi_resources::pi_settings::Scope;
 use gupi_resources::pi_settings::trust;
@@ -80,12 +78,14 @@ fn setup<'a>(
     let (_, window) = cx.add_window_view(|window, cx| {
         let probe = cx.new(|_| {
             let mut probe = PiProbeController::new();
-            probe
-                .operation_mut_for_test()
-                .transition(Settle(Ok(pi_rpc::probe::PiProbeData {
-                    command: "/missing/pi".into(),
-                    version: "1.1.0".into(),
-                })));
+            assert!(
+                probe
+                    .operation_mut_for_test()
+                    .settle(Ok(pi_rpc::probe::PiProbeData {
+                        command: "/missing/pi".into(),
+                        version: "1.1.0".into(),
+                    }))
+            );
             probe
         });
         let entity = cx.new(|cx| {
@@ -125,12 +125,14 @@ fn upgrading_pi_preserves_saved_install_telemetry_when_saving_other_tools(cx: &m
             .update(cx, |probe, _| *probe = PiProbeController::new());
         assert!(!this.supports_install_telemetry(cx));
         this.applied_pi.update(cx, |probe, _| {
-            probe
-                .operation_mut_for_test()
-                .transition(Settle(Ok(pi_rpc::probe::PiProbeData {
-                    command: "/missing/pi".into(),
-                    version: "1.7.0".into(),
-                })));
+            assert!(
+                probe
+                    .operation_mut_for_test()
+                    .settle(Ok(pi_rpc::probe::PiProbeData {
+                        command: "/missing/pi".into(),
+                        version: "1.7.0".into(),
+                    }))
+            );
         });
         assert!(!this.supports_install_telemetry(cx));
         this.set_values(Field::ShellPrefix, vec![Slot::Set(json!("custom"))], cx);

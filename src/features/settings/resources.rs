@@ -10,12 +10,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::FluentBuilder;
-use gpui_operation::Complete;
-use gpui_operation::Load;
-use gpui_operation::Refresh;
-use gpui_operation::Retry;
-use gpui_operation::Transition;
-use gpui_operation::refresh;
+use gpui_operation::{Operation, Phase, RunId};
 use gupi_resources::pi_resources as io;
 use gupi_resources::pi_resources::Baseline;
 use gupi_resources::pi_resources::Kind;
@@ -25,7 +20,7 @@ use gupi_resources::resources::Change;
 use gupi_resources::resources::ResourceController;
 use gupi_resources::resources::ResourceEvent;
 use gupi_resources::resources::Target;
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 mod browse;
 mod editor;
@@ -146,8 +141,7 @@ pub(super) struct ResourcesView {
     prompt_search: Entity<InputState>,
     previews: std::collections::BTreeMap<PreviewKey, skills::Preview>,
     editor: Option<Editor>,
-    open: refresh::Operation<(), io::Error, Task<()>>,
-    open_generation: u64,
+    open: Operation<(), io::Error, Task<()>>,
     creating: Option<Kind>,
     installing: bool,
     installed: packages::Installed,
@@ -381,43 +375,55 @@ impl ResourcesView {
     }
 
     fn toggle_preview(&mut self, key: PreviewKey, cx: &mut Context<Self>) {
-        if self.previews.remove(&key).is_none() {
+        if self.previews.remove(&key).is_some() {
+            cx.notify();
+        } else {
             self.load_preview(key, cx);
         }
-        cx.notify();
     }
 
     fn load_preview(&mut self, key: PreviewKey, cx: &mut Context<Self>) {
-        let worker = cx.background_spawn({
-            let path = key.path.clone();
-            async move { std::fs::read_to_string(path).map_err(io::Error::from) }
-        });
-        let target = key.clone();
-        let task = cx.spawn(async move |owner, cx| {
-            let result = worker.await;
-            let _ = owner.update(cx, |this, cx| {
-                if let Some(preview) = this.previews.get_mut(&target) {
-                    preview.content.transition(Complete(result));
-                }
-                cx.notify();
-            });
-        });
-        let mut preview = refresh::Operation::new();
-        preview.transition(Load(task));
-        let (focus, scroll) = self
+        let preview = self
             .previews
-            .get(&key)
-            .map(|preview| (preview.focus.clone(), preview.scroll.clone()))
-            .unwrap_or_else(|| (cx.focus_handle().tab_stop(true), ScrollHandle::new()));
-        self.previews.insert(
-            key,
-            skills::Preview {
-                content: preview,
-                focus,
-                scroll,
-            },
-        );
+            .entry(key.clone())
+            .or_insert_with(|| skills::Preview {
+                instance: Rc::new(()),
+                content: Operation::new(),
+                focus: cx.focus_handle().tab_stop(true),
+                scroll: ScrollHandle::new(),
+            });
+        // Clear the rendered text and error while a preview reloads.
+        preview.content.reset();
+        let instance = preview.instance.clone();
+        preview.content.start(|run| {
+            let worker = cx.background_spawn({
+                let path = key.path.clone();
+                async move { std::fs::read_to_string(path).map_err(io::Error::from) }
+            });
+            cx.spawn(async move |owner, cx| {
+                let result = worker.await;
+                let _ = owner.update(cx, |this, cx| {
+                    this.finish_preview(&key, &instance, run, result, cx);
+                });
+            })
+        });
         cx.notify();
+    }
+
+    fn finish_preview(
+        &mut self,
+        key: &PreviewKey,
+        instance: &Rc<()>,
+        run: RunId,
+        result: Result<String, io::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(preview) = self.previews.get_mut(key)
+            && Rc::ptr_eq(&preview.instance, instance)
+            && !preview.content.complete(run, result).is_stale()
+        {
+            cx.notify();
+        }
     }
 
     pub fn new(
@@ -475,8 +481,7 @@ impl ResourcesView {
             prompt_search,
             previews: Default::default(),
             editor: None,
-            open: refresh::Operation::new(),
-            open_generation: 0,
+            open: Operation::new(),
             creating: None,
             installing: false,
             installed: packages::Installed::new(cx),
@@ -643,8 +648,7 @@ impl ResourcesView {
         if current.as_ref().unwrap_or(&Target::Global) == &target {
             return;
         }
-        self.open_generation += 1;
-        self.open = refresh::Operation::new();
+        self.open.reset();
         // Keep project controllers alive so an in-flight package command owns
         // its original cwd even when another scope is shown.
         self.creating = None;
@@ -1195,14 +1199,11 @@ impl ResourcesView {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if matches!(
-            self.controller.read(cx).catalog(),
-            refresh::Operation::Idle(_)
-        ) {
+        if self.controller.read(cx).catalog().phase() == Phase::Idle {
             let controller = self.controller.clone();
             cx.defer(move |cx| {
                 controller.update(cx, |owner, cx| {
-                    if matches!(owner.catalog(), refresh::Operation::Idle(_)) {
+                    if owner.catalog().phase() == Phase::Idle {
                         owner.refresh(cx);
                     }
                 })
@@ -1217,7 +1218,7 @@ impl ResourcesView {
         }
         if kind != Kind::Extension
             && let Some(project) = &self.project
-            && matches!(project.read(cx).catalog(), refresh::Operation::Idle(_))
+            && project.read(cx).catalog().phase() == Phase::Idle
         {
             let project = project.clone();
             cx.defer(move |cx| project.update(cx, |c, cx| c.refresh(cx)));

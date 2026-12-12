@@ -224,12 +224,10 @@ impl ResourcesView {
         if self.busy(cx) || self.open.is_running() || self.editor.is_some() {
             return;
         }
-        self.open_generation += 1;
-        let generation = self.open_generation;
         self.creating = None;
         self.error = None;
         if next.create {
-            self.open = refresh::Operation::new();
+            self.open.reset();
             let text = if next.kind == Kind::Skill {
                 format!(
                     "---\nname: {}\ndescription: \n---\n\n",
@@ -247,46 +245,43 @@ impl ResourcesView {
             cx.notify();
             return;
         }
-        let worker = cx.background_spawn({
-            let path = next.path.clone();
-            async move {
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => Ok(Baseline::Text(text)),
-                    Err(e)
-                        if e.kind() == std::io::ErrorKind::NotFound
-                            && path
-                                .file_name()
-                                .is_some_and(|n| n == "SYSTEM.md" || n == "APPEND_SYSTEM.md") =>
-                    {
-                        Ok(Baseline::Missing)
+        self.open.start(|run| {
+            let worker = cx.background_spawn({
+                let path = next.path.clone();
+                async move {
+                    match std::fs::read_to_string(&path) {
+                        Ok(text) => Ok(Baseline::Text(text)),
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::NotFound
+                                && path.file_name().is_some_and(|n| {
+                                    n == "SYSTEM.md" || n == "APPEND_SYSTEM.md"
+                                }) =>
+                        {
+                            Ok(Baseline::Missing)
+                        }
+                        Err(e) => Err(io::Error::from(e)),
                     }
-                    Err(e) => Err(io::Error::from(e)),
                 }
-            }
-        });
-        let task = cx.spawn_in(window, async move |owner, cx| {
-            let result = worker.await;
-            let _ = owner.update_in(cx, |this, window, cx| {
-                this.finish_open(generation, next, result, window, cx);
             });
+            cx.spawn_in(window, async move |owner, cx| {
+                let result = worker.await;
+                let _ = owner.update_in(cx, |this, window, cx| {
+                    this.finish_open(run, next, result, window, cx);
+                });
+            })
         });
-        match &self.open {
-            refresh::Operation::Idle(_) => self.open.transition(Load(task)),
-            refresh::Operation::Unavailable(_) => self.open.transition(Retry(task)),
-            _ => self.open.transition(Refresh(task)),
-        }
         cx.notify();
     }
 
     fn finish_open(
         &mut self,
-        generation: u64,
+        run: RunId,
         next: Open,
         result: Result<Baseline, io::Error>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open_generation != generation {
+        if self.open.run() != Some(run) {
             return;
         }
         match result {
@@ -296,11 +291,11 @@ impl ResourcesView {
                     Baseline::Missing => String::new(),
                 };
                 self.editor = Some(Self::editor(next, text, baseline, window, cx));
-                self.open.transition(Complete(Ok(())));
+                let _ = self.open.complete(run, Ok(()));
                 self.show_editor_dialog(window, cx);
             }
             Err(error) => {
-                self.open.transition(Complete(Err(error)));
+                let _ = self.open.complete(run, Err(error));
             }
         }
         cx.notify();
@@ -420,21 +415,24 @@ mod tests {
                 };
                 view.request_open(request(), window, cx);
                 assert!(view.open.is_running());
-                let generation = view.open_generation;
+                let previous_run = view.open.run().unwrap();
                 config.update(cx, |config, cx| config.set_scope(Scope::Global, cx));
                 view.sync_scope(window, cx);
                 assert!(!view.open.is_running());
                 config.update(cx, |config, cx| config.set_scope(scope, cx));
                 view.sync_scope(window, cx);
+                view.request_open(request(), window, cx);
+                let current_run = view.open.run().unwrap();
                 view.finish_open(
-                    generation,
+                    previous_run,
                     request(),
                     Ok(Baseline::Text("Late text".into())),
                     window,
                     cx,
                 );
                 assert!(view.editor.is_none());
-                assert!(!view.open.is_running());
+                assert_eq!(view.open.run(), Some(current_run));
+                view.open.reset();
             });
         });
         cx.run_until_parked();

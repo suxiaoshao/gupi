@@ -373,8 +373,8 @@ fn window_options(display: Option<DisplayId>, cx: &App) -> WindowOptions {
 }
 fn target_display_id(cx: &App) -> Option<DisplayId> {
     let displays = cx.displays();
-    if let Some(id) = platform_ext::app::current_mouse_display_id()
-        && let Some(display) = displays.iter().find(|d| u64::from(d.id()) == id)
+    if let Some(id) = platform_ext::app::pointer_display()
+        && let Some(display) = displays.iter().find(|d| u64::from(d.id()) == id.get())
     {
         return Some(display.id());
     }

@@ -5,13 +5,7 @@ use crate::pi_resources::Error;
 use crate::pi_resources::Kind;
 use crate::pi_resources::Resource;
 use gpui_kit::*;
-use gpui_operation::Cancel;
-use gpui_operation::Complete;
-use gpui_operation::Load;
-use gpui_operation::Refresh;
-use gpui_operation::Retry;
-use gpui_operation::Transition;
-use gpui_operation::refresh;
+use gpui_operation::{Completion, Operation, RunId};
 use gpui_tokio::Tokio;
 use std::path::PathBuf;
 
@@ -49,6 +43,7 @@ pub enum Mutation {
     Running {
         change: Change,
         task: Task<()>,
+        refresh_requested: bool,
     },
 }
 impl Mutation {
@@ -65,10 +60,9 @@ impl Mutation {
 
 pub struct ResourceController {
     target: Target,
-    catalog: refresh::Operation<Catalog, Error, Task<()>>,
+    catalog: Operation<Catalog, Error, Task<()>>,
     mutation: Mutation,
     shutting_down: bool,
-    refresh_pending: bool,
 }
 pub enum ResourceEvent {
     CatalogChanged,
@@ -86,7 +80,7 @@ impl Default for ResourceController {
     }
 }
 impl ResourceController {
-    pub fn catalog(&self) -> &refresh::Operation<Catalog, Error, Task<()>> {
+    pub fn catalog(&self) -> &Operation<Catalog, Error, Task<()>> {
         &self.catalog
     }
     pub fn mutation(&self) -> &Mutation {
@@ -98,10 +92,9 @@ impl ResourceController {
     pub fn for_target(target: Target) -> Self {
         Self {
             target,
-            catalog: refresh::Operation::new(),
+            catalog: Operation::new(),
             mutation: Mutation::Idle,
             shutting_down: false,
-            refresh_pending: false,
         }
     }
     pub fn target(&self) -> &Target {
@@ -113,12 +106,23 @@ impl ResourceController {
     /// Stop reads and new requests while retaining mutations until they settle.
     pub fn shutdown(&mut self) {
         self.shutting_down = true;
-        self.refresh_pending = false;
-        self.catalog.transition(Cancel);
+        self.catalog.cancel();
+        if let Mutation::Running {
+            refresh_requested, ..
+        } = &mut self.mutation
+        {
+            *refresh_requested = false;
+        }
     }
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.busy() && !self.shutting_down {
-            self.refresh_pending = true;
+        if self.shutting_down || self.catalog.queue_rerun() {
+            return;
+        }
+        if let Mutation::Running {
+            refresh_requested, ..
+        } = &mut self.mutation
+        {
+            *refresh_requested = true;
             return;
         }
         self.refresh_after(None, cx);
@@ -127,83 +131,81 @@ impl ResourceController {
         if self.shutting_down || self.busy() {
             return;
         }
-        let previous = if self.refresh_pending {
-            None
-        } else {
-            change.as_ref().and_then(|_| self.catalog.data().cloned())
-        };
-        self.refresh_pending = false;
+        let previous = change.as_ref().and_then(|_| self.catalog.data().cloned());
         let environment = gupi_pi_runtime::environment(cx);
         let target = self.target.clone();
-        let worker = Tokio::spawn(cx, async move {
-            if let (Some(change), Some(mut catalog)) = (change, previous) {
-                match change {
-                    Change::Toggle(resource, enabled) if target == Target::Global => {
-                        for item in &mut catalog.resources {
-                            if item.path == resource.path {
-                                item.enabled = enabled;
+        self.catalog.start(|run| {
+            let worker = Tokio::spawn(cx, async move {
+                if let (Some(change), Some(mut catalog)) = (change, previous) {
+                    match change {
+                        Change::Toggle(resource, enabled) if target == Target::Global => {
+                            for item in &mut catalog.resources {
+                                if item.path == resource.path {
+                                    item.enabled = enabled;
+                                }
                             }
-                        }
-                        return Ok(catalog);
-                    }
-                    Change::Delete(resource) => {
-                        catalog.resources.retain(|item| item.path != resource.path);
-                        if resource.path.parent() == Some(catalog.root.as_path()) {
-                            catalog.system_prompts.retain(|name| {
-                                resource.path.file_name() != Some(std::ffi::OsStr::new(name))
-                            });
-                        }
-                        return Ok(catalog);
-                    }
-                    Change::Save { path, .. } => {
-                        if let Some(resource) = catalog
-                            .resources
-                            .iter()
-                            .find(|item| item.path == path)
-                            .cloned()
-                        {
-                            io::reload_resource(&mut catalog, resource);
                             return Ok(catalog);
                         }
+                        Change::Delete(resource) => {
+                            catalog.resources.retain(|item| item.path != resource.path);
+                            if resource.path.parent() == Some(catalog.root.as_path()) {
+                                catalog.system_prompts.retain(|name| {
+                                    resource.path.file_name() != Some(std::ffi::OsStr::new(name))
+                                });
+                            }
+                            return Ok(catalog);
+                        }
+                        Change::Save { path, .. } => {
+                            if let Some(resource) = catalog
+                                .resources
+                                .iter()
+                                .find(|item| item.path == path)
+                                .cloned()
+                            {
+                                io::reload_resource(&mut catalog, resource);
+                                return Ok(catalog);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-            if let Target::Project(cwd) = target {
-                return smol::unblock(move || io::scan_project(&cwd)).await;
-            }
-            let snapshot = environment.load(false).await;
-            let root = io::agent_dir().map_err(|error| Error(snapshot.explain(error)))?;
-            let variables = snapshot.variables();
-            let agents = dirs_next::home_dir().map(|p| p.join(".agents"));
-            smol::unblock(move || io::scan(root, agents, &variables))
-                .await
-                .map_err(|error| Error(snapshot.explain(error)))
-        });
-        let task = cx.spawn(async move |owner, cx| {
-            let result = worker.await.unwrap_or_else(|e| Err(Error(e.to_string())));
-            let _ = owner.update(cx, |owner, cx| {
-                let changed = result
-                    .as_ref()
-                    .ok()
-                    .is_some_and(|next| owner.catalog.data() != Some(next));
-                owner.catalog.transition(Complete(result));
-                if changed {
-                    cx.emit(ResourceEvent::CatalogChanged);
+                if let Target::Project(cwd) = target {
+                    return smol::unblock(move || io::scan_project(&cwd)).await;
                 }
-                if owner.refresh_pending {
-                    owner.refresh(cx);
-                }
-                cx.notify();
+                let snapshot = environment.load(false).await;
+                let root = io::agent_dir().map_err(|error| Error(snapshot.explain(error)))?;
+                let variables = snapshot.variables();
+                let agents = dirs_next::home_dir().map(|p| p.join(".agents"));
+                smol::unblock(move || io::scan(root, agents, &variables))
+                    .await
+                    .map_err(|error| Error(snapshot.explain(error)))
             });
+            cx.spawn(async move |owner, cx| {
+                let result = worker.await.unwrap_or_else(|e| Err(Error(e.to_string())));
+                let _ = owner.update(cx, |owner, cx| owner.finish_scan(run, result, cx));
+            })
         });
-        match &self.catalog {
-            refresh::Operation::Idle(_) => self.catalog.transition(Load(task)),
-            refresh::Operation::Unavailable(_) => self.catalog.transition(Retry(task)),
-            _ => self.catalog.transition(Refresh(task)),
-        }
         cx.notify();
     }
+
+    fn finish_scan(&mut self, run: RunId, result: Result<Catalog, Error>, cx: &mut Context<Self>) {
+        let changed = result
+            .as_ref()
+            .ok()
+            .is_some_and(|next| self.catalog.data() != Some(next));
+        let Completion::Settled { rerun } = self.catalog.complete(run, result) else {
+            return;
+        };
+        if changed {
+            cx.emit(ResourceEvent::CatalogChanged);
+        }
+        if rerun {
+            self.refresh(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         if self.shutting_down || self.busy() {
             return;
@@ -314,7 +316,12 @@ impl ResourceController {
             let result = worker.await.unwrap_or_else(|e| Err(Error(e.to_string())));
             let _ = owner.update(cx, |owner, cx| {
                 let success = result.is_ok();
-                owner.mutation = Mutation::Idle;
+                let Mutation::Running {
+                    refresh_requested, ..
+                } = std::mem::take(&mut owner.mutation)
+                else {
+                    return;
+                };
                 cx.emit(ResourceEvent::Finished {
                     target,
                     result,
@@ -323,14 +330,16 @@ impl ResourceController {
                 if success && let Some((path, text)) = saved {
                     cx.emit(ResourceEvent::Saved(path, text));
                 }
-                // A CLI failure may still have changed files. Always reread the actual state.
-                owner.refresh_after(success.then_some(updated), cx);
+                // A failed command can still change files. An explicit refresh also requires a full scan.
+                let patch = (success && !refresh_requested).then_some(updated);
+                owner.refresh_after(patch, cx);
                 cx.notify();
             });
         });
         self.mutation = Mutation::Running {
             change: active,
             task,
+            refresh_requested: false,
         };
         cx.notify();
     }
@@ -339,16 +348,18 @@ impl ResourceController {
 #[cfg(any(test, feature = "test-support"))]
 impl ResourceController {
     pub fn set_catalog_for_test(&mut self, catalog: Catalog) {
-        self.catalog.transition(Load(Task::ready(())));
-        self.catalog.transition(Complete(Ok(catalog)));
+        self.catalog.reset();
+        assert!(self.catalog.settle(Ok(catalog)));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Error, Mutation, ResourceController, Target};
+    use super::{
+        Baseline, Catalog, Change, Error, Mutation, ResourceController, ResourceEvent, Target, io,
+    };
     use gpui_kit::{AppContext, Task, TestAppContext};
-    use gpui_operation::{Complete, Load, Transition};
+    use std::{cell::Cell, rc::Rc};
 
     fn package(source: &str, action: &'static str) -> Change {
         Change::Package {
@@ -362,10 +373,7 @@ mod tests {
     fn unavailable_catalog_never_starts_a_package_mutation(cx: &mut TestAppContext) {
         let owner = cx.new(|_| ResourceController::new());
         owner.update(cx, |owner, cx| {
-            owner.catalog.transition(Load(Task::ready(())));
-            owner
-                .catalog
-                .transition(Complete(Err(Error("invalid settings".into()))));
+            assert!(owner.catalog.settle(Err(Error("invalid settings".into()))));
             owner.change(package("npm:example", "install"), cx);
             assert!(!owner.mutation().is_running());
             assert!(!owner.mutation().package_running("npm:example", "install"));
@@ -376,13 +384,122 @@ mod tests {
     fn project_scope_never_registers_global_resources(cx: &mut TestAppContext) {
         let owner = cx.new(|_| ResourceController::for_target(Target::Project("/p".into())));
         owner.update(cx, |owner, cx| {
-            owner.catalog.transition(Load(Task::ready(())));
-            owner
-                .catalog
-                .transition(Complete(Ok(crate::pi_resources::Catalog::default())));
+            owner.set_catalog_for_test(crate::pi_resources::Catalog::default());
             owner.change(Change::RegisterSkill("/p/.pi/skills/a".into()), cx);
             assert!(!owner.mutation().is_running());
         });
+    }
+
+    #[gpui_kit::test]
+    async fn refresh_during_a_scan_rereads_disk_and_ignores_late_completions(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_tokio::init);
+        let project = tempfile::tempdir().unwrap();
+        let cwd = crate::pi_settings::trust::canonical(project.path());
+        let path = cwd.join(".pi/prompts/new.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let initial = io::scan_project(&cwd).unwrap();
+        let owner = cx.new(|_| ResourceController::for_target(Target::Project(cwd.clone())));
+        let updates = Rc::new(Cell::new(0));
+        let reported = updates.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&owner, move |_, event, _| {
+                if matches!(event, ResourceEvent::CatalogChanged) {
+                    reported.set(reported.get() + 1);
+                }
+            })
+        });
+
+        owner.update(cx, |owner, cx| {
+            owner.set_catalog_for_test(initial.clone());
+            let first = owner.catalog.start(|_| Task::ready(())).unwrap();
+            std::fs::write(&path, "New prompt").unwrap();
+            owner.refresh(cx);
+            owner.refresh(cx);
+            owner.finish_scan(first, Ok(initial.clone()), cx);
+            assert!(owner.catalog().is_running());
+            owner.finish_scan(first, Ok(Catalog::default()), cx);
+            assert_eq!(owner.catalog().data(), Some(&initial));
+        });
+
+        cx.condition(&owner, |owner, _| !owner.busy()).await;
+        owner.read_with(cx, |owner, _| {
+            assert!(
+                owner
+                    .catalog()
+                    .data()
+                    .unwrap()
+                    .resources
+                    .iter()
+                    .any(|item| item.path == path)
+            );
+        });
+        assert_eq!(updates.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    async fn post_write_scan_includes_external_changes_after_a_queued_refresh_or_failure(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_tokio::init);
+        for fail in [false, true] {
+            let project = tempfile::tempdir().unwrap();
+            let cwd = crate::pi_settings::trust::canonical(project.path());
+            let path = cwd.join(".pi/prompts/original.md");
+            let added = path.with_file_name("added.md");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "Original").unwrap();
+            let initial = io::scan_project(&cwd).unwrap();
+            let owner = cx.new(|_| ResourceController::for_target(Target::Project(cwd.clone())));
+            let finished = Rc::new(Cell::new(None));
+            let reported = finished.clone();
+            let _subscription = cx.update(|cx| {
+                cx.subscribe(&owner, move |_, event, _| {
+                    if let ResourceEvent::Finished { result, .. } = event {
+                        reported.set(Some(result.is_ok()));
+                    }
+                })
+            });
+
+            owner.update(cx, |owner, cx| {
+                owner.set_catalog_for_test(initial);
+                owner.change(
+                    Change::Save {
+                        path: path.clone(),
+                        text: "Edited".into(),
+                        create: false,
+                        baseline: Baseline::Text(if fail { "Older" } else { "Original" }.into()),
+                    },
+                    cx,
+                );
+                assert!(owner.mutation().is_running());
+                std::fs::write(&added, "External prompt").unwrap();
+                if !fail {
+                    owner.refresh(cx);
+                }
+            });
+
+            cx.condition(&owner, |owner, _| !owner.busy()).await;
+            assert_eq!(finished.get(), Some(!fail));
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                if fail { "Original" } else { "Edited" }
+            );
+            owner.read_with(cx, |owner, _| {
+                assert!(
+                    owner
+                        .catalog()
+                        .data()
+                        .unwrap()
+                        .resources
+                        .iter()
+                        .any(|item| item.path == added)
+                );
+            });
+        }
     }
 
     #[test]
@@ -392,6 +509,7 @@ mod tests {
             owner.mutation = Mutation::Running {
                 change: package("npm:example", action),
                 task: Task::ready(()),
+                refresh_requested: false,
             };
             assert!(owner.mutation().package_running("npm:example", action));
             assert!(!owner.mutation().package_running("npm:other", action));
@@ -502,7 +620,11 @@ mod shutdown_tests {
         reading.update(cx, |owner, cx| {
             owner.refresh(cx);
             assert!(owner.catalog().is_running());
+            let stopped_run = owner.catalog().run().unwrap();
+            owner.refresh(cx);
             owner.shutdown();
+            owner.finish_scan(stopped_run, Ok(crate::pi_resources::Catalog::default()), cx);
+            assert!(owner.catalog().data().is_none());
             assert!(!owner.catalog().is_running());
             owner.refresh(cx);
             assert!(!owner.catalog().is_running());

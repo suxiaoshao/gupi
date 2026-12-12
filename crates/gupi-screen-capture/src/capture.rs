@@ -131,7 +131,9 @@ pub fn start(cx: &mut App) -> Result<Task<CaptureResult>, Error> {
     {
         return Err(Error::PermissionDenied);
     }
-    let pointer = platform_ext::app::current_mouse_display_id().ok_or(Error::DisplayChanged)?;
+    let pointer = platform_ext::app::pointer_display()
+        .ok_or(Error::DisplayChanged)?
+        .get();
     let (snapshot, monitors) = display::read(cx)?;
     if !snapshot.contains_key(&pointer) {
         return Err(Error::DisplayChanged);

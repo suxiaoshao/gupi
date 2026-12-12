@@ -81,9 +81,15 @@ impl StartupView {
                 cx,
             )
         });
-        let store = config.read(cx).configuration();
-        let config_sub = store.observe_in(cx, window, |_, op, window, cx| {
-            if let Some(value) = op.data().and_then(|d| d.configured()) {
+        let configuration = config.read(cx).configuration();
+        let config_sub = configuration.observe_in(cx, window, |_, configuration, window, cx| {
+            let (value, running) = configuration.read(cx, |op| {
+                (
+                    op.data().and_then(|d| d.configured()).cloned(),
+                    op.is_running(),
+                )
+            });
+            if let Some(value) = value {
                 crate::app::temporary::configure(
                     value.pi_executable(),
                     value.prewarm_temporary,
@@ -95,10 +101,10 @@ impl StartupView {
                     owner.set_skipped(value.skipped_update.clone());
                     owner.configure(value.checks_updates_automatically(), cx);
                 });
-                theme::apply(value, window, cx);
+                theme::apply(&value, window, cx);
                 gupi_settings::keybindings::apply(&value.keybindings, cx);
-                if !op.is_running() {
-                    crate::app::shortcuts::apply(value, cx);
+                if !running {
+                    crate::app::shortcuts::apply(&value, cx);
                 }
                 menus::refresh(cx);
             }

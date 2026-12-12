@@ -563,10 +563,10 @@ impl KeysView {
             subscriptions.push(cx.on_focus_in(region, window, |_, _, cx| cx.notify()));
             subscriptions.push(cx.on_focus_out(region, window, |_, _, _, cx| cx.notify()));
         }
-        let store = controller.read(cx).configuration();
-        subscriptions.push(store.observe_in(cx, window, |this, _, window, cx| {
-            this.sync(window, cx);
-        }));
+        let configuration = controller.read(cx).configuration();
+        subscriptions.push(
+            configuration.observe_in(cx, window, |this, _, window, cx| this.sync(window, cx)),
+        );
         subscriptions.push(cx.observe_global_in::<gupi_settings::i18n::I18n>(
             window,
             |this, window, cx| {

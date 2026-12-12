@@ -1,10 +1,10 @@
 use gpui_kit::*;
-use gpui_operation::{Cancel, Complete, Load, Refresh, Retry, Transition, refresh};
+use gpui_operation::{Operation, RunId};
 use gpui_tokio::Tokio;
 use pi_rpc::probe::{PROBE_TIMEOUT, PiProbeData, ProbeFailure, probe_with_env};
 use tokio::time::Instant;
 
-type PiOperation = refresh::Operation<PiProbeData, ProbeFailure, Task<()>>;
+type PiOperation = Operation<PiProbeData, ProbeFailure, Task<()>>;
 pub struct PiProbeController {
     operation: PiOperation,
     requested: Option<String>,
@@ -51,23 +51,30 @@ impl PiProbeController {
         if self.draining {
             return;
         }
-        let command = command_key(command.as_deref()).to_owned();
-        if self.requested.as_ref() == Some(&command) && (!retry || self.operation.is_running()) {
+        let command = command_key(command.as_deref());
+        if self.requested.as_deref() != Some(command) {
+            self.operation.reset();
+            self.requested = Some(command.to_owned());
+        } else if !retry {
             return;
         }
-        let changed = self.requested.as_ref() != Some(&command);
-        self.operation.transition(Cancel);
-        self.requested = Some(command.clone());
-        if changed {
-            self.operation = PiOperation::new();
+        let started = self
+            .operation
+            .start(|run| Self::spawn_probe(command.to_owned(), retry, run, cx));
+        if started.is_some() {
+            cx.notify();
         }
-        self.start(command, retry, cx);
     }
     pub fn stop(&mut self) {
         self.draining = true;
-        self.operation.transition(Cancel);
+        self.operation.cancel();
     }
-    fn start(&mut self, command: String, reload_environment: bool, cx: &mut Context<Self>) {
+    fn spawn_probe(
+        command: String,
+        reload_environment: bool,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         let environment = crate::environment::current(cx);
         let worker = Tokio::spawn(cx, async move {
             let snapshot = environment.load(reload_environment).await;
@@ -83,7 +90,7 @@ impl PiProbeController {
                 error => error,
             })
         });
-        let task = cx.spawn(async move |owner, cx| {
+        cx.spawn(async move |owner, cx| {
             let started = std::time::Instant::now();
             let result = worker
                 .await
@@ -95,16 +102,11 @@ impl PiProbeController {
                 "Pi probe completed"
             );
             let _ = owner.update(cx, |owner, cx| {
-                owner.operation.transition(Complete(result));
-                cx.notify();
+                if !owner.operation.complete(run, result).is_stale() {
+                    cx.notify();
+                }
             });
-        });
-        match &self.operation {
-            PiOperation::Idle(_) => self.operation.transition(Load(task)),
-            PiOperation::Unavailable(_) => self.operation.transition(Retry(task)),
-            _ => self.operation.transition(Refresh(task)),
-        }
-        cx.notify();
+        })
     }
 }
 fn command_key(command: Option<&str>) -> &str {
@@ -117,17 +119,45 @@ fn command_key(command: Option<&str>) -> &str {
 #[cfg(test)]
 mod readiness_tests {
     use super::{PiProbeController, PiProbeData, ProbeFailure};
-    use gpui_kit::Task;
-    use gpui_operation::{Complete, Refresh, Settle, Transition};
+    use gpui_kit::{AppContext as _, Task, TestAppContext};
+
+    #[gpui_kit::test]
+    fn a_previous_probe_cannot_authorize_a_replacement_command(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory
+            .path()
+            .join("second")
+            .to_string_lossy()
+            .into_owned();
+        cx.update(|cx| {
+            gpui_tokio::init(cx);
+            let probe = cx.new(|_| PiProbeController::new());
+            probe.update(cx, |probe, cx| {
+                // Deliver the first result before either asynchronous callback can run.
+                probe.request(Some(first.to_string_lossy().into_owned()), false, cx);
+                let old_run = probe.operation.run().unwrap();
+                probe.request(Some(second.clone()), false, cx);
+                let late = PiProbeData {
+                    command: first,
+                    version: "1.5.0".into(),
+                };
+                assert!(probe.operation.complete(old_run, Ok(late)).is_stale());
+                assert!(probe.is_running());
+                assert!(probe.ready_for(Some(&second)).is_none());
+                probe.stop();
+            });
+        });
+    }
 
     #[test]
     fn readiness_requires_the_committed_command_and_a_completed_success() {
         let mut probe = PiProbeController::new();
         probe.requested = Some("replacement-pi".into());
-        probe.operation.transition(Settle(Ok(PiProbeData {
+        probe.operation.settle(Ok(PiProbeData {
             command: "resolved/replacement-pi".into(),
             version: "0.85.1".into(),
-        })));
+        }));
         // A successful draft check cannot authorize the previously applied command.
         assert!(probe.ready_for(Some("invalid-pi")).is_none());
         assert!(probe.ready_for(None).is_none());
@@ -135,11 +165,14 @@ mod readiness_tests {
         assert!(probe.ready_for(Some("  replacement-pi  ")).is_some());
 
         // Retained data cannot authorize startup during or after a failed refresh.
-        probe.operation.transition(Refresh(Task::ready(())));
+        let run = probe.operation.start(|_| Task::ready(())).unwrap();
         assert!(probe.ready_for(Some("replacement-pi")).is_none());
-        probe
-            .operation
-            .transition(Complete(Err(ProbeFailure::InvalidVersion)));
+        assert!(
+            !probe
+                .operation
+                .complete(run, Err(ProbeFailure::InvalidVersion))
+                .is_stale()
+        );
         assert!(probe.operation.data().is_some());
         assert!(probe.ready_for(Some("replacement-pi")).is_none());
     }

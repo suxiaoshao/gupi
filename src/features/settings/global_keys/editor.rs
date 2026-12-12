@@ -179,21 +179,30 @@ impl Editor {
             this.sync_picker(window, cx);
             cx.notify();
         });
-        let store = controller.read(cx).configuration();
-        let config_sub = store.observe_in(cx, window, |this, op, window, cx| {
-            if this.saving.is_some() && !op.is_running() {
-                if op.problem().is_none()
+        let configuration = controller.read(cx).configuration();
+        let config_sub = configuration.observe_in(cx, window, |this, configuration, window, cx| {
+            let finished = configuration.read(cx, |op| {
+                let expected = this.saving.as_ref()?;
+                if op.is_running() {
+                    return None;
+                }
+                let problem = op.problem();
+                let saved = problem.is_none()
                     && op
                         .data()
                         .and_then(|d| d.configured())
-                        .is_some_and(|c| Some(&c.shortcuts) == this.saving.as_ref())
-                {
-                    window.close_dialog(cx);
-                }
-                this.error = op.problem().map(ToString::to_string);
-                this.saving = None;
-                cx.notify();
+                        .is_some_and(|c| &c.shortcuts == expected);
+                Some((saved, problem.map(ToString::to_string)))
+            });
+            let Some((saved, error)) = finished else {
+                return;
+            };
+            if saved {
+                window.close_dialog(cx);
             }
+            this.error = error;
+            this.saving = None;
+            cx.notify();
         });
         cx.on_release(|this, cx| {
             if let Some(id) = this.query {

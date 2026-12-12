@@ -39,8 +39,8 @@ impl TemporaryStartup {
             }),
         ];
         if let Some(config) = cx.global::<Temporary>().config.clone() {
-            let store = config.read(cx).configuration();
-            subscriptions.push(store.observe_in(cx, window, |_, _, _, cx| cx.notify()));
+            let configuration = config.read(cx).configuration();
+            subscriptions.push(configuration.observe_in(cx, window, |_, _, _, cx| cx.notify()));
         }
         let mut this = Self {
             content: None,

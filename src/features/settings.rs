@@ -225,8 +225,8 @@ impl SettingsView {
             this.refresh_language(window, cx)
         });
         let pi_form_sub = cx.observe(&pi_form, |_, _, cx| cx.notify());
-        let store = controller.read(cx).configuration();
-        let store_sub = store.observe_in(cx, window, |this, _, window, cx| {
+        let configuration = controller.read(cx).configuration();
+        let config_sub = configuration.observe_in(cx, window, |this, _, window, cx| {
             this.refresh_language(window, cx)
         });
         let controller_sub = cx.observe(&controller, |_, _, cx| cx.notify());
@@ -280,7 +280,7 @@ impl SettingsView {
                 applied_sub,
                 input_sub,
                 form_sub,
-                store_sub,
+                config_sub,
                 controller_sub,
                 language_sub,
                 locale_sub,
@@ -377,8 +377,8 @@ impl SettingsView {
 }
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let store = self.controller.read(cx).configuration();
-        let onboarding = store.read(cx, |op| {
+        let configuration = self.controller.read(cx).configuration();
+        let onboarding = configuration.read(cx, |op| {
             op.data().is_some_and(|data| data.configured().is_none())
         });
         if onboarding {
@@ -400,8 +400,8 @@ impl SettingsView {
         _options: &composition::PageLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let store = self.controller.read(cx).configuration();
-        let (busy, problem, write_failed, can_write, backup) = store.read(cx, |op| {
+        let configuration = self.controller.read(cx).configuration();
+        let (busy, problem, write_failed, can_write, backup) = configuration.read(cx, |op| {
             (
                 op.is_running(),
                 op.problem().map(|p| p.key()),

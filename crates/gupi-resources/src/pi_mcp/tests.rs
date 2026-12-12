@@ -227,12 +227,19 @@ mod subprocess {
             let dir = tempfile::tempdir().unwrap();
             let parent = dir.path().join("parent");
             let descendant = dir.path().join("descendant");
+            let ready = dir.path().join("ready");
             let command = script(
                 dir.path(),
                 &format!(
-                    "printf '%s' \"$$\" > '{}'\n/bin/sleep 30 &\nprintf '%s' \"$!\" > '{}'\nwait",
+                    r#"set -e
+printf '%s' "$$" > '{}'
+/bin/sleep 30 &
+printf '%s' "$!" > '{}'
+: > '{}'
+wait"#,
                     parent.display(),
-                    descendant.display()
+                    descendant.display(),
+                    ready.display()
                 ),
             );
             let cancel = Cancellation::new();
@@ -250,7 +257,8 @@ mod subprocess {
                     Duration::from_secs(10)
                 },
             ));
-            until(&descendant).await;
+            // Redirection creates the PID file before printf writes its contents.
+            until(&ready).await;
             let parent_pid = std::fs::read_to_string(&parent).unwrap().parse().unwrap();
             let child_pid: i32 = std::fs::read_to_string(&descendant)
                 .unwrap()

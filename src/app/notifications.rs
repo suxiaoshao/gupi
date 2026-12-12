@@ -117,7 +117,7 @@ struct Delivery {
     tray: Vec<TrayRow>,
 }
 pub fn init(cx: &mut App) {
-    #[cfg(not(test))]
+    #[cfg(all(target_os = "macos", not(test)))]
     if let Err(error) = platform_ext::app::set_badge_count(0) {
         tracing::warn!(%error, "clear application badge failed");
     }
@@ -403,7 +403,7 @@ impl Delivery {
             );
         }
         if !foreground && self.preferences.attention && matches!(notice.kind, Kind::Waiting(_)) {
-            #[cfg(not(test))]
+            #[cfg(all(target_os = "macos", not(test)))]
             if let Err(error) = platform_ext::app::request_attention() {
                 tracing::warn!(%error, "request application attention failed");
             }
@@ -513,7 +513,7 @@ impl Delivery {
                     }
                 }));
             }
-            #[cfg(not(test))]
+            #[cfg(all(target_os = "macos", not(test)))]
             if let Err(error) = platform_ext::app::set_badge_count(count) {
                 tracing::warn!(%error, "set application badge failed");
             }

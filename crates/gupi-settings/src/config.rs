@@ -2,13 +2,8 @@ use gpui_form::Form;
 use gpui_form::FormSchema;
 use gpui_form::FormVersion;
 use gpui_kit::*;
-use gpui_operation::Complete;
-use gpui_operation::Load;
-use gpui_operation::Refresh;
-use gpui_operation::Repair;
-use gpui_operation::Transition;
-use gpui_operation::repair;
-use gpui_store::Store;
+use gpui_operation::{Operation, RunId};
+use gpui_store::ObserveExt as _;
 use gupi_resources::paths;
 use gupi_resources::persistence;
 use serde::Deserialize;
@@ -249,8 +244,7 @@ pub enum ConfigRepair {
     WriteCommitted,
     BackupAndReset,
 }
-pub type ConfigOperation = repair::Operation<ConfigData, ConfigProblem, ConfigRepair, Task<()>>;
-pub type ConfigStore = Store<ConfigOperation>;
+pub type ConfigOperation = Operation<ConfigData, ConfigProblem, Task<()>, (), ConfigRepair>;
 
 pub fn read_config(path: PathBuf, require_configured: bool) -> Result<ConfigData, ConfigProblem> {
     let bytes = persistence::read(&path).map_err(|e| ConfigProblem::Read(e.to_string()))?;
@@ -367,23 +361,25 @@ fn write_config(
 
 /// Read-only configuration operation projection. Mutation stays in ConfigController.
 #[derive(Clone)]
-pub struct ConfigReader(ConfigStore);
+pub struct ConfigReader(Entity<ConfigOperation>);
 impl ConfigReader {
     pub fn read<R>(&self, cx: &impl AppContext, read: impl FnOnce(&ConfigOperation) -> R) -> R {
-        self.0.read(cx, read)
+        self.0.read_with(cx, |operation, _| read(operation))
     }
     pub fn observe_in<Owner: 'static>(
         &self,
         cx: &mut Context<Owner>,
         window: &mut Window,
-        observe: impl FnMut(&mut Owner, &ConfigOperation, &mut Window, &mut Context<Owner>) + 'static,
+        mut observe: impl FnMut(&mut Owner, &Self, &mut Window, &mut Context<Owner>) + 'static,
     ) -> Subscription {
-        self.0.observe_in(cx, window, observe)
+        cx.observe_now_in(&self.0, window, move |owner, operation, window, cx| {
+            observe(owner, &Self(operation.clone()), window, cx);
+        })
     }
 }
 
 pub struct ConfigController {
-    store: ConfigStore,
+    operation: Entity<ConfigOperation>,
     form: WeakEntity<Form<AppConfig>>,
     pi_form: Entity<Form<PiSettings>>,
     draining: bool,
@@ -393,7 +389,7 @@ pub struct ConfigController {
 
 impl ConfigController {
     pub fn configuration(&self) -> ConfigReader {
-        ConfigReader(self.store.clone())
+        ConfigReader(self.operation.clone())
     }
     pub fn pi_form(&self) -> &Entity<Form<PiSettings>> {
         &self.pi_form
@@ -403,9 +399,11 @@ impl ConfigController {
     }
     #[cfg(feature = "test-support")]
     pub fn settle_for_test(&self, data: ConfigData, cx: &mut App) {
-        self.store.update(cx, |op| {
-            op.transition(gpui_operation::Cancel);
-            op.transition(gpui_operation::Settle(Ok(data)));
+        self.operation.update(cx, |op, cx| {
+            let cancelled = op.cancel();
+            if op.settle(Ok(data)) || cancelled {
+                cx.notify();
+            }
         });
     }
 
@@ -425,7 +423,7 @@ impl ConfigController {
     ) -> Self {
         let admission_subscription = crate::host::observe_admission(&cx.entity(), cx);
         Self {
-            store: Store::new(cx, ConfigOperation::new()),
+            operation: cx.new(|_| ConfigOperation::new()),
             form: form.downgrade(),
             pi_form: cx.new(|_| Form::new(PiSettings::default())),
             draining: false,
@@ -437,7 +435,7 @@ impl ConfigController {
         self.draining || self.is_running(cx) || crate::host::writes_blocked(cx)
     }
     pub fn is_running(&self, cx: &App) -> bool {
-        self.store.read(cx, |op| op.is_running())
+        self.operation.read(cx).is_running()
     }
     pub fn path(&self) -> Option<&std::path::Path> {
         self.path.as_deref().ok()
@@ -449,13 +447,17 @@ impl ConfigController {
         self.start(ConfigRepair::Reload, None, cx);
     }
     pub fn is_onboarding(&self, cx: &App) -> bool {
-        self.store.read(cx, |op| {
-            op.data().is_some_and(|data| data.configured().is_none())
-        })
+        self.operation
+            .read(cx)
+            .data()
+            .is_some_and(|data| data.configured().is_none())
     }
     pub fn preferences(&self, cx: &App) -> AppConfig {
-        self.store
-            .read(cx, |op| op.data().and_then(ConfigData::configured).cloned())
+        self.operation
+            .read(cx)
+            .data()
+            .and_then(ConfigData::configured)
+            .cloned()
             .unwrap_or_else(|| {
                 self.form
                     .upgrade()
@@ -542,12 +544,14 @@ impl ConfigController {
             .into_parts();
         let pending = PendingConfig {
             value: value.normalized()?,
-            baseline: Some(self.store.read(cx, |op| {
-                op.data()
+            baseline: Some(
+                self.operation
+                    .read(cx)
+                    .data()
                     .and_then(ConfigData::configured)
                     .cloned()
-                    .unwrap_or_default()
-            })),
+                    .unwrap_or_default(),
+            ),
             version: Some(version),
         };
         self.start(ConfigRepair::SaveDraft, Some(pending), cx);
@@ -557,16 +561,18 @@ impl ConfigController {
         if self.busy(cx) {
             return;
         }
-        let pending = self.store.read(cx, |op| {
-            let d = op.data()?;
-            let value = d.configured()?.clone();
-            Some(PendingConfig {
+        if let Some(value) = self
+            .operation
+            .read(cx)
+            .data()
+            .and_then(ConfigData::configured)
+            .cloned()
+        {
+            let pending = PendingConfig {
                 value,
                 baseline: None,
                 version: None,
-            })
-        });
-        if let Some(pending) = pending {
+            };
             self.start(ConfigRepair::WriteCommitted, Some(pending), cx);
         }
     }
@@ -597,16 +603,15 @@ impl ConfigController {
         pending: Option<PendingConfig>,
         cx: &mut Context<Self>,
     ) {
-        if self.draining || self.is_running(cx) {
+        let operation = self.operation.read(cx);
+        if self.draining || operation.is_running() {
             return;
         }
-        if matches!(action, ConfigRepair::BackupAndReset)
-            && !self.store.read(cx, |op| op.problem().is_some())
-        {
+        let reset = matches!(action, ConfigRepair::BackupAndReset);
+        if reset && operation.problem().is_none() {
             return;
         }
-        let discard_forms = matches!(action, ConfigRepair::BackupAndReset)
-            || self.store.read(cx, |op| op.data().is_none());
+        let discard_forms = reset || operation.data().is_none();
         let version = pending.as_ref().and_then(|p| p.version);
         let rebase_setup = matches!(
             action,
@@ -616,79 +621,112 @@ impl ConfigController {
         let pi_version = matches!(action, ConfigRepair::SavePi)
             .then_some(version)
             .flatten();
-        let reset = matches!(action, ConfigRepair::BackupAndReset);
         let reset_keybindings = matches!(
             action,
             ConfigRepair::SavePreference(PreferenceChange::ResetKeybindings)
         );
-        let backup = self
-            .store
-            .read(cx, |op| op.problem().and_then(|p| p.backup().cloned()));
-        let require_configured = self.store.read(cx, |op| {
-            op.data().and_then(ConfigData::configured).is_some()
-        });
-        let path = self
-            .store
-            .read(cx, |op| op.data().map(|d| d.path.clone()))
+        let backup = operation.problem().and_then(|p| p.backup().cloned());
+        let require_configured = operation.data().and_then(ConfigData::configured).is_some();
+        let path = operation
+            .data()
+            .map(|d| d.path.clone())
             .map(Ok)
             .unwrap_or_else(|| self.path.clone());
-        let registration = pending
-            .as_ref()
-            .map(|p| crate::host::prepare_shortcuts(&p.value, cx))
-            .transpose();
-        let started = std::time::Instant::now();
-        let task = cx.spawn(async move |owner, cx| {
-            let result = smol::unblock(move || {
-                registration.map_err(ConfigProblem::Validation)?;
-                let path = path.map_err(ConfigProblem::Read)?;
-                match pending {
-                    Some(pending) => write_config(path, pending, reset, reset_keybindings, backup),
-                    None => read_config(path, require_configured),
-                }
-            })
-            .await;
-            tracing::info!(
-                elapsed_ms = started.elapsed().as_millis(),
-                success = result.is_ok(),
-                problem = result.as_ref().err().map(ConfigProblem::key),
-                "configuration operation completed"
-            );
-            let _ = owner.update(cx, |owner, cx| {
-                let value = result
+        let controller = cx.weak_entity();
+        let started = self.operation.update(cx, |operation, cx| {
+            let spawn = |run| {
+                let registration = pending
                     .as_ref()
-                    .ok()
-                    .map(|d| d.configured().cloned().unwrap_or_default());
-                let applied = value.clone().unwrap_or_else(|| owner.preferences(cx));
-                crate::host::apply_shortcuts(&applied, cx);
-                owner.store.update(cx, |op| op.transition(Complete(result)));
-                if let Some(value) = value {
-                    if rebase_pi {
-                        install_form(
-                            owner.pi_form.clone(),
-                            pi_version,
-                            PiSettings {
-                                command: value.pi_command.clone(),
-                            },
-                            discard_forms,
-                            cx,
-                        );
-                    }
-                    if rebase_setup && let Some(form) = owner.form.upgrade() {
-                        install_form(form, version, value, discard_forms, cx);
-                    }
-                }
+                    .map(|p| crate::host::prepare_shortcuts(&p.value, cx))
+                    .transpose();
+                let started = std::time::Instant::now();
+                cx.spawn(async move |_, cx| {
+                    let result = smol::unblock(move || {
+                        registration.map_err(ConfigProblem::Validation)?;
+                        let path = path.map_err(ConfigProblem::Read)?;
+                        match pending {
+                            Some(pending) => {
+                                write_config(path, pending, reset, reset_keybindings, backup)
+                            }
+                            None => read_config(path, require_configured),
+                        }
+                    })
+                    .await;
+                    tracing::info!(
+                        elapsed_ms = started.elapsed().as_millis(),
+                        success = result.is_ok(),
+                        problem = result.as_ref().err().map(ConfigProblem::key),
+                        "configuration operation completed"
+                    );
+                    let _ = controller.update(cx, |owner, cx| {
+                        if let Some(value) = owner.complete(run, result, cx) {
+                            let operation = owner.operation.downgrade();
+                            if rebase_pi {
+                                install_form(
+                                    owner.pi_form.clone(),
+                                    pi_version,
+                                    PiSettings {
+                                        command: value.pi_command.clone(),
+                                    },
+                                    discard_forms,
+                                    operation.clone(),
+                                    cx,
+                                );
+                            }
+                            if rebase_setup && let Some(form) = owner.form.upgrade() {
+                                install_form(form, version, value, discard_forms, operation, cx);
+                            }
+                        }
+                    });
+                })
+            };
+            let started = if operation.problem().is_some() {
+                operation.start_repair(action, spawn)
+            } else {
+                operation.start(spawn)
+            };
+            if started.is_some() {
                 cx.notify();
-            });
+            }
+            started.is_some()
         });
-        self.store.update(cx, |op| match op {
-            ConfigOperation::Idle(_) => op.transition(Load(task)),
-            ConfigOperation::Ready(_) => op.transition(Refresh(task)),
-            _ => op.transition(Repair {
-                repair: action,
-                task,
-            }),
+        if started {
+            cx.notify();
+        }
+    }
+
+    fn complete(
+        &self,
+        run: RunId,
+        result: Result<ConfigData, ConfigProblem>,
+        cx: &mut Context<Self>,
+    ) -> Option<AppConfig> {
+        let success = result.is_ok();
+        let accepted = self.operation.update(cx, |operation, cx| {
+            if operation.complete(run, result).is_stale() {
+                return false;
+            }
+            cx.notify();
+            true
         });
+        if !accepted {
+            return None;
+        }
+        let value = success.then(|| {
+            self.operation
+                .read(cx)
+                .data()
+                .and_then(ConfigData::configured)
+                .cloned()
+                .unwrap_or_default()
+        });
+        if let Some(value) = &value {
+            crate::host::apply_shortcuts(value, cx);
+        } else {
+            crate::host::apply_shortcuts(&self.preferences(cx), cx);
+        }
         cx.notify();
+        value
     }
 }
 
@@ -698,6 +736,7 @@ fn install_form<M: gpui_form::FormSchema>(
     version: Option<FormVersion>,
     value: M,
     discard: bool,
+    operation: WeakEntity<ConfigOperation>,
     cx: &mut App,
 ) {
     if let Some(version) = version {
@@ -716,7 +755,17 @@ fn install_form<M: gpui_form::FormSchema>(
     match result {
         Ok(_) => {}
         Err(gpui_form::LifecycleError::EditsPending) => {
-            cx.defer(move |cx| install_form(form, None, value, discard, cx))
+            let Ok(next_run) = operation.read_with(cx, |op, _| op.next_run()) else {
+                return;
+            };
+            cx.defer(move |cx| {
+                if operation
+                    .read_with(cx, |op, _| op.next_run())
+                    .is_ok_and(|current| current == next_run)
+                {
+                    install_form(form, None, value, discard, operation, cx);
+                }
+            });
         }
         Err(error) => {
             tracing::warn!(%error,"Configuration form installation rejected; drafts retained")
@@ -866,6 +915,57 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn cancelled_reload_cannot_apply_shortcuts_or_replace_the_active_reload(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::*;
+        #[derive(Default)]
+        struct Applied(Vec<ThemeMode>);
+        impl Global for Applied {}
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, "theme = 'dark'\n").unwrap();
+        let (_form, config) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Applied::default());
+            cx.set_global(crate::host::Host {
+                apply_shortcuts: |value, cx| cx.global_mut::<Applied>().0.push(value.theme),
+                ..crate::host::Host::headless()
+            });
+            let form = cx.new(|_| Form::new(AppConfig::default()));
+            let config = cx.new(|cx| ConfigController::at_path(&form, Ok(path.clone()), cx));
+            config.update(cx, |owner, cx| {
+                owner.reload(cx);
+                let cancelled = owner.operation.read(cx).run().unwrap();
+                owner.operation.update(cx, |op, cx| {
+                    assert!(op.cancel());
+                    cx.notify();
+                });
+                owner.reload(cx);
+                let old = ConfigData::new(
+                    path,
+                    ConfigContents::Configured(AppConfig {
+                        theme: ThemeMode::Light,
+                        ..AppConfig::default()
+                    }),
+                );
+                assert!(owner.complete(cancelled, Ok(old), cx).is_none());
+                assert!(owner.is_running(cx));
+                assert!(owner.operation.read(cx).data().is_none());
+                assert!(cx.global::<Applied>().0.is_empty());
+            });
+            (form, config)
+        });
+        cx.condition(&config, |owner, cx| !owner.is_running(cx))
+            .await;
+        config.read_with(cx, |owner, cx| {
+            assert_eq!(owner.preferences(cx).theme, ThemeMode::Dark);
+            assert_eq!(cx.global::<Applied>().0, [ThemeMode::Dark]);
+        });
+    }
+
+    #[gpui_kit::test]
     async fn shortcut_prepare_failure_preserves_disk_and_allows_retry(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -889,9 +989,10 @@ mod tests {
             });
             let form = cx.new(|_| Form::new(AppConfig::default()));
             let config = cx.new(|cx| ConfigController::at_path(&form, Ok(path.clone()), cx));
-            config.read(cx).store.clone().update(cx, |op| {
-                op.transition(Load(Task::ready(())));
-                op.transition(Complete(Ok(read_config(path.clone(), false).unwrap())));
+            let operation = config.read(cx).operation.clone();
+            operation.update(cx, |op, cx| {
+                assert!(op.settle(Ok(read_config(path.clone(), false).unwrap())));
+                cx.notify();
             });
             (form, config)
         });
@@ -905,10 +1006,10 @@ mod tests {
             "language = 'english'\n"
         );
         config.read_with(cx, |owner, cx| {
-            assert!(owner.store.read(cx, |op| matches!(
-                op.problem(),
+            assert!(matches!(
+                owner.operation.read(cx).problem(),
                 Some(ConfigProblem::Validation(_))
-            )));
+            ));
             assert_eq!(cx.global::<Applied>().0, [ThemeMode::System]);
         });
         cx.update(|cx| cx.global_mut::<crate::host::Host>().prepare_shortcuts = |_, _| Ok(()));
@@ -944,10 +1045,6 @@ mod tests {
         use super::ThemeMode;
         use gpui_form::Form;
         use gpui_kit::AppContext;
-        use gpui_kit::Task;
-        use gpui_operation::Complete;
-        use gpui_operation::Load;
-        use gpui_operation::Transition;
         use gupi_updates::releases::Release;
         use gupi_updates::updates;
         use gupi_updates::updates::Status;
@@ -976,10 +1073,10 @@ mod tests {
             cx.set_global(host);
             let form = cx.new(|_| Form::new(AppConfig::default()));
             let config = cx.new(|cx| ConfigController::at_path(&form, Ok(path.clone()), cx));
-            let store = config.read(cx).store.clone();
-            store.update(cx, |op| {
-                op.transition(Load(Task::ready(())));
-                op.transition(Complete(Ok(read_config(path.clone(), false).unwrap())));
+            let operation = config.read(cx).operation.clone();
+            operation.update(cx, |op, cx| {
+                assert!(op.settle(Ok(read_config(path.clone(), false).unwrap())));
+                cx.notify();
             });
             let updates = updates::get(cx);
             updates.update(cx, |owner, cx| {

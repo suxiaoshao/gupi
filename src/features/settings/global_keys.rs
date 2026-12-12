@@ -323,16 +323,20 @@ impl BindingInput {
         let region = cx.focus_handle();
         let focus_in = cx.on_focus_in(&region, window, |_, _, cx| cx.notify());
         let focus_out = cx.on_focus_out(&region, window, |_, _, _, cx| cx.notify());
-        let store = controller.read(cx).configuration();
-        let config = store.observe_in(cx, window, |this, op, _, cx| {
-            if !op.is_running()
-                && let Some(config) = op.data().and_then(|d| d.configured())
-            {
-                let next = value(&config.shortcuts, &this.id);
-                if next != this.saved {
-                    this.saved = next.clone();
-                    this.draft = next;
+        let configuration = controller.read(cx).configuration();
+        let config = configuration.observe_in(cx, window, |this, configuration, _, cx| {
+            let next = configuration.read(cx, |op| {
+                if op.is_running() {
+                    return None;
                 }
+                let config = op.data()?.configured()?;
+                Some(value(&config.shortcuts, &this.id))
+            });
+            if let Some(next) = next
+                && next != this.saved
+            {
+                this.saved = next.clone();
+                this.draft = next;
             }
             cx.notify();
         });

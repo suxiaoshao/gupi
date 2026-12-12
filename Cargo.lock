@@ -377,7 +377,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "app-theme"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -3547,18 +3547,17 @@ dependencies = [
 [[package]]
 name = "gpui-form"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "garde",
  "gpui-form-macros",
- "gpui-operation",
  "gpui-pre",
 ]
 
 [[package]]
 name = "gpui-form-gpui-component"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "gpui-component",
  "gpui-form",
@@ -3568,7 +3567,7 @@ dependencies = [
 [[package]]
 name = "gpui-form-macros"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3611,7 +3610,7 @@ dependencies = [
 [[package]]
 name = "gpui-lucide"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "gpui-component",
  "gpui-kit-assets",
@@ -3621,7 +3620,7 @@ dependencies = [
 [[package]]
 name = "gpui-operation"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 
 [[package]]
 name = "gpui-pre"
@@ -4129,7 +4128,7 @@ dependencies = [
 [[package]]
 name = "gpui-store"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "gpui-pre",
 ]
@@ -4137,7 +4136,7 @@ dependencies = [
 [[package]]
 name = "gpui-tokio"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "gpui-pre",
  "tokio",
@@ -6988,7 +6987,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "platform-ext"
 version = "0.1.0"
-source = "git+https://github.com/suxiaoshao/gpui?rev=04581cb174a80190ee42cbfb5424341b7a23f2bc#04581cb174a80190ee42cbfb5424341b7a23f2bc"
+source = "git+https://github.com/suxiaoshao/gpui?rev=25a40989af5ea814d5ef33e80e1c75765f154ead#25a40989af5ea814d5ef33e80e1c75765f154ead"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",

@@ -535,14 +535,13 @@ pub(super) fn settings_shell<'a>(
             cx.new(|cx| ConfigController::at_path(&form, Ok(agent.join("gupi.toml")), cx));
         let draft = cx.new(|_| PiProbeController::new());
         let applied = cx.new(|_| {
-            use gpui_operation::Transition as _;
             let mut probe = PiProbeController::new();
             probe
                 .operation_mut_for_test()
-                .transition(gpui_operation::Settle(Ok(pi_rpc::probe::PiProbeData {
+                .settle(Ok(pi_rpc::probe::PiProbeData {
                     command: "/missing/pi".into(),
                     version: "1.5.0".into(),
-                })));
+                }));
             probe
         });
         let view = cx.new(|cx| {

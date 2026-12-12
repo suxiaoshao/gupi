@@ -5,9 +5,6 @@ use gpui_kit::AppContext;
 use gpui_kit::Task;
 use gpui_kit::TestAppContext;
 use gpui_kit::component::Root;
-use gpui_operation::Retry;
-use gpui_operation::Settle;
-use gpui_operation::Transition;
 use gupi_settings::config::AppConfig;
 use gupi_settings::config::ConfigContents;
 use gupi_settings::config::ConfigData;
@@ -51,11 +48,11 @@ fn configured_windows_and_sessions_do_not_wait_for_a_probe(cx: &mut TestAppConte
         assert!(view.applied_pi.read(cx).data().is_none());
         assert!(temporary::state(cx).is_some(), "template actions can create their session immediately");
         view.applied_pi.update(cx, |pi, _| {
-            pi.operation_mut_for_test().transition(Settle(Err(pi_rpc::probe::ProbeFailure::InvalidVersion)));
+            pi.operation_mut_for_test().settle(Err(pi_rpc::probe::ProbeFailure::InvalidVersion));
         });
         assert!(matches!(view.screen(cx), StartupScreen::Home(_)));
         view.applied_pi.update(cx, |pi, _| {
-            pi.operation_mut_for_test().transition(Retry(Task::ready(())));
+            pi.operation_mut_for_test().start(|_| Task::ready(())).unwrap();
         });
         assert!(matches!(view.screen(cx), StartupScreen::Home(_)));
         view.applied_pi.update(cx, |pi, _| pi.stop());

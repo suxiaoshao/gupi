@@ -11,7 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 
 // These handles belong to the same expanded preview as its asynchronous content.
 pub(super) struct Preview {
-    pub content: refresh::Operation<String, io::Error, Task<()>>,
+    pub(super) instance: Rc<()>,
+    pub content: Operation<String, io::Error, Task<()>>,
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
 }
@@ -392,6 +393,20 @@ mod tests {
         let key = owner.update(cx, |view, cx| {
             let key = view.preview_key(&resource, Row::Global, cx);
             view.toggle_preview(key.clone(), cx);
+            let previous = &view.previews[&key];
+            let previous_instance = previous.instance.clone();
+            let previous_run = previous.content.run().unwrap();
+            view.toggle_preview(key.clone(), cx);
+            view.toggle_preview(key.clone(), cx);
+            view.finish_preview(
+                &key,
+                &previous_instance,
+                previous_run,
+                Ok("Old preview".into()),
+                cx,
+            );
+            assert!(view.previews[&key].content.is_running());
+            assert!(view.previews[&key].content.data().is_none());
             key
         });
         cx.condition(&owner, |view, _| !view.previews[&key].content.is_running())
@@ -406,6 +421,7 @@ mod tests {
                 Some(description.as_str())
             );
             let preview = owner.read(cx).previews.get(&key).unwrap();
+            assert_eq!(preview.content.data(), Some(&text));
             let scroll = preview.scroll.clone();
             let focus = preview.focus.clone();
             window.focus(&focus, cx);
@@ -711,8 +727,7 @@ mod tests {
         cx.condition(&pi_config, |config, _| config.trusted() == Some(true))
             .await;
         resources.update(cx, |view, cx| {
-            // Install a fresh controller for the updated catalog: Load does
-            // not replace an already loaded operation in this test fixture.
+            // Install the updated catalog for the trusted project scope.
             let delta = gupi_resources::pi_resources::scan_project(project.path()).unwrap();
             view.project = Some(cx.new(|_| {
                 let mut controller = gupi_resources::resources::ResourceController::for_target(

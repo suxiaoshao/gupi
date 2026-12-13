@@ -1,4 +1,4 @@
 interface:
-  display_name: "Implementation Plan Design"
-  short_description: "Design evidence-backed implementation plans"
-  default_prompt: "Use $implementation-plan-design to create an implementation-ready plan grounded in the repository and upstream APIs."
+  display_name: "Gupi Implementation Plans"
+  short_description: "Plan Gupi changes and consolidate release documentation"
+  default_prompt: "Use $implementation-plan-design to plan or review a Gupi change at the requested stage, keeping local review materials separate from current development topics."

@@ -417,7 +417,7 @@ Gupi 存储的数据及访问的服务见[隐私政策](PRIVACY.zh-CN.md)。
 
 根 `gupi` 包是应用入口，内部 crate 位于 `crates/`，依赖版本以 `Cargo.toml` 和 `Cargo.lock` 为准。
 
-问题或建议请提交到 [GitHub Issues](https://github.com/suxiaoshao/gupi/issues/new/choose)。完整 Pi 接入范围见[开发参考](docs/dev/pi-rpc-gaps.md)。
+问题或建议请提交到 [GitHub Issues](https://github.com/suxiaoshao/gupi/issues/new/choose)。完整 Pi 接入范围见[开发参考](docs/dev/pi/protocol.md)。
 
 ## 许可
 

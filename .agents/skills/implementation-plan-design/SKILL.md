@@ -1,21 +1,14 @@
 ---
 name: implementation-plan-design
-description: Create or revise durable plans for substantial changes with material architecture, data, or cross-owner decisions; review plans when requested.
+description: Plan or review substantial Gupi changes, organize local issue designs and prototypes, and reconcile implemented behavior with development topics before release. Routine edits need no standalone plan.
 ---
 
-# Implementation Plan Design
+# Gupi implementation plans
 
-Use a plan when a change needs decisions or coordination that cannot be conveyed clearly in the implementation itself. Routine fixes can proceed directly. Deliver the user's requested stage.
+Start with the requested stage. For a consequential choice, explain the outcome, owners, tradeoffs, affected behavior, implementation order and checks that would demonstrate success. Verify the current source, locked dependencies and relevant project guidance. Resolve routine implementation details during development. A plan or a material awaiting verification does not authorize implementation, publication, or deletion.
 
-Write the outcome, affected ownership, material decisions, implementation sequence, and sufficient verification. Explain public interfaces, data changes, and lifecycle behavior only to the precision needed to resolve consequential ambiguity. Choose private methods, fields, routine library calls, and ordinary recovery mechanics during implementation.
+Use the [documentation layout](references/documentation-layout.md) when preparing a design, moving review material, or consolidating a release. Keep per-task plans, interactive HTML and raw evidence in the ignored version directory. Reuse the current task folder. For a short decision a paragraph may suffice. The [optional outline](references/plan-template.md) is available for larger work.
 
-Ground decisions in the current source and relevant upstream API. Investigate dependency changes where local behavior or compatibility depends on them; expand research when concrete uncertainty remains. Generated artifacts follow their actual source and generator. Reuse existing components and services where they fit the required behavior.
+After a decision, update the local design in place. During implementation, test the affected behavior and update the relevant topic when an important contract changes. Keep actual validation separate from intended behavior. Report any blocker or untested environment without enlarging the requested stage.
 
-Use current accepted decisions to rewrite the plan. Remove superseded proposals, redundant inventories, and obsolete obligations. Historical wording and structure have no default priority. Keep rationale only when it explains a decision that still matters.
-
-A development plan tracks code work and its necessary validation. PR/commit links are optional references; pushing, merging, and closing issues are managed by GitHub. They do not determine plan completion.
-
-During iteration, finish the affected build, key regression checks and any startup check needed for a usable result, then deliver for user feedback. Actual failures require focused repair and retesting. Do not exhaust optional UI, packaging, platform or error scenarios before delivery, or automatically preserve them as future required work. Run broader acceptance when requested or required by the integration scope.
-
-- [Document layout](references/documentation-layout.md): choose location and ownership when creating or reorganizing a plan.
-- [Optional outline](references/plan-template.md): use when a starting structure would help.
+Before release, reconcile this version's tasks with the code and durable topics. Retain local materials through the review. Leave issue and PR tracking to GitHub.

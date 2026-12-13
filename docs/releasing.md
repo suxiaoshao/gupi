@@ -147,6 +147,12 @@ For v0.1.0, native checks covered the macOS arm64 package and the Simplified Chi
 
 References: [GitHub runner labels](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [GitHub certificate import](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications), [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/), [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow), and [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create).
 
+## Review the release scope
+
+Use the version's documentation and code cleanup issue before preparing the version bump. Compare the changes since the previous release with the local plans in `build/Work/v<version>/`. Update the affected [development topics](dev/README.md) from the shipped behavior, record the actual [verification limits](dev/engineering/verification.md), and keep deferred work in the [roadmap](roadmap.md). Include any necessary product README changes in both languages. Check for stale references, especially links to ignored prototypes. Keep publishing, merging and cleanup within the scope the user authorized.
+
+Retain the local material through release. After publishing, report the paths, sizes, reasons and exclusions for any proposed cleanup. Remove only what the user approved. See the [documentation workflow](../.agents/skills/implementation-plan-design/references/documentation-layout.md).
+
 ## Create a versioned release
 
 1. Update `[workspace.package].version` in the root `Cargo.toml` and refresh `Cargo.lock`, run CI, and merge the release changes. This version determines the application's About version, installer version and update comparison. The root app and the conversation, conversation-ui, resources, settings and updates crates inherit this version; independently versioned support crates and the Rust compiler in `rust-toolchain.toml` do not need to change with each application release. The workflow file and scripts must be present at the tagged commit.

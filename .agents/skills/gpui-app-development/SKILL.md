@@ -13,11 +13,9 @@ installed and maintained through `npx skills`; refresh with
 this skill and project documents.
 
 Gupi is the root application package. [AGENTS.md](../../../AGENTS.md#项目结构)
-holds project conventions. The [capability architecture](../../../docs/dev/capability-architecture/README.md)
-describes the six internal capability crates and their current host interfaces.
-The [interface refinement](../../../docs/dev/capability-architecture/refinement.md)
-records the read-only model queries, semantic mutation entry points, required
-host installation, and ambiguities in the installed official guidance. Keep
+holds project conventions. The [capability architecture](../../../docs/dev/engineering/architecture.md)
+describes the seven internal capability crates and their current host interfaces.
+See [configuration and startup](../../../docs/dev/engineering/runtime.md) for operation ownership, late results and shutdown. Keep
 native windows, notification delivery, global shortcut registration and ordered
 shutdown in the application composition layer. Change an owning capability and
 its callers together; do not restore the removed `state` / `foundation` facade.

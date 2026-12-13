@@ -19,3 +19,7 @@ List cohesive steps in dependency order, naming the affected app/crate and impor
 Name the smallest checks that establish the changed behavior for the current stage. Reuse existing tests. For iterative development, identify the usable result to hand to the user; do not turn every conceivable scenario into a completion requirement.
 
 Update this section with actual results and material limitations. Do not maintain duplicate work-package and aggregate test ledgers, PR status, or a catalogue of all modified files.
+
+## Topic handoff
+
+For a change that affects ongoing documentation, identify the owning topic and the new fact to check against the implementation. Leave the working draft and prototype local. Capture unresolved verification separately from unimplemented scope.

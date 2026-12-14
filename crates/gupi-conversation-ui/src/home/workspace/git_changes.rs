@@ -990,6 +990,10 @@ impl HomeView {
         } else {
             direction
         };
+        let navigator_visible = self.workspace_layout.navigator_visible();
+        // An empty compact body can still hide the filter in the file list.
+        let show_navigator_toggle =
+            entry.is_some() || (self.workspace_layout.compact && !navigator_visible);
         let header = h_flex()
             .id("git-file-header")
             .test_support()
@@ -1002,16 +1006,14 @@ impl HomeView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.reader_fold_button(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .truncate()
-                    .id("git-path")
-                    .tooltip(move |window, cx| Tooltip::new(path_tooltip.clone()).build(window, cx))
-                    .child(path),
-            )
+            .child(div().id("git-path").flex_1().min_w_0().child({
+                let name = entry
+                    .and_then(|entry| entry.path().file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                let directory = path.strip_suffix(&name).unwrap_or("").to_owned();
+                reader::file_label(name, directory, path_tooltip, cx)
+            }))
             .child(
                 div()
                     .id("git-file-comparison")
@@ -1024,11 +1026,13 @@ impl HomeView {
                     .text_color(cx.theme().muted_foreground)
                     .child(status),
             )
-            .when(!self.workspace_layout.navigator_visible(), |row| {
+            .when(!navigator_visible, |row| {
                 row.child(self.git_refresh_button(tab, cx))
             })
             .child(self.reader_controls(cx))
-            .child(self.navigator_toggle(cx));
+            .when(show_navigator_toggle, |header| {
+                header.child(self.reader_navigator_toggle(cx))
+            });
         let mut content = v_flex()
             .id("git-body")
             .test_support()

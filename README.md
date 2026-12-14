@@ -174,7 +174,7 @@ Local macOS packages default to development ad-hoc signing and are not notarized
 
 ### Projects and sessions
 
-The sidebar groups conversations by project. Open a session to resume it, or press **Cmd/Ctrl+P** to search. Each session keeps its own draft. Use **Refresh sessions** to discover sessions created or changed in terminal Pi.
+Gupi remembers whether the sidebar is visible and which projects are expanded. Click a project name to expand or collapse it. Use **…** beside a project to start a conversation in that directory. Open a session to resume it, or press **Cmd/Ctrl+P** to search. Each session keeps its own draft. Use **Refresh conversation catalog** to discover sessions created or changed in terminal Pi.
 
 The folder selected when creating a session becomes Pi's working directory and cannot be changed later. The titlebar shows its Git branch, or a short commit ID for detached HEAD. Session menus provide rename, reveal paths, stop generation, end the running connection, and move to Trash.
 
@@ -190,6 +190,8 @@ Images open on a zoomable canvas in Files and attachment previews. Drag with the
 
 The workspace keeps Files, Git workspace changes and each reply's Changes in separate tabs. Drag tabs to reorder them, use the tab menu to close groups, or maximize the workspace. The file tree sits beside the preview when space permits; use the file-tree button to browse it in a narrower area. Conversation history has its own panel beside the conversation.
 
+Gupi remembers when you open the workspace or dock history using the title bar controls. Opening a file or change from a message applies only to the current session. In a narrow window, press **Esc** to dismiss the history overlay and keep your docking preference. Click the active history button to unpin it.
+
 After an agent reply, choose **View changes** on its file-change card to open that reply's Changes tab. Keep several replies' tabs open to compare recorded edits. Repeated edits to the same file are composed where possible; unsupported chains fall back to individual operations. These cards describe recorded `edit`/`write` tool calls, not a Git diff or changes made through shell commands, and provide no rollback action. Temporary conversations retain inline diffs.
 
 `@` completion follows Pi's path matching and ranking, including hidden files, ignore rules, quoted paths with spaces, and relative/home/absolute directories. Choosing a directory continues browsing; choosing a file inserts its reference without sending a message.
@@ -200,7 +202,7 @@ On Windows and Linux, application menus and window controls occupy the top row; 
 
 ### Git changes
 
-Choose **Git** from the workspace's New Tab page to read the current project's working-tree changes, independently of Pi's recorded `edit`/`write` calls.
+Choose **Git changes** from the workspace's New Tab page to read the current project's working-tree changes, independently of Pi's recorded `edit`/`write` calls.
 
 ![Git workspace with staged, unstaged, and untracked files and a read-only diff](docs/screenshots/git-en.jpg)
 

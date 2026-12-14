@@ -1,9 +1,46 @@
 //! Shared reading policy for recorded and worktree changes; source data stays in adapters.
 use super::*;
+use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::DropdownMenu;
 use messages::diff::DiffBlock;
 
 const SPLIT_MIN_REM: f32 = 48.;
+const INLINE_NAV_MIN_REM: f32 = 26.;
+pub(super) fn file_label(
+    name: String,
+    directory: String,
+    full: String,
+    cx: &App,
+) -> impl IntoElement {
+    // The directory gives up its width first, keeping the filename readable.
+    h_flex()
+        .id("diff-file-name")
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .text_sm()
+        .role(Role::Label)
+        .aria_label(full.clone())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+        )
+        .when(!directory.is_empty(), |label| {
+            label.child(
+                div()
+                    .w_0()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(directory),
+            )
+        })
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+}
 /// Added and removed line counts in the theme's success and danger colors.
 pub(super) fn line_stats(added: usize, removed: usize, cx: &App) -> Div {
     h_flex()
@@ -64,6 +101,9 @@ pub(super) enum Command {
     CopyPatch,
     CopyContent,
     External,
+    PreviousFile,
+    NextFile,
+    OpenInFiles,
 }
 impl HomeView {
     pub(super) fn reader_options(&self) -> Option<Options> {
@@ -72,68 +112,50 @@ impl HomeView {
             .or_else(|| self.active_changes().map(|t| t.options))
     }
     pub(super) fn reader_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (previous, next) = self.reader_neighbors();
+        let rem = f32::from(cx.theme().font_size);
+        let inline_navigation = self.workspace_layout.main_width >= INLINE_NAV_MIN_REM * rem;
         let mut row = h_flex().flex_none().gap_1();
-        for (forward, enabled, key, icon) in [
-            (
-                false,
-                previous.is_some(),
-                "diff-previous-file",
-                IconName::ArrowUp,
-            ),
-            (true, next.is_some(), "diff-next-file", IconName::ArrowDown),
-        ] {
-            row = row.child(
-                Button::new(key)
-                    .ghost()
-                    .small()
-                    .icon(icon)
-                    .disabled(!enabled)
-                    .tooltip(t(cx, key))
-                    .accessibility_label(t(cx, key))
-                    .on_click(cx.listener(move |home, _, window, cx| {
-                        let paths = home.reader_neighbors();
-                        if let Some(path) = if forward { paths.1 } else { paths.0 } {
-                            home.select_reader_file(path, window, cx);
-                        }
-                    })),
-            );
+        if inline_navigation {
+            let (previous, next) = self.reader_neighbors();
+            for (command, enabled, key, icon) in [
+                (
+                    Command::PreviousFile,
+                    previous.is_some(),
+                    "diff-previous-file",
+                    IconName::ArrowUp,
+                ),
+                (
+                    Command::NextFile,
+                    next.is_some(),
+                    "diff-next-file",
+                    IconName::ArrowDown,
+                ),
+            ] {
+                row = row.child(
+                    Button::new(key)
+                        .ghost()
+                        .small()
+                        .icon(icon)
+                        .disabled(!enabled)
+                        .tooltip(t(cx, key))
+                        .accessibility_label(t(cx, key))
+                        .on_click(cx.listener(move |home, _, window, cx| {
+                            home.reader_command(command, window, cx);
+                        })),
+                );
+            }
         }
-        let external = self.reader_command_available(Command::External, cx);
         let owner = cx.weak_entity();
         let actions_owner = owner.clone();
-        let narrow = Options::narrow(
-            self.workspace_layout.main_width,
-            f32::from(cx.theme().font_size),
-        );
         let options_label = t(
             cx,
-            if narrow {
+            if Options::narrow(self.workspace_layout.main_width, rem) {
                 "diff-reading-options-narrow"
             } else {
                 "diff-reading-options"
             },
         );
         row.child(
-            Button::new("diff-external")
-                .ghost()
-                .small()
-                .icon(IconName::ExternalLink)
-                .disabled(!external)
-                .tooltip(t(
-                    cx,
-                    if external {
-                        "diff-external"
-                    } else {
-                        "diff-unavailable-file"
-                    },
-                ))
-                .accessibility_label(t(cx, "diff-external"))
-                .on_click(cx.listener(|home, _, window, cx| {
-                    home.reader_command(Command::External, window, cx)
-                })),
-        )
-        .child(
             Button::new("diff-reading-options")
                 .ghost()
                 .small()
@@ -205,14 +227,32 @@ impl HomeView {
                     };
                     let entity = home.clone();
                     let home = home.read(cx);
-                    menu.item(home.reader_menu_item(
+                    let turn = home.active_changes().is_some();
+                    menu.when(!inline_navigation, |menu| {
+                        menu.item(home.reader_menu_item(
+                            Command::PreviousFile,
+                            "diff-previous-file",
+                            false,
+                            &entity,
+                            cx,
+                        ))
+                        .item(home.reader_menu_item(
+                            Command::NextFile,
+                            "diff-next-file",
+                            false,
+                            &entity,
+                            cx,
+                        ))
+                        .separator()
+                    })
+                    .item(home.reader_menu_item(
                         Command::CopyPath,
                         "diff-copy-path",
                         false,
                         &entity,
                         cx,
                     ))
-                    .when(home.active_git().is_none(), |menu| {
+                    .when(turn, |menu| {
                         menu.item(home.reader_menu_item(
                             Command::CopyPatch,
                             "diff-copy-patch",
@@ -229,6 +269,15 @@ impl HomeView {
                         cx,
                     ))
                     .separator()
+                    .when(turn, |menu| {
+                        menu.item(home.reader_menu_item(
+                            Command::OpenInFiles,
+                            "workspace-open-file",
+                            false,
+                            &entity,
+                            cx,
+                        ))
+                    })
                     .item(home.reader_menu_item(
                         Command::External,
                         "diff-external",
@@ -240,6 +289,29 @@ impl HomeView {
         )
         .into_any_element()
     }
+    pub(super) fn reader_navigator_toggle(&self, cx: &mut Context<Self>) -> Button {
+        let visible = self.workspace_layout.navigator_visible();
+        let label = t(
+            cx,
+            match (self.active_git().is_some(), visible) {
+                (true, true) => "diff-hide-git-list",
+                (true, false) => "diff-show-git-list",
+                (false, true) => "workspace-hide-turn-files",
+                (false, false) => "workspace-show-turn-files",
+            },
+        );
+        Button::new("workspace-navigator")
+            .small()
+            .ghost()
+            .selected(visible)
+            .icon(IconName::List)
+            .tooltip(label.clone())
+            .accessibility_label(label)
+            .on_click(
+                cx.listener(|home, _, window, cx| home.toggle_workspace_navigator(window, cx)),
+            )
+    }
+
     pub(super) fn reader_menu_item(
         &self,
         command: Command,
@@ -249,11 +321,23 @@ impl HomeView {
         cx: &App,
     ) -> PopupMenuItem {
         let owner = owner.downgrade();
+        let session = self.shown_key.clone();
+        let tab = self
+            .session_view()
+            .map(|view| view.workspace.active.clone());
+        let file = self.reader_selected().cloned();
         PopupMenuItem::new(t(cx, key))
             .checked(checked)
             .disabled(!self.reader_command_available(command, cx))
             .on_click(move |_, window, cx| {
-                let _ = owner.update(cx, |home, cx| home.reader_command(command, window, cx));
+                let _ = owner.update(cx, |home, cx| {
+                    if home.shown_key == session
+                        && home.session_view().map(|view| &view.workspace.active) == tab.as_ref()
+                        && home.reader_selected() == file.as_ref()
+                    {
+                        home.reader_command(command, window, cx);
+                    }
+                });
             })
     }
     pub(super) fn reader_fold_button(&self, cx: &mut Context<Self>) -> Button {
@@ -398,7 +482,11 @@ impl HomeView {
         if path.contains('\0') {
             return None;
         }
-        let session = self.state.read(cx).current()?;
+        let session = self
+            .state
+            .read(cx)
+            .sessions()
+            .get(self.shown_key.as_ref()?)?;
         Some(session.info().cwd.join(path))
     }
     pub(super) fn reader_command_available(&self, command: Command, cx: &App) -> bool {
@@ -409,6 +497,11 @@ impl HomeView {
                 f32::from(cx.theme().font_size),
             ),
             Command::External => self.reader_external_path(cx).is_some(),
+            Command::OpenInFiles => {
+                self.active_changes().is_some() && self.reader_external_path(cx).is_some()
+            }
+            Command::PreviousFile => self.reader_neighbors().0.is_some(),
+            Command::NextFile => self.reader_neighbors().1.is_some(),
             Command::CopyPath | Command::CopyPatch | Command::CopyContent => {
                 self.reader_copy(command).is_some()
             }
@@ -433,6 +526,26 @@ impl HomeView {
     ) {
         if !self.reader_command_available(command, cx) {
             return;
+        }
+        match command {
+            Command::PreviousFile | Command::NextFile => {
+                let (previous, next) = self.reader_neighbors();
+                if let Some(path) = if matches!(command, Command::PreviousFile) {
+                    previous
+                } else {
+                    next
+                } {
+                    self.select_reader_file(path, window, cx);
+                }
+                return;
+            }
+            Command::OpenInFiles => {
+                if let Some(path) = self.reader_external_path(cx) {
+                    self.open_source(path, true, window, cx);
+                }
+                return;
+            }
+            _ => {}
         }
         if matches!(
             command,
@@ -477,6 +590,5 @@ impl HomeView {
         }
         self.apply_reader_options(cx);
         cx.notify();
-        let _ = window;
     }
 }

@@ -337,6 +337,72 @@ impl Preview {
                 .into_any_element(),
         )
     }
+    fn file_actions(&self, cx: &Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
+        Button::new("source-actions")
+            .small()
+            .ghost()
+            .icon(IconName::Ellipsis)
+            .tooltip(t(cx, "files-actions"))
+            .accessibility_label(t(cx, "files-actions"))
+            .dropdown_menu(move |menu, _, cx| {
+                let Some(source) = owner.upgrade() else {
+                    return menu;
+                };
+                let source_state = source.read(cx);
+                let path = source_state.path.to_string_lossy().into_owned();
+                let read = owner.clone();
+                let wrap = owner.clone();
+                let reveal = owner.clone();
+                let close = owner.clone();
+                menu.when(source_state.is_source(), |menu| {
+                    menu.item(
+                        PopupMenuItem::new(t(cx, "files-wrap"))
+                            .checked(source_state.wrap)
+                            .on_click(move |_, window, cx| {
+                                let _ = wrap.update(cx, |this, cx| {
+                                    if this.is_source() {
+                                        this.wrap = !this.wrap;
+                                        this.editor.update(cx, |editor, cx| {
+                                            editor.set_soft_wrap(this.wrap, window, cx)
+                                        });
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    )
+                })
+                .item(
+                    PopupMenuItem::new(t(cx, "files-reload"))
+                        .disabled(source_state.loading)
+                        .on_click(move |_, window, cx| {
+                            let _ = read.update(cx, |this, cx| {
+                                if !this.loading {
+                                    this.read(window, cx);
+                                }
+                            });
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(t(cx, "files-copy-path")).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(t(cx, "files-reveal")).on_click(move |_, _, cx| {
+                        let _ = reveal.update(cx, |_, cx| cx.emit(Event::Reveal));
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(t(cx, "files-close-source")).on_click(move |_, _, cx| {
+                        let _ = close.update(cx, |_, cx| cx.emit(Event::Close));
+                    }),
+                )
+            })
+    }
+
     pub(super) fn clear_quote_selection(&self, cx: &mut Context<Self>) {
         self.editor.update(cx, |editor, cx| {
             let end = editor.selected_range().end;
@@ -350,6 +416,28 @@ impl Preview {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.display_path.to_string_lossy().into_owned();
+        let name = self
+            .display_path
+            .file_name()
+            .unwrap_or(self.display_path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let parent = self.display_path.parent().map(|parent| {
+            self.root
+                .as_ref()
+                .and_then(|root| parent.strip_prefix(root).ok())
+                .unwrap_or(parent)
+                .to_string_lossy()
+                .into_owned()
+        });
+        let navigator = t(
+            cx,
+            if self.navigator_visible {
+                "files-hide-tree"
+            } else {
+                "files-show-tree"
+            },
+        );
         let preview = cx.weak_entity();
         let quote_owner = self.owner.clone();
         let quote_events = self.owner.clone().map(|(owner, key)| {
@@ -389,45 +477,39 @@ impl Render for Preview {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        div()
+                        h_flex()
                             .id("preview-path")
                             .flex_1()
-                            .max_w(rems(14.))
                             .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
+                            .gap_1()
+                            .role(Role::Label)
+                            .aria_label(path.clone())
                             .child(
-                                self.display_path
-                                    .file_name()
-                                    .unwrap_or(self.display_path.as_os_str())
-                                    .to_string_lossy()
-                                    .into_owned(),
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name),
+                            )
+                            .when_some(
+                                parent.filter(|parent| !parent.is_empty()),
+                                |label, parent| {
+                                    label.child(
+                                        div()
+                                            .w_0()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(parent),
+                                    )
+                                },
                             )
                             .tooltip(move |window, cx| {
                                 Tooltip::new(path.clone()).build(window, cx)
                             }),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(
-                                self.display_path
-                                    .parent()
-                                    .map(|p| {
-                                        self.root
-                                            .as_ref()
-                                            .and_then(|r| p.strip_prefix(r).ok())
-                                            .unwrap_or(p)
-                                            .to_string_lossy()
-                                            .into_owned()
-                                    })
-                                    .unwrap_or_default(),
-                            ),
                     )
                     .child(
                         h_flex()
@@ -437,84 +519,17 @@ impl Render for Preview {
                             .child(Icon::new(IconName::Lock).size_3())
                             .child(div().text_xs().child(t(cx, "files-readonly"))),
                     )
-                    .when(self.is_source(), |header| {
-                        header.child(
-                            Button::new("preview-wrap")
-                                .small()
-                                .ghost()
-                                .selected(self.wrap)
-                                .icon(IconName::TextWrap)
-                                .tooltip(t(cx, "files-wrap"))
-                                .accessibility_label(t(cx, "files-wrap"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.wrap = !this.wrap;
-                                    this.editor.update(cx, |editor, cx| {
-                                        editor.set_soft_wrap(this.wrap, window, cx)
-                                    });
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("preview-reload")
-                            .small()
-                            .ghost()
-                            .disabled(self.loading)
-                            .icon(IconName::RefreshCw)
-                            .tooltip(t(cx, "files-reload"))
-                            .accessibility_label(t(cx, "files-reload"))
-                            .on_click(cx.listener(|this, _, window, cx| this.read(window, cx))),
-                    )
-                    .child(
-                        Button::new("source-actions")
-                            .small()
-                            .ghost()
-                            .icon(IconName::Ellipsis)
-                            .accessibility_label(t(cx, "files-actions"))
-                            .dropdown_menu({
-                                let owner = cx.weak_entity();
-                                let path = self.path.to_string_lossy().into_owned();
-                                move |menu, _, cx| {
-                                    menu.item(
-                                        PopupMenuItem::new(t(cx, "files-copy-path")).on_click({
-                                            let path = path.clone();
-                                            move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    path.clone(),
-                                                ))
-                                            }
-                                        }),
-                                    )
-                                    .item(
-                                        PopupMenuItem::new(t(cx, "files-reveal")).on_click({
-                                            let owner = owner.clone();
-                                            move |_, _, cx| {
-                                                let _ = owner
-                                                    .update(cx, |_, cx| cx.emit(Event::Reveal));
-                                            }
-                                        }),
-                                    )
-                                }
-                            }),
-                    )
                     .child(
                         Button::new("source-navigator")
                             .small()
                             .ghost()
                             .selected(self.navigator_visible)
                             .icon(IconName::FolderTree)
-                            .tooltip(t(cx, "workspace-toggle-file-tree"))
-                            .accessibility_label(t(cx, "workspace-toggle-file-tree"))
+                            .tooltip(navigator.clone())
+                            .accessibility_label(navigator)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::ToggleNavigator))),
                     )
-                    .child(
-                        Button::new("source-close")
-                            .small()
-                            .ghost()
-                            .icon(IconName::X)
-                            .accessibility_label(t(cx, "files-close-source"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
-                    ),
+                    .child(self.file_actions(cx)),
             )
             .children(self.markdown_controls(cx))
             .when(self.loading, |view| {
@@ -654,9 +669,20 @@ impl Render for Preview {
 #[cfg(test)]
 mod tests {
     use super::Preview;
+    use super::t;
     use gpui_kit::component::Root;
-    use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, ClipboardItem, TestAppContext, px, size};
+    use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt};
+    use gpui_kit::{App, AppContext, ClipboardItem, MouseButton, TestAppContext, Window, px, size};
+
+    fn click_file_action(window: &mut Window, key: &str, cx: &mut App) {
+        window.click("source-actions", cx);
+        let action = window.find_by_label(&t(cx, key));
+        assert!(action.visible());
+        let center = action.bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    }
 
     // Switching modes must not reread disk, and relative pictures must resolve
     // as file assets without fetching remote images from the document.
@@ -692,7 +718,8 @@ mod tests {
         cx.simulate_resize(size(px(320.), px(600.)));
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert!(window.find("source-close").bounds().right() <= window.viewport_size().width);
+            assert!(window.try_find("source-close").is_none());
+            assert!(window.find("source-actions").bounds().right() <= window.viewport_size().width);
             assert!(
                 window.find("preview-markdown").bounds().right() <= window.viewport_size().width
             );
@@ -730,7 +757,8 @@ mod tests {
                     .as_str()
                     .contains("Frozen snapshot")
             );
-            window.click("preview-reload", cx);
+            assert!(window.try_find("preview-reload").is_none());
+            click_file_action(window, "files-reload", cx);
         });
         cx.condition(&preview, |preview, _| !preview.loading).await;
         cx.update(|window, cx| {
@@ -808,7 +836,8 @@ mod tests {
             preview.update(cx, |this, cx| {
                 assert!(!this.editor.read(cx).search_session().open)
             });
-            window.click("preview-wrap", cx);
+            assert!(window.try_find("preview-wrap").is_none());
+            click_file_action(window, "files-wrap", cx);
             preview.update(cx, |this, _| assert!(this.wrap));
             preview.update(cx, |this, cx| {
                 this.editor

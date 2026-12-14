@@ -630,7 +630,8 @@ impl Render for Files {
                                 .ghost()
                                 .small()
                                 .icon(IconName::Ellipsis)
-                                .accessibility_label(t(cx, "files-actions"))
+                                .tooltip(t(cx, "files-directory-actions"))
+                                .accessibility_label(t(cx, "files-directory-actions"))
                                 .dropdown_menu(move |menu, _, cx| {
                                     menu.item(
                                         gpui_kit::component::menu::PopupMenuItem::new(t(

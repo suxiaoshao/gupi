@@ -602,7 +602,12 @@ impl HomeView {
             history_region: cx.focus_handle(),
             navigation: Default::default(),
             projects_with_more: HashSet::new(),
-            open_projects: HashSet::new(),
+            open_projects: cx
+                .global::<layout::LayoutState>()
+                .sidebar_expanded_projects()
+                .iter()
+                .cloned()
+                .collect(),
             layout_save: None,
             resource_open: None,
             resource_owner: cx.weak_entity(),
@@ -740,11 +745,12 @@ impl HomeView {
             view.model_picker
                 .update(cx, |picker, cx| picker.close(window, cx));
         }
-        if self.shown_key != key {
-            self.pane_layout.maximized = false;
-            self.pane_layout.invalidate();
-        }
         self.shown_key = key.clone();
+        if changed {
+            // Allocate for the new selection before deciding which files or history to load.
+            self.pane_layout.reset_session();
+            self.fit_layout(window, cx);
+        }
         let Some(key) = key else {
             if changed {
                 self.shown_request = None;
@@ -758,7 +764,9 @@ impl HomeView {
                     list.set_selected_index(None, window, cx);
                     cx.notify();
                 });
-                self.focus_handle.focus(window, cx);
+                if !self.sidebar_has_focus(window, cx) {
+                    self.focus_handle.focus(window, cx);
+                }
             }
             self.progress
                 .update(cx, |progress, cx| progress.sync(None, None, cx));
@@ -1380,6 +1388,7 @@ impl HomeView {
         }
         let mut layout = layout::capture(window, cx.global::<layout::LayoutState>());
         layout.sidebar_visible = self.show_sidebar;
+        layout.set_sidebar_expanded_projects(self.open_projects.iter().cloned());
         if let Some(width) = left {
             layout.sidebar_width_rem = width / f32::from(window.rem_size());
         }

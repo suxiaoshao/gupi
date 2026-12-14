@@ -241,12 +241,8 @@ impl HomeView {
                     }
                     Ok(Target::Directory(path)) => {
                         home.select_workspace_tab(None, window, cx);
-                        home.set_files_navigator_hidden(false, cx);
                         home.ensure_panel(panes::Panel::Workspace, window, cx);
-                        if !home.workspace_layout.navigator_visible() {
-                            home.set_temporary_list(true);
-                            home.fit_workspace_layout(window, cx);
-                        }
+                        home.reveal_file_tree(window, cx);
                         if let Some(files) = home.files() {
                             files.update(cx, |files, cx| files.reveal(path, window, cx));
                         }

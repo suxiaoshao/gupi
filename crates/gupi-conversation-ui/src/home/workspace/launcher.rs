@@ -137,7 +137,7 @@ impl HomeView {
                 div().flex_1().min_w(rems(TOOL_MIN_REM)).child(
                     Button::new("launcher-changes")
                         .debug_selector(|| "launcher-changes".into())
-                        .accessibility_label(t(cx, "workspace-changes"))
+                        .accessibility_label(t(cx, "workspace-latest-changes"))
                         .h_10()
                         .px_3()
                         .w_full()
@@ -145,7 +145,7 @@ impl HomeView {
                         .when(no_changes, |button| {
                             button.tooltip(t(cx, "workspace-no-changes"))
                         })
-                        .child(tool(IconName::FileDiff, t(cx, "workspace-changes")))
+                        .child(tool(IconName::FileDiff, t(cx, "workspace-latest-changes")))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let (Some(key), Some((run, path))) = (&owner_key, &latest) {
                                 this.navigate_changes(key, run, path, window, cx);
@@ -156,11 +156,11 @@ impl HomeView {
         let tools = tools.child(
             div().flex_1().min_w(rems(TOOL_MIN_REM)).child(
                 Button::new("launcher-worktree")
-                    .accessibility_label(t(cx, "diff-worktree"))
+                    .accessibility_label(t(cx, "workspace-git-changes"))
                     .h_10()
                     .px_3()
                     .w_full()
-                    .child(tool(IconName::FileDiff, t(cx, "diff-worktree")))
+                    .child(tool(IconName::FileDiff, t(cx, "workspace-git-changes")))
                     .on_click(cx.listener(|home, _, window, cx| home.open_git_changes(window, cx))),
             ),
         );

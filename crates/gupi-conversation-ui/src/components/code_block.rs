@@ -6,10 +6,17 @@ mod layout;
 pub use content::{CodeBlockContent, CodeBlockLine, CodeBlockLineVariant};
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Icon, IconName, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
 };
-use gpui_kit::{base::StyledExt as _, prelude::*, *};
+use gpui_kit::{
+    base::{
+        StyledExt as _,
+        motion::{Transition, transition},
+    },
+    prelude::*,
+    *,
+};
 use std::{rc::Rc, time::Duration};
 
 /// The density of a code block and its parts.
@@ -33,6 +40,24 @@ impl CodeBlockSize {
             Self::Default => 0.875,
             Self::Sm => 0.75,
         })
+    }
+
+    fn radius(self) -> Rems {
+        rems(match self {
+            Self::Default => 1.125,
+            Self::Sm => 0.875,
+        })
+    }
+
+    fn content_top(self, has_header: bool) -> Rems {
+        if has_header {
+            rems(match self {
+                Self::Default => 0.5,
+                Self::Sm => 0.375,
+            })
+        } else {
+            self.padding()
+        }
     }
 
     fn floating_inset(self) -> Rems {
@@ -114,13 +139,131 @@ slot!(
 slot!(
     CodeBlockActions,
     Actions,
-    div().h_flex().ml_auto().flex_shrink_0().gap_1()
+    div()
+        .h_flex()
+        .ml_auto()
+        .my(-rems(0.25))
+        .mr(-rems(0.375))
+        .flex_shrink_0()
+        .gap_1()
 );
 slot!(
     CodeBlockFooter,
     Footer,
     div().h_flex().min_w_0().flex_shrink_0().gap_2()
 );
+
+impl CodeBlockActions {
+    /// A compact Rhea action button. The caller sets its label and behavior.
+    pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<Icon>, cx: &App) -> Button {
+        let theme = cx.theme();
+        let foreground = theme.foreground;
+        let hover_opacity = if theme.is_dark() { 0.10 } else { 0.05 };
+        let variant = ButtonCustomVariant::new(cx)
+            .foreground(theme.muted_foreground)
+            .hover_foreground(foreground)
+            .hover(foreground.opacity(hover_opacity))
+            .active(foreground.opacity(hover_opacity * 2.));
+        Styled::rounded(
+            Button::new(id)
+                .custom(variant)
+                .xsmall()
+                .size(rems(1.5))
+                .icon(icon.into().size(rems(0.75))),
+            rems(0.75),
+        )
+    }
+
+    fn into_floating_row(self, background: Hsla, outline: Hsla) -> Div {
+        let mut row = div().h_flex().flex_shrink_0().gap_1();
+        row.style().refine(&self.style);
+        row.children(self.children.into_iter().map(|child| {
+            outlined(
+                div().rounded(rems(0.75)).bg(background).child(child),
+                outline,
+                px(1.),
+            )
+        }))
+    }
+}
+
+// A drop shadow covers the interior even with zero blur. Transparent code
+// surfaces need a hollow stroke that does not change the host color below them.
+fn outlined(mut surface: impl Styled + IntoElement, color: Hsla, width: Pixels) -> Outlined {
+    let mut radii = Corners::default();
+    radii.refine(&surface.style().corner_radii);
+    Outlined {
+        child: surface.into_any_element(),
+        color,
+        width,
+        radii,
+    }
+}
+
+struct Outlined {
+    child: AnyElement,
+    color: Hsla,
+    width: Pixels,
+    radii: Corners<AbsoluteLength>,
+}
+
+impl Element for Outlined {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.paint_quad(quad(
+            bounds.dilate(self.width),
+            self.radii
+                .to_pixels(window.rem_size())
+                .map(|radius| *radius + self.width),
+            transparent_black(),
+            Edges::all(self.width),
+            self.color,
+            BorderStyle::default(),
+        ));
+        self.child.paint(window, cx);
+    }
+}
 
 impl From<CodeBlockContent> for CodeBlockPart {
     fn from(part: CodeBlockContent) -> Self {
@@ -161,13 +304,21 @@ impl Styled for CodeBlockTitle {
 }
 
 impl RenderOnce for CodeBlockTitle {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inherited = window.text_style().color;
+        let theme = cx.theme();
+        let color = if inherited == theme.muted_foreground {
+            theme.foreground
+        } else {
+            inherited
+        };
         let mut title = div()
             .h_flex()
             .min_w_0()
             .overflow_hidden()
             .gap_1p5()
-            .font_medium();
+            .font_medium()
+            .text_color(color);
         title.style().refine(&self.style);
         title.children(self.children)
     }
@@ -228,31 +379,77 @@ impl Styled for CodeBlock {
     }
 }
 
+struct BlockInteraction {
+    focus: FocusHandle,
+    hovered: bool,
+}
+
 impl RenderOnce for CodeBlock {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = window.use_keyed_state((self.id.clone(), "code-block-focus"), cx, |_, cx| {
-            cx.focus_handle().tab_stop(false)
-        });
-        let focus = focus.read(cx).clone();
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let interaction =
+            window.use_keyed_state((self.id.clone(), "code-block-interaction"), cx, |_, cx| {
+                BlockInteraction {
+                    focus: cx.focus_handle().tab_stop(false),
+                    hovered: false,
+                }
+            });
+        let focus = interaction.read(cx).focus.clone();
+        let body_focused =
+            window.with_element_namespace((self.id.clone(), "body-focus"), |window| {
+                self.parts
+                    .iter_mut()
+                    .fold(false, |focused, part| match part {
+                        CodeBlockPart::Content(content) => {
+                            content.track_block_focus(window, cx) || focused
+                        }
+                        _ => focused,
+                    })
+            });
+        let keyboard_focus = body_focused && window.last_input_was_keyboard();
+        let has_floating = self.parts.iter().any(
+            |part| matches!(part, CodeBlockPart::Actions(actions) if !actions.children.is_empty()),
+        );
+        let opacity = if has_floating {
+            let reveal = interaction.read(cx).hovered
+                || focus.contains_focused(window, cx)
+                || self.show_floating_actions
+                || gpui_kit::is_mobile()
+                || window.last_input_was_touch();
+            let motion = &cx.theme().motion;
+            let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+            transition(
+                (self.id.clone(), "floating-code-actions"),
+                if reveal { 1_f32 } else { 0_f32 },
+                policy,
+                window,
+                cx,
+            )
+        } else {
+            1.
+        };
         let theme = cx.theme();
         let padding = self.size.padding();
         let destructive = matches!(self.variant, CodeBlockVariant::Destructive);
-        let foreground = if destructive {
-            theme.danger
+        let dark = theme.is_dark();
+        let (foreground, header, background, outline) = if destructive {
+            (
+                theme.danger,
+                theme.danger,
+                theme.danger.opacity(if dark { 0.10 } else { 0.05 }),
+                theme.danger.opacity(if dark { 0.20 } else { 0.15 }),
+            )
         } else {
-            theme.foreground
+            (
+                theme.foreground,
+                theme.muted_foreground,
+                theme.muted,
+                theme.foreground.opacity(if dark { 0.10 } else { 0.05 }),
+            )
         };
-        let border = if destructive {
-            theme
-                .danger
-                .opacity(if theme.is_dark() { 0.4 } else { 0.3 })
+        let (outline, stroke_width) = if keyboard_focus {
+            (theme.ring.opacity(0.30), px(3.))
         } else {
-            theme.input
-        };
-        let background = if theme.is_dark() && !destructive {
-            theme.input.opacity(0.3)
-        } else {
-            transparent_black()
+            (outline, px(1.))
         };
         let has_header = self.parts.iter().any(
             |part| matches!(part, CodeBlockPart::Header(header) if !header.children.is_empty()),
@@ -260,52 +457,61 @@ impl RenderOnce for CodeBlock {
         let has_footer = self.parts.iter().any(
             |part| matches!(part, CodeBlockPart::Footer(footer) if !footer.children.is_empty()),
         );
-        let group: SharedString = "code-block".into();
-        let focused = focus.contains_focused(window, cx);
         let mut root = div()
             .v_flex()
             .relative()
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .border_1()
-            .border_color(border)
-            .rounded(theme.radius_lg)
+            .rounded(self.size.radius())
             .text_size(self.size.text_size())
             .text_color(foreground)
             .bg(background);
         root.style().refine(&self.style);
-        root.id(self.id)
+        let backdrop = root.style().background.as_ref().and_then(Fill::color);
+        let surface = root
+            .id(self.id)
             .track_focus(&focus)
-            .group(group.clone())
+            .when(has_floating, |root| {
+                root.on_hover(move |hovered, _, cx| {
+                    interaction.update(cx, |interaction, cx| {
+                        if interaction.hovered != *hovered {
+                            interaction.hovered = *hovered;
+                            cx.notify();
+                        }
+                    });
+                })
+            })
             .children(self.parts.into_iter().filter_map(|part| {
                 let element = match part {
-                    CodeBlockPart::Header(header) if !header.children.is_empty() => div()
+                    CodeBlockPart::Header(header_part) if !header_part.children.is_empty() => div()
                         .px(padding)
                         .pt(padding)
-                        .child(header.into_row())
+                        .text_color(header)
+                        .child(header_part.into_row())
                         .into_any_element(),
                     CodeBlockPart::Content(content) => content
+                        .with_backdrop(backdrop)
                         .with_padding(
                             padding,
-                            if has_header { rems(0.5) } else { padding },
+                            self.size.content_top(has_header),
                             if has_footer { rems(0.5) } else { padding },
                         )
                         .into_any_element(),
                     CodeBlockPart::Actions(actions) if !actions.children.is_empty() => {
                         let inset = self.size.floating_inset();
-                        let visible =
-                            focused || self.show_floating_actions || gpui_kit::is_mobile();
-                        div()
-                            .absolute()
-                            .top(inset)
-                            .right(inset)
-                            .when(!visible, |this| {
-                                this.opacity(0.)
-                                    .group_hover(group.clone(), |style| style.opacity(1.))
-                            })
-                            .child(actions.into_row())
-                            .into_any_element()
+                        deferred(
+                            div()
+                                .absolute()
+                                .top(inset)
+                                .right(inset)
+                                .opacity(opacity)
+                                .child(actions.into_floating_row(
+                                    theme.background,
+                                    theme.foreground.opacity(0.10),
+                                )),
+                        )
+                        .into_any_element()
                     }
                     CodeBlockPart::Footer(footer) if !footer.children.is_empty() => div()
                         .px(padding)
@@ -317,7 +523,8 @@ impl RenderOnce for CodeBlock {
                     _ => return None,
                 };
                 Some(element)
-            }))
+            }));
+        outlined(surface, outline, stroke_width)
     }
 }
 
@@ -395,14 +602,12 @@ impl RenderOnce for CodeBlockCopyButton {
         };
         let selector = self.id.to_string();
         let wrapper_id: ElementId = (self.id.clone(), "copy-feedback").into();
-        let mut button = Button::new(self.id)
-            .ghost()
-            .xsmall()
-            .icon(if copied {
-                IconName::Check
-            } else {
-                IconName::Copy
-            })
+        let icon = if copied {
+            IconName::Check
+        } else {
+            IconName::Copy
+        };
+        let mut button = CodeBlockActions::icon_button(self.id, icon, cx)
             .accessibility_label(label.clone())
             .tooltip(label)
             .on_click(move |_, window, cx| {

@@ -1,13 +1,16 @@
 use super::{
     CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader,
-    CodeBlockLine, CodeBlockLineVariant, CodeBlockTitle,
+    CodeBlockLine, CodeBlockLineVariant, CodeBlockTitle, CodeBlockVariant,
 };
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
     KeyUpEvent, Keystroke, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext,
-    Window, div, point, px,
+    VisualTestContext, Window, div, linear_color_stop, linear_gradient, point, px,
 };
-use gpui_kit::{component::Root, test::TestWindowExt};
+use gpui_kit::{
+    component::{ActiveTheme as _, Root, Theme, ThemeMode},
+    test::TestWindowExt,
+};
 
 const COPY_VALUE: &str = "Copy payload beyond the displayed source\r\n";
 const SOURCE: &str = "首行\r\n\r\nA-long-unbroken-line-for-the-wrapped-code-block\r\nend\r\n";
@@ -45,8 +48,26 @@ impl Render for Fixture {
 fn wrapped_body_keeps_multiline_selection_as_original_source(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (fixture, window) = cx.add_window_view(|_, _| Fixture { wrap: false });
+    let fades = |window: &Window, color: gpui_kit::Hsla| {
+        let leading = linear_gradient(
+            90.,
+            linear_color_stop(color, 0.),
+            linear_color_stop(color.opacity(0.), 1.),
+        );
+        let trailing = linear_gradient(
+            90.,
+            linear_color_stop(color.opacity(0.), 0.),
+            linear_color_stop(color, 1.),
+        );
+        let quads = window.painted_quads();
+        (
+            quads.iter().any(|quad| quad.background == leading),
+            quads.iter().any(|quad| quad.background == trailing),
+        )
+    };
     let unwrapped = window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert_eq!(fades(window, cx.theme().muted), (false, true));
         window.find("code-block-content").bounds()
     });
     let wrapped = window.update(|window, cx| {
@@ -55,6 +76,7 @@ fn wrapped_body_keeps_multiline_selection_as_original_source(cx: &mut TestAppCon
             cx.notify();
         });
         window.draw(cx).clear(cx);
+        assert_eq!(fades(window, cx.theme().muted), (false, false));
         window.find("code-block-content").bounds()
     });
     assert_eq!(wrapped.size.width, unwrapped.size.width);
@@ -91,14 +113,7 @@ fn keyboard_copy_button_uses_explicit_value_and_leaves_body_focusable(cx: &mut T
         window.draw(cx).clear(cx);
         assert_eq!(window.find("copy-source").focused(), Some(true));
     });
-    let enter =
-        window.update(|_, cx| Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap());
-    window.simulate_event(KeyDownEvent {
-        keystroke: enter.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(KeyUpEvent { keystroke: enter });
+    press_enter(window);
     assert_eq!(
         window
             .read_from_clipboard()
@@ -119,6 +134,65 @@ fn keyboard_copy_button_uses_explicit_value_and_leaves_body_focusable(cx: &mut T
             .and_then(|item| item.text())
             .as_deref(),
         Some(SOURCE)
+    );
+}
+
+fn press_enter(window: &mut VisualTestContext) {
+    let enter =
+        window.update(|_, cx| Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap());
+    window.simulate_event(KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(KeyUpEvent { keystroke: enter });
+}
+
+struct Floating;
+
+impl Render for Floating {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        CodeBlock::new("floating-snippet")
+            .child(CodeBlockContent::text(SOURCE))
+            .child(
+                CodeBlockActions::new()
+                    .child(CodeBlockCopyButton::new("floating-copy", COPY_VALUE)),
+            )
+    }
+}
+
+#[gpui_kit::test]
+fn reduced_motion_keeps_floating_copy_reachable_from_code(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| Floating);
+        Root::new(view, window, cx)
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(window.find("code-block-content").focused(), Some(true));
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let copy = window.find("floating-copy");
+        assert_eq!(copy.focused(), Some(true));
+        assert!(copy.visible());
+        assert_eq!(copy.bounds().size.width, window.rem_size() * 1.5);
+        assert_eq!(copy.bounds().size.height, window.rem_size() * 1.5);
+    });
+    press_enter(window);
+    assert_eq!(
+        window
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(COPY_VALUE)
     );
 }
 
@@ -195,4 +269,41 @@ fn bounded_decorated_body_copies_hidden_source_and_clears_replaced_selection(
             .as_deref(),
         Some("替换")
     );
+}
+
+struct Destructive;
+
+impl Render for Destructive {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        CodeBlock::new("destructive")
+            .variant(CodeBlockVariant::Destructive)
+            .child(CodeBlockContent::text("An error"))
+    }
+}
+
+#[gpui_kit::test]
+fn destructive_outline_has_no_interior_fill_in_either_theme(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, window) = cx.add_window_view(|_, _| Destructive);
+    for (mode, fill_alpha, stroke_alpha) in [
+        (ThemeMode::Light, 0.05, 0.15),
+        (ThemeMode::Dark, 0.10, 0.20),
+    ] {
+        window.update(|window, cx| {
+            Theme::change(mode, Some(window), cx);
+            window.draw(cx).clear(cx);
+            let danger = cx.theme().danger;
+            let quads = window.painted_quads();
+            assert!(
+                quads
+                    .iter()
+                    .any(|quad| quad.background.as_solid() == Some(danger.opacity(fill_alpha)))
+            );
+            let stroke = quads
+                .iter()
+                .find(|quad| quad.border_color == danger.opacity(stroke_alpha))
+                .expect("danger outline");
+            assert!(stroke.background.is_transparent());
+        });
+    }
 }

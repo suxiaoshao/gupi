@@ -173,6 +173,8 @@ pub struct CodeBlockContent {
     start_line: usize,
     label: Option<SharedString>,
     padding: Edges<Rems>,
+    block_focus: Option<FocusHandle>,
+    backdrop: Option<Background>,
 }
 
 impl CodeBlockContent {
@@ -194,6 +196,8 @@ impl CodeBlockContent {
             start_line: 1,
             label: None,
             padding: Edges::all(rems(1.)),
+            block_focus: None,
+            backdrop: None,
         }
     }
 
@@ -223,6 +227,21 @@ impl CodeBlockContent {
         self
     }
 
+    pub(super) fn track_block_focus(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        });
+        let focus = focus.read(cx).clone();
+        let focused = focus.is_focused(window);
+        self.block_focus = Some(focus);
+        focused
+    }
+
+    pub(super) fn with_backdrop(mut self, backdrop: Option<Background>) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
+
     pub(super) fn with_padding(mut self, horizontal: Rems, top: Rems, bottom: Rems) -> Self {
         self.padding = Edges {
             top,
@@ -243,9 +262,12 @@ impl Styled for CodeBlockContent {
 impl RenderOnce for CodeBlockContent {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let document = self.document;
+        let standalone = self.block_focus.is_none();
         let state =
             window.use_keyed_state((self.id.clone(), "code-selection"), cx, |_, cx| State {
-                focus: cx.focus_handle().tab_stop(true),
+                focus: self
+                    .block_focus
+                    .unwrap_or_else(|| cx.focus_handle().tab_stop(true)),
                 scroll: ScrollHandle::new(),
                 anchor: 0,
                 head: 0,
@@ -271,17 +293,25 @@ impl RenderOnce for CodeBlockContent {
             .w_full()
             .min_w_0()
             .min_h_0()
-            .border_1()
-            .border_color(transparent_black())
+            .when(standalone, |viewport| {
+                viewport.border_1().border_color(transparent_black())
+            })
             .font_family(theme.mono_font_family.clone())
-            .line_height(relative(1.6));
+            .line_height(relative(1.625));
         viewport.style().refine(&self.style);
         let colors = Colors {
             muted_foreground: theme.muted_foreground,
-            highlight: theme.muted,
+            highlight: theme.foreground.opacity(0.05),
             danger: theme.danger,
             selection: theme.selection,
         };
+        let fade_color = self
+            .style
+            .background
+            .as_ref()
+            .map_or(self.backdrop, Fill::color)
+            .and_then(|color| color.as_solid())
+            .filter(|color| color.a >= 1.);
         let geometry: Rc<RefCell<Option<Rc<Layout>>>> = Rc::new(RefCell::new(None));
         let key_geometry = geometry.clone();
         let keyboard = state.clone();
@@ -298,7 +328,9 @@ impl RenderOnce for CodeBlockContent {
             .tab_stop(true)
             .track_scroll(&scroll)
             .overflow_scroll()
-            .focus_visible(move |style| style.border_color(ring))
+            .when(standalone, |viewport| {
+                viewport.focus_visible(move |style| style.border_color(ring))
+            })
             .on_key_down(move |event, window, cx| {
                 let Some(layout) = key_geometry.borrow().clone() else {
                     return;
@@ -317,6 +349,7 @@ impl RenderOnce for CodeBlockContent {
                 padding: self.padding,
                 start: self.line_numbers.then_some(self.start_line),
                 wrap: self.wrap,
+                fade_color,
                 colors,
             })
             .scrollbar(
@@ -367,6 +400,7 @@ struct Body {
     padding: Edges<Rems>,
     start: Option<usize>,
     wrap: bool,
+    fade_color: Option<Hsla>,
     colors: Colors,
 }
 
@@ -410,8 +444,9 @@ impl Element for Body {
             font_size: text.font_size.to_pixels(rem),
             line_height: window.line_height().max(px(1.)),
             padding: self.padding.map(|value| value.to_pixels(rem)),
+            gutter_min_width: rem * 1.5,
             gutter_gap: rem * 0.75,
-            marker_gap: rem * 0.25,
+            marker_inset: rem * 0.25,
             text,
             muted_foreground: self.colors.muted_foreground,
             highlight: self.colors.highlight,
@@ -492,13 +527,53 @@ impl Element for Body {
         cx: &mut App,
     ) {
         let state = self.state.read(cx);
+        let scroll = state.scroll.clone();
         let selected = state.selection();
         let caret = (state.focus.is_focused(window) && selected.is_empty()).then_some(state.head);
         prepaint
             .layout
             .paint(bounds, selected, caret, &measured.metrics, window, cx);
+        if let Some(color) = self.fade_color.filter(|_| !self.wrap) {
+            // Fade only the rows. Painting over the padding would square off
+            // the surface's rounded corners at the ends of the scroll range.
+            let padding = measured.metrics.padding;
+            let mut rows = bounds;
+            rows.origin.y += padding.top;
+            rows.size.height -= padding.top + padding.bottom;
+            paint_horizontal_fades(&scroll, rows, color, window);
+        }
         window.set_cursor_style(CursorStyle::IBeam, &prepaint.hitbox);
         self.install_selection_handlers(bounds, prepaint, window);
+    }
+}
+
+fn paint_horizontal_fades(
+    scroll: &ScrollHandle,
+    rows: Bounds<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let remaining_left = -scroll.offset().x;
+    let remaining_right = scroll.max_offset().x - remaining_left;
+    let viewport = scroll.bounds().intersect(&rows);
+    let width = rems(1.5)
+        .to_pixels(window.rem_size())
+        .min(viewport.size.width / 4.);
+    if width <= px(0.) || viewport.size.height <= px(0.) {
+        return;
+    }
+
+    let extent = size(width, viewport.size.height);
+    let clear = linear_color_stop(color.opacity(0.), 0.);
+    let solid = linear_color_stop(color, 0.);
+    if remaining_left > px(0.5) {
+        let gradient = linear_gradient(90., solid, linear_color_stop(color.opacity(0.), 1.));
+        window.paint_quad(fill(Bounds::new(viewport.origin, extent), gradient));
+    }
+    if remaining_right > px(0.5) {
+        let origin = point(viewport.right() - width, viewport.top());
+        let gradient = linear_gradient(90., clear, linear_color_stop(color, 1.));
+        window.paint_quad(fill(Bounds::new(origin, extent), gradient));
     }
 }
 

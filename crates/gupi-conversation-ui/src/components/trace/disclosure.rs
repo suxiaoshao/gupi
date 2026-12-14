@@ -1,20 +1,25 @@
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::{
+    cell::Cell,
+    f32::consts::{FRAC_PI_2, PI},
+    rc::Rc,
+};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _, StyledExt as _, spring};
+use gpui_kit::base::{
+    LayoutDirection, LogicalStyledExt as _, StyledExt as _, Transition, transition,
+};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon,
+    ActiveTheme as _, Colorize as _, FocusableExt as _, Icon, box_shadow,
     button::{Button, ButtonVariants as _},
-    collapsible::Collapsible,
     v_flex,
 };
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement, Radians, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px, relative, rems,
+    ParentElement, Pixels, Radians, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    canvas, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 
-use super::{TRIGGER_HOVER_GROUP, TraceIcon};
+use super::{TraceIcon, TraceLine};
 
 type OpenChange = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -104,24 +109,81 @@ impl RenderOnce for TraceCollapsible {
             Disclosure::Controlled { open, on_change } => (open, on_change),
         };
 
-        let body = Collapsible::new()
+        v_flex()
+            .id(self.id.clone())
             .w_full()
             .min_w_0()
             .items_start()
-            .open(open)
-            .when_some(self.trigger, |body, trigger| {
-                body.child(trigger.button(self.id.clone(), open, on_change, window, cx))
+            .refine_style(&self.style)
+            .when_some(self.trigger, |disclosure, trigger| {
+                disclosure.child(TriggerButton {
+                    id: self.id,
+                    trigger,
+                    open,
+                    on_change,
+                })
             })
-            .when_some(self.content, Collapsible::content);
+            .when_some(self.content, |disclosure, content| {
+                disclosure.child(DisclosureBody { open, content })
+            })
+    }
+}
 
-        div()
-            .id(self.id)
-            .flex()
+#[derive(IntoElement)]
+struct DisclosureBody {
+    open: bool,
+    content: TraceCollapsibleContent,
+}
+
+impl RenderOnce for DisclosureBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = cx.theme().motion_tokens();
+        let progress = transition(
+            "trace-height",
+            if self.open { 1.0 } else { 0.0 },
+            Transition::new(motion.duration_normal).easing(motion.easing_move.clone()),
+            window,
+            cx,
+        );
+        let height = window
+            .use_keyed_state("trace-measured-height", cx, |_, _| {
+                Rc::new(Cell::new(Pixels::ZERO))
+            })
+            .read(cx)
+            .clone();
+
+        let visible_height = height.get() * progress;
+        if !self.open {
+            // Preserve the layout transition after removing focusable content.
+            return div().h(visible_height).into_any_element();
+        }
+
+        let content = self.content.inset(window, cx).child(
+            canvas(
+                move |bounds, _, _| height.set(bounds.size.height),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        // Keep measuring at full height so an interrupted close can reverse
+        // from the same height without keeping any interactive child mounted.
+        v_flex()
             .w_full()
             .min_w_0()
-            .refine_style(&self.style)
-            .child(body)
+            .when(progress < 1.0, |body| {
+                body.h(visible_height).overflow_hidden()
+            })
+            .child(content.flex_none())
+            .into_any_element()
     }
+}
+
+enum TriggerPart {
+    Element(AnyElement),
+    Line(Box<TraceLine>),
 }
 
 /// A Kit button with a chevron and a semantic expanded state.
@@ -130,7 +192,7 @@ impl RenderOnce for TraceCollapsible {
 /// in [`TraceCollapsibleContent`].
 #[derive(Default)]
 pub struct TraceCollapsibleTrigger {
-    children: Vec<AnyElement>,
+    children: Vec<TriggerPart>,
     label: Option<SharedString>,
     focus: Option<FocusHandle>,
     style: StyleRefinement,
@@ -153,50 +215,111 @@ impl TraceCollapsibleTrigger {
         self
     }
 
-    fn button(
-        self,
-        id: ElementId,
-        open: bool,
-        on_change: OpenChange,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Button {
-        let theme = cx.theme();
-        let colors = theme.semantic_tokens().colors;
+    /// Add the main trace line and let its error state color the chevron.
+    pub fn line(mut self, line: TraceLine) -> Self {
+        self.children.push(TriggerPart::Line(Box::new(line)));
+        self
+    }
+}
+
+#[derive(IntoElement)]
+struct TriggerButton {
+    id: ElementId,
+    trigger: TraceCollapsibleTrigger,
+    open: bool,
+    on_change: OpenChange,
+}
+
+impl RenderOnce for TriggerButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            trigger,
+            open,
+            on_change,
+        } = self;
+        let theme = cx.theme().semantic_tokens();
+        let colors = theme.colors;
+        let ring = cx.theme().focus_ring;
+        let duration = cx.theme().motion_tokens().duration_fast;
         let closed_angle = if LayoutDirection::global(cx).is_rtl() {
             PI
         } else {
             0.0
         };
         let target = if open { FRAC_PI_2 } else { closed_angle };
-        let angle = spring(
-            (id.clone(), "chevron"),
+        let angle = transition(
+            "trace-chevron",
             target,
-            theme.motion_tokens().spring_control,
+            Transition::new(duration),
             window,
             cx,
         );
+        let hovered = window.use_keyed_state("trace-hovered", cx, |_, _| false);
+        let hover = transition(
+            "trace-color",
+            if *hovered.read(cx) { 1.0 } else { 0.0 },
+            Transition::new(duration),
+            window,
+            cx,
+        );
+        let color = if hover <= 0.0 {
+            colors.muted_foreground
+        } else if hover >= 1.0 {
+            colors.foreground
+        } else {
+            colors.foreground.mix_oklab(colors.muted_foreground, hover)
+        };
+        let error = trigger
+            .children
+            .iter()
+            .any(|part| matches!(part, TriggerPart::Line(line) if line.has_error()));
+        let chevron_color = if error { colors.destructive } else { color };
         Button::new((id, "trigger"))
             .text()
+            .rounded(theme.radius.lg)
             .min_w_0()
             .max_w_full()
             .cursor_default()
-            .group(TRIGGER_HOVER_GROUP)
-            .text_color(colors.muted_foreground)
-            .when_some(self.label, Button::accessibility_label)
-            .when_some(self.focus, |button, focus| button.track_focus(&focus))
+            .group(TraceLine::HOVER_GROUP)
+            .when(ring, |button| {
+                button.focus_ring(false).focus_visible(|style| {
+                    style.shadow(vec![box_shadow(
+                        px(0.0),
+                        px(0.0),
+                        px(0.0),
+                        px(3.0),
+                        colors.ring.alpha(0.3),
+                    )])
+                })
+            })
+            .when_some(trigger.label, Button::accessibility_label)
+            .when_some(trigger.focus, |button, focus| button.track_focus(&focus))
             .aria_expanded(open)
-            .refine_style(&self.style)
+            .refine_style(&trigger.style)
             .on_click(move |_, window, cx| on_change(!open, window, cx))
+            .on_hover(move |inside, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *inside;
+                    cx.notify();
+                })
+            })
             .child(
                 div()
                     .flex_row_dir(cx)
                     .min_w_0()
                     .items_center()
                     .gap_1()
-                    .children(self.children)
+                    .text_color(color)
+                    .children(trigger.children.into_iter().map(|part| match part {
+                        TriggerPart::Element(element) => element,
+                        TriggerPart::Line(line) => {
+                            line.into_row(Some(color), cx).into_any_element()
+                        }
+                    }))
                     .child(
                         TraceIcon::new()
+                            .text_color(chevron_color)
                             .child(Icon::from(IconName::ChevronRight).rotate(Radians(angle))),
                     ),
             )
@@ -205,7 +328,8 @@ impl TraceCollapsibleTrigger {
 
 impl ParentElement for TraceCollapsibleTrigger {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children
+            .extend(elements.into_iter().map(TriggerPart::Element));
     }
 }
 
@@ -244,14 +368,14 @@ impl Styled for TraceCollapsibleContent {
     }
 }
 
-impl RenderOnce for TraceCollapsibleContent {
-    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+impl TraceCollapsibleContent {
+    fn inset(mut self, window: &Window, cx: &App) -> Div {
         let style = std::mem::take(self.style());
         let colors = cx.theme().semantic_tokens().colors;
-        div().w_full().min_w_0().mt_2().mb_1().child(
+        div().relative().w_full().min_w_0().pt_2().pb_1().child(
             self.0
                 .min_w_0()
-                .ms(rems(0.5), cx)
+                .ms(rems(0.5).to_pixels(window.rem_size()) - px(1.0), cx)
                 .ps(rems(1.0), cx)
                 .pe(rems(0.25), cx)
                 .border_s(px(1.0), cx)
@@ -260,5 +384,11 @@ impl RenderOnce for TraceCollapsibleContent {
                 .line_height(relative(1.625))
                 .refine_style(&style),
         )
+    }
+}
+
+impl RenderOnce for TraceCollapsibleContent {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.inset(window, cx)
     }
 }

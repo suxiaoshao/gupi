@@ -8,8 +8,9 @@ pub(super) struct Metrics {
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
     pub(super) padding: Edges<Pixels>,
+    pub(super) gutter_min_width: Pixels,
     pub(super) gutter_gap: Pixels,
-    pub(super) marker_gap: Pixels,
+    pub(super) marker_inset: Pixels,
     pub(super) muted_foreground: Hsla,
     pub(super) highlight: Hsla,
     pub(super) danger: Hsla,
@@ -21,7 +22,6 @@ pub(super) struct Layout {
     pub(super) size: Size<Pixels>,
     pub(super) line_height: Pixels,
     text_left: Pixels,
-    padding: Edges<Pixels>,
 }
 
 struct Row {
@@ -53,22 +53,12 @@ impl Layout {
             // The theme supplies a monospace font. Measure a digit once and reserve
             // the largest displayed width for every row, including wrapped rows.
             let widest = "0".repeat(last.to_string().len());
-            shape_label(widest.into(), &muted, metrics.font_size, window).width()
+            shape_label(widest.into(), &muted, metrics.font_size, window)
+                .width()
+                .max(metrics.gutter_min_width)
                 + metrics.gutter_gap
         });
-        let marker_width = if document
-            .lines
-            .iter()
-            .any(|line| line.variant.marker().is_some())
-        {
-            shape_label("+".into(), &muted, metrics.font_size, window)
-                .width()
-                .max(shape_label("−".into(), &danger, metrics.font_size, window).width())
-                + metrics.marker_gap
-        } else {
-            px(0.)
-        };
-        let text_left = metrics.padding.left + marker_width + number_width;
+        let text_left = metrics.padding.left + number_width;
         let wrap_width = width
             .filter(|_| wrap)
             .map(|width| (width - text_left - metrics.padding.right).max(px(1.)));
@@ -128,7 +118,6 @@ impl Layout {
             ),
             line_height: metrics.line_height,
             text_left,
-            padding: metrics.padding,
         })
     }
 
@@ -192,7 +181,7 @@ impl Layout {
         let first = self
             .rows
             .partition_point(|row| bounds.origin.y + row.y + row.height <= clip.top());
-        let marker_x = bounds.origin.x + self.padding.left;
+        let marker_x = bounds.origin.x + metrics.marker_inset;
         let text_x = bounds.origin.x + self.text_left;
         for row in &self.rows[first..] {
             let y = bounds.origin.y + row.y;

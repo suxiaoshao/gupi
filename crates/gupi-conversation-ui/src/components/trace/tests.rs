@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
@@ -21,7 +21,7 @@ impl Render for Controlled {
                 TraceCollapsibleTrigger::new()
                     .track_focus(&self.trigger_focus)
                     .accessibility_label("Details")
-                    .child(TraceLine::new().title(TraceTitle::new("Details"))),
+                    .line(TraceLine::new().title(TraceTitle::new("Details"))),
             )
             .content(
                 TraceCollapsibleContent::new()
@@ -32,7 +32,10 @@ impl Render for Controlled {
 
 #[gpui_kit::test]
 fn controlled_trigger_reports_only_the_hosts_expanded_state(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
     let requested = Rc::new(Cell::new(None));
     let (view, visual) = cx.add_window_view(|_, cx| Controlled {
         trigger_focus: cx.focus_handle(),
@@ -80,7 +83,7 @@ impl Render for Steps {
                 .trigger(
                     TraceCollapsibleTrigger::new()
                         .accessibility_label(title)
-                        .child(
+                        .line(
                             TraceLine::new()
                                 .status(status)
                                 .title(TraceTitle::new(title)),
@@ -97,6 +100,140 @@ impl Render for Steps {
             Trace::new().child(first).child(second)
         }
     }
+}
+
+struct Animated;
+
+impl Render for Animated {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().tab_group().child(
+            Trace::new()
+                .child(
+                    TraceCollapsible::new("animated")
+                        .trigger(
+                            TraceCollapsibleTrigger::new()
+                                .accessibility_label("Details")
+                                .line(TraceLine::new().title(TraceTitle::new("Details"))),
+                        )
+                        .content(
+                            TraceCollapsibleContent::new()
+                                .child(Button::new("nested").label("Inspect")),
+                        ),
+                )
+                .child(Button::new("following").label("Continue")),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn disclosure_animates_height_without_leaving_closed_content_focusable(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, visual) = cx.add_window_view(|_, _| Animated);
+    let trigger = (ElementId::from("animated"), "trigger");
+    let closed_y = visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.focus_next(cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(trigger.clone()).focused(), Some(true));
+        let closed_y = window.find("following").bounds().origin.y;
+        window.press("enter", cx);
+        assert_eq!(window.find(trigger.clone()).expanded(), Some(true));
+        assert_eq!(window.find("following").bounds().origin.y, closed_y);
+        closed_y
+    });
+    visual.executor().advance_clock(Duration::from_millis(40));
+    let opening_y = visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("following").bounds().origin.y
+    });
+    visual.executor().advance_clock(Duration::from_millis(200));
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        let open_y = window.find("following").bounds().origin.y;
+        assert!(closed_y < opening_y && opening_y < open_y);
+        assert!(window.find("nested").visible());
+
+        window.press("space", cx);
+        assert_eq!(window.find(trigger).expanded(), Some(false));
+        assert_eq!(window.find("following").bounds().origin.y, open_y);
+        assert!(window.try_find("nested").is_none());
+        window.focus_next(cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("following").focused(), Some(true));
+    });
+    visual.executor().advance_clock(Duration::from_millis(220));
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("following").bounds().origin.y, closed_y);
+    });
+}
+
+#[derive(IntoElement)]
+struct ObservedColor(Rc<Cell<Option<Hsla>>>);
+
+impl RenderOnce for ObservedColor {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0.set(Some(window.text_style().color));
+        div()
+    }
+}
+
+struct HoverRows([Rc<Cell<Option<Hsla>>>; 3]);
+
+impl Render for HoverRows {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let line = |id, title, status, color| {
+            TraceCollapsible::new(id).trigger(
+                TraceCollapsibleTrigger::new()
+                    .accessibility_label(title)
+                    .line(
+                        TraceLine::new()
+                            .status(status)
+                            .title(TraceTitle::new(title))
+                            .child(ObservedColor(color)),
+                    ),
+            )
+        };
+        // Leave the initial pointer at the window origin outside the rows.
+        div().p_8().child(
+            Trace::new()
+                .child(line("hover-first", "First", None, self.0[0].clone()))
+                .child(line("hover-second", "Second", None, self.0[1].clone()))
+                .child(line(
+                    "hover-error",
+                    "Failed",
+                    Some(TraceStatus::Error),
+                    self.0[2].clone(),
+                )),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn hovering_a_disclosure_emphasizes_only_the_hovered_row(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let observed = std::array::from_fn(|_| Rc::new(Cell::new(None)));
+    let (_, visual) = cx.add_window_view(|_, _| HoverRows(observed.clone()));
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        let colors = cx.theme().semantic_tokens().colors;
+        let actual = || observed.each_ref().map(|color| color.get());
+        let (muted, foreground, error) = (
+            Some(colors.muted_foreground),
+            Some(colors.foreground),
+            Some(colors.destructive),
+        );
+        assert_eq!(actual(), [muted, muted, error]);
+        window.hover((ElementId::from("hover-first"), "trigger"), cx);
+        assert_eq!(actual(), [foreground, muted, error]);
+        window.hover((ElementId::from("hover-second"), "trigger"), cx);
+        assert_eq!(actual(), [muted, foreground, error]);
+        window.hover((ElementId::from("hover-error"), "trigger"), cx);
+        assert_eq!(actual(), [muted, muted, error]);
+    });
 }
 
 #[gpui_kit::test]

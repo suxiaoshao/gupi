@@ -13,12 +13,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    StyledText, Window, div, prelude::FluentBuilder as _,
+    StyledText, Window, div, prelude::FluentBuilder as _, rems,
 };
-
-const TRIGGER_HOVER_GROUP: &str = "trace-disclosure-trigger";
 
 /// A borderless vertical container for activity lines and arbitrary groups.
 #[derive(IntoElement)]
@@ -76,6 +74,9 @@ pub struct TraceLine {
 }
 
 impl TraceLine {
+    /// Set this group on an external button or link to emphasize the line on hover.
+    pub const HOVER_GROUP: &'static str = "trace-disclosure-trigger";
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -94,6 +95,43 @@ impl TraceLine {
         self.parts.push(LinePart::Title(Box::new(title)));
         self
     }
+
+    fn has_error(&self) -> bool {
+        self.status == Some(TraceStatus::Error)
+    }
+
+    fn into_row(self, trigger_color: Option<Hsla>, cx: &App) -> Div {
+        let colors = cx.theme().semantic_tokens().colors;
+        let error = self.has_error();
+        let running = self.status == Some(TraceStatus::Running);
+        let color = if error {
+            colors.destructive
+        } else {
+            trigger_color.unwrap_or(colors.muted_foreground)
+        };
+        div()
+            .flex_row_dir(cx)
+            .items_center()
+            .max_w_full()
+            .min_w_0()
+            .gap_2()
+            .text_sm()
+            .line_height(rems(1.25))
+            .text_color(color)
+            .when(!error && trigger_color.is_none(), |row| {
+                row.group_hover(Self::HOVER_GROUP, |style| {
+                    style.text_color(colors.foreground)
+                })
+            })
+            .when(self.status == Some(TraceStatus::Pending), |row| {
+                row.opacity(0.6)
+            })
+            .refine_style(&self.style)
+            .children(self.parts.into_iter().map(|part| match part {
+                LinePart::Element(element) => element,
+                LinePart::Title(title) => title.render_text(running),
+            }))
+    }
 }
 
 impl ParentElement for TraceLine {
@@ -111,34 +149,7 @@ impl Styled for TraceLine {
 
 impl RenderOnce for TraceLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.theme().semantic_tokens().colors;
-        let error = self.status == Some(TraceStatus::Error);
-        let running = self.status == Some(TraceStatus::Running);
-        div()
-            .flex_row_dir(cx)
-            .items_center()
-            .max_w_full()
-            .min_w_0()
-            .gap_2()
-            .text_sm()
-            .text_color(if error {
-                colors.destructive
-            } else {
-                colors.muted_foreground
-            })
-            .when(!error, |row| {
-                row.group_hover(TRIGGER_HOVER_GROUP, |style| {
-                    style.text_color(colors.foreground)
-                })
-            })
-            .when(self.status == Some(TraceStatus::Pending), |row| {
-                row.opacity(0.6)
-            })
-            .refine_style(&self.style)
-            .children(self.parts.into_iter().map(|part| match part {
-                LinePart::Element(element) => element,
-                LinePart::Title(title) => title.render_text(running),
-            }))
+        self.into_row(None, cx)
     }
 }
 

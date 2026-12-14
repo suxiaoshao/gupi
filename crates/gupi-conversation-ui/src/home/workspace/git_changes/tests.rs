@@ -241,6 +241,120 @@ fn filter_discards_failed_body_on_selection_change(cx: &mut TestAppContext) {
         })
     });
 }
+fn recover_empty_git_filter(cx: &mut TestAppContext, lose_match_on_refresh: bool) {
+    use gpui_kit::test::TestEventExt as _;
+
+    fn focus_filter(window: &mut Window, cx: &mut App) {
+        let placeholder = t(cx, "diff-filter");
+        let filter = window
+            .elements()
+            .into_iter()
+            .find(|item| item.visible() && item.placeholder() == Some(placeholder.as_str()))
+            .expect("the Git filter should be reachable");
+        let center = filter.bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    }
+
+    let (home, visual, _fixture) = mount(cx);
+    visual.update(|window, cx| home.update(cx, |home, cx| ready(home, window, cx)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        focus_filter(window, cx);
+        window.input(
+            if lose_match_on_refresh {
+                "new.txt"
+            } else {
+                "no-match"
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    if !lose_match_on_refresh {
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(home.read(cx).active_git().unwrap().selected.is_none());
+            assert!(window.find("git-body").visible());
+            assert!(window.find("git-refresh").visible());
+            assert!(window.try_find("workspace-navigator").is_none());
+        });
+    }
+
+    visual.simulate_resize(size(px(740.), px(820.)));
+    visual.run_until_parked();
+    if lose_match_on_refresh {
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("git-body").visible());
+            assert!(home.read(cx).workspace_layout.compact);
+            home.update(cx, |home, cx| {
+                let tab = home.git_mut().unwrap();
+                assert_eq!(
+                    tab.selected_entry().unwrap().path(),
+                    std::path::Path::new("new.txt")
+                );
+                // Refresh applies its per-source results here. The test
+                // supplies that snapshot because Git I/O is disabled.
+                tab.apply_files(vec![(ChangeSource::Untracked, vec![], None)], window, cx);
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+    }
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(home.read(cx).active_git().unwrap().selected.is_none());
+        assert!(
+            window.find("git-body").visible(),
+            "the empty result must remain visible until the user opens the list"
+        );
+        let show = window.find("workspace-navigator");
+        assert!(show.visible());
+        assert_eq!(show.label(), Some(t(cx, "diff-show-git-list").as_str()));
+        window.click("workspace-navigator", cx);
+        assert!(window.try_find("git-body").is_none());
+        focus_filter(window, cx);
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+    });
+    visual.run_until_parked();
+    let file = visual.update(|window, cx| {
+        window.render_frame(cx);
+        let file = identity(ChangeSource::Unstaged, std::path::Path::new("b.rs"));
+        let row = format!("git-file-{file}");
+        assert!(
+            window.find(row.clone()).visible(),
+            "clearing the filter must restore the file list"
+        );
+        window.click(row, cx);
+        file
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("git-body").visible());
+        assert_eq!(
+            home.read(cx).active_git().unwrap().selected.as_deref(),
+            Some(file.as_str())
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn compact_git_empty_filter_can_reopen_the_list(cx: &mut TestAppContext) {
+    recover_empty_git_filter(cx, false);
+}
+
+#[gpui_kit::test]
+fn compact_git_filter_can_reopen_the_list_after_refresh_removes_the_last_match(
+    cx: &mut TestAppContext,
+) {
+    recover_empty_git_filter(cx, true);
+}
+
 #[gpui_kit::test]
 fn static_refresh_keeps_geometry_scroll_selection_and_pending_body(cx: &mut TestAppContext) {
     let (home, visual, _fixture) = mount(cx);

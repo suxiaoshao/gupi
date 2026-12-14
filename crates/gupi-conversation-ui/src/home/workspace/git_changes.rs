@@ -990,6 +990,10 @@ impl HomeView {
         } else {
             direction
         };
+        let navigator_visible = self.workspace_layout.navigator_visible();
+        // An empty compact body can still hide the filter in the file list.
+        let show_navigator_toggle =
+            entry.is_some() || (self.workspace_layout.compact && !navigator_visible);
         let header = h_flex()
             .id("git-file-header")
             .test_support()
@@ -1022,11 +1026,11 @@ impl HomeView {
                     .text_color(cx.theme().muted_foreground)
                     .child(status),
             )
-            .when(!self.workspace_layout.navigator_visible(), |row| {
+            .when(!navigator_visible, |row| {
                 row.child(self.git_refresh_button(tab, cx))
             })
             .child(self.reader_controls(cx))
-            .when(entry.is_some(), |header| {
+            .when(show_navigator_toggle, |header| {
                 header.child(self.reader_navigator_toggle(cx))
             });
         let mut content = v_flex()

@@ -1,25 +1,27 @@
-# Optional Plan Outline
+# Optional plan outline
 
-Use only the sections that help the task. Prose and a short list are usually sufficient; tables compare alternatives, diagrams explain complicated flows, and code declarations pin down consequential public contracts. IDs are useful only when repeated cross-references need them.
+Use the sections needed for this decision. A short change can fit in a paragraph.
 
-## Outcome and scope
+## Product decision
 
-What user-visible result is required? What material decisions remain? State the current implementation status when useful.
+What should the user be able to do? What remains unchanged? Which decisions are confirmed, and which are open?
 
-## Design
+If following a reference, link the revision and compare only meaningful choices.
 
-Describe changed ownership, behavior and interfaces. Include data migration, partial failure, concurrency or external boundaries where they affect correctness. Link source evidence for uncertain APIs and explain consequential choices. Leave routine implementation detail to the code.
+| Reference behavior and source | Gupi behavior | Reason, tradeoff and how to verify |
+| --- | --- | --- |
+| Default, theme or example | What the user will see | Product need, measured constraint or unresolved difference |
 
-## Implementation
+## Engineering decision
 
-List cohesive steps in dependency order, naming the affected app/crate and important files. Split work only where ownership or sequencing warrants it.
+- Identify the owning crate, module, visibility, existing callers and the alternative that matters.
+- Sketch the shared interface and a call from the real host. Mark proposed names clearly. Show which state the caller supplies and which changes the component requests.
+- Explain the lifetime of identity, data and side effects through the relevant transitions. Include migration and compatibility when they affect callers or stored data.
 
-## Verification and delivery
+## Handoff and evidence
 
-Name the smallest checks that establish the changed behavior for the current stage. Reuse existing tests. For iterative development, identify the usable result to hand to the user; do not turn every conceivable scenario into a completion requirement.
+List work in dependency order. For multiple owners, identify the interface they share, who edits each shared file and when the old path can be removed.
 
-Update this section with actual results and material limitations. Do not maintain duplicate work-package and aggregate test ledgers, PR status, or a catalogue of all modified files.
+Describe the user-visible failure each check guards against. Specify the entry point, input and observable result. Separate baseline evidence, unverified risks and checks to run after integration. Name the decision that would change if a risk materializes.
 
-## Topic handoff
-
-For a change that affects ongoing documentation, identify the owning topic and the new fact to check against the implementation. Leave the working draft and prototype local. Capture unresolved verification separately from unimplemented scope.
+Conclude with readiness for the requested stage and any remaining product or contract decision. Update the owning development topic once the behavior ships in code.

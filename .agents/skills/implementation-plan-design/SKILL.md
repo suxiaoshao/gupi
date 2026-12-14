@@ -1,14 +1,26 @@
 ---
 name: implementation-plan-design
-description: Plan or review substantial Gupi changes, organize local issue designs and prototypes, and reconcile implemented behavior with development topics before release. Routine edits need no standalone plan.
+description: Design or review substantial Gupi changes, explain differences from a reference, and prepare an engineering handoff across components or owners. Also use for organizing review material and reconciling development topics before release. Routine fixes need no standalone plan.
 ---
 
 # Gupi implementation plans
 
-Start with the requested stage. For a consequential choice, explain the outcome, owners, tradeoffs, affected behavior, implementation order and checks that would demonstrate success. Verify the current source, locked dependencies and relevant project guidance. Resolve routine implementation details during development. A plan or a material awaiting verification does not authorize implementation, publication, or deletion.
+Match the requested stage. A visual review can settle the interaction while the implementation boundary remains open. Record what was accepted, what is still proposed and what needs evidence. Continue in the existing task document. A stage label does not authorize development, delegation or publication.
 
-Use the [documentation layout](references/documentation-layout.md) when preparing a design, moving review material, or consolidating a release. Keep per-task plans, interactive HTML and raw evidence in the ignored version directory. Reuse the current task folder. For a short decision a paragraph may suffice. The [optional outline](references/plan-template.md) is available for larger work.
+## Product design
 
-After a decision, update the local design in place. During implementation, test the affected behavior and update the relevant topic when an important contract changes. Keep actual validation separate from intended behavior. Report any blocker or untested environment without enlarging the requested stage.
+Describe the user’s task, the visible outcome and important failure or recovery paths. Preserve confirmed behavior when adding engineering detail.
 
-Before release, reconcile this version's tasks with the code and durable topics. Retain local materials through the review. Leave issue and PR tracking to GitHub.
+For a named reference, check its source at the selected revision. Separate component defaults, theme choices and individual examples. Explain each material difference next to the decision, including its effect on the user and the evidence or constraint behind it. Identify deliberate product choices and limitations of a prototype. Flag unexplained drift for correction instead of inventing a rationale.
+
+## Engineering design
+
+Check current callers, locked APIs and relevant project guides. Name the owning crate, module, visibility and existing behavior to reuse or replace. When another caller depends on an interface, show its proposed types, inputs, events and a realistic call site. Distinguish new signatures from verified APIs. Explain who owns durable state, identity and effects across updates, cancellation or teardown where relevant.
+
+## Development handoff
+
+A handoff is ready when implementers can wire the actual callers without choosing product behavior, shared contracts or ownership for themselves. State any remaining blocker. For an uncertainty that can be tested independently, give the smallest experiment, observable pass condition and what changes if it fails.
+
+For parallel work, assign shared files and integration points to one owner each. Give the dependency order, old paths to retire and focused checks at real entry points. Identify the distinction between checks already run and checks still proposed. Leave private implementation details to the implementer.
+
+Use the [optional outline](references/plan-template.md) when it helps. For local material, release reconciliation and cleanup, use the [documentation workflow](references/documentation-layout.md).

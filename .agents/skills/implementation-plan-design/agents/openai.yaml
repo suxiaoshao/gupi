@@ -1,4 +1,4 @@
 interface:
   display_name: "Gupi Implementation Plans"
-  short_description: "Plan Gupi changes and consolidate release documentation"
-  default_prompt: "Use $implementation-plan-design to plan or review a Gupi change at the requested stage, keeping local review materials separate from current development topics."
+  short_description: "Review Gupi design decisions and engineering handoffs"
+  default_prompt: "Use $implementation-plan-design to review this Gupi proposal, explain deviations from its reference, and identify what remains before development."

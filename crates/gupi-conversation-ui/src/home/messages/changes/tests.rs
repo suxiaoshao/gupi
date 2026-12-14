@@ -551,6 +551,84 @@ fn live_growth_preserves_reading_anchor_and_tail_following(cx: &mut TestAppConte
     });
 }
 
+// The recorded edit and the following turn must move together as the tool opens.
+fn check_tool_reflow(cx: &mut TestAppContext, temporary: bool) {
+    let mut rows = fixture(1, 1, 0);
+    rows.push(message(
+        "next",
+        json!({"role":"user","timestamp":5,"content":"What changed?"}),
+    ));
+    let (_, _, visual) = mount_mode(cx, &rows, false, temporary);
+    if temporary {
+        visual.simulate_resize(size(px(420.), px(900.)));
+    }
+    let process = (ElementId::from("a-run-after-user"), "trigger");
+    let tool = (ElementId::from("a-tool-preview-tool-0-0"), "trigger");
+    let settle = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.run_until_parked();
+    };
+    settle(visual);
+    visual.update(|window, cx| window.click(process, cx));
+    settle(visual);
+    let spacing = |visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let row = window.find(tool.clone()).bounds();
+            let next = window.find("user-text-a-next").bounds();
+            assert!(row.bottom() < next.top());
+            next.top() - row.bottom()
+        })
+    };
+    let closed = spacing(visual);
+    visual.update(|window, cx| window.click(tool.clone(), cx));
+    settle(visual);
+    assert!(spacing(visual) > closed);
+    visual.update(|window, cx| window.click(tool.clone(), cx));
+    settle(visual);
+    assert!((spacing(visual) - closed).abs() <= px(1.));
+}
+
+#[gpui_kit::test]
+fn tool_preview_reflows_the_next_turn_in_main_window(cx: &mut TestAppContext) {
+    check_tool_reflow(cx, false);
+}
+
+#[gpui_kit::test]
+fn tool_preview_reflows_the_next_turn_in_temporary_window(cx: &mut TestAppContext) {
+    check_tool_reflow(cx, true);
+}
+
+#[gpui_kit::test]
+fn transcript_reaches_the_composer_but_the_last_row_stays_clear(cx: &mut TestAppContext) {
+    let (home, _, visual) = mount_mode(cx, &fixture(1, 1, 3), false, false);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        let view = &home.read(cx).views["a"];
+        let viewport = view.changes.viewport.get().unwrap();
+        let composer = window.find("conversation-composer").bounds();
+        let frame = view.navigator.read(cx).frame.borrow();
+        let (_, last) = frame
+            .rows
+            .iter()
+            .find(|(i, _)| *i + 1 == view.rows.len())
+            .unwrap();
+        assert!(
+            (viewport.bottom() - composer.top()).abs() <= px(1.),
+            "fixed gap above composer: {viewport:?}, {composer:?}"
+        );
+        assert!(
+            composer.top() - last.bottom() >= window.rem_size() - px(1.),
+            "last message crowds the composer: {last:?}, {composer:?}"
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn disclosure_from_tail_keeps_the_clicked_row_visible(cx: &mut TestAppContext) {
     let (home, _, visual) = mount(cx, &fixture(1, 6, 0), false);
@@ -572,6 +650,8 @@ fn disclosure_from_tail_keeps_the_clicked_row_visible(cx: &mut TestAppContext) {
     visual.update(|_, cx| {
         let view = &home.read(cx).views["a"];
         let viewport = view.changes.viewport.get().unwrap();
+        let file = &view.changes.files[&(run(&home, cx), "dir/0.rs".into())];
+        assert!(file.open, "file row click did not open the diff");
         assert!(!view.scroller.read(cx).is_following_tail());
         assert!(row.top() >= viewport.top(), "{row:?} outside {viewport:?}");
         assert!(

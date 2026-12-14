@@ -4,11 +4,13 @@
 
 主窗口和临时窗口的 Cmd/Ctrl+F 及相应操作面板动作打开当前正文查找。临时窗口的会话筛选仍在筛选框直接输入，Tab 按原有搜索框与输入区规则交接焦点。Composer 本身有独立查找替换，匹配只在普通文本段内，文件、Skill 和引用卡片是原子边界，引用评论从卡片打开编辑。正文查找与草稿替换各自拥有作用域，Escape 关闭当前查找并恢复原焦点。 [正文查找](../../../crates/gupi-conversation-ui/src/home/find.rs) · [草稿查找](../../../crates/gupi-conversation-ui/src/home/editor/search.rs) · [临时窗口](../../../src/features/temporary.rs)
 
-查找使用当前会话及当前预览路径的呈现文本，Unicode 字面匹配忽略大小写，保留原 UTF-8 范围。用户文本、B1 引用及完整 Skill 指令正文可搜索。助手在最终输出确定后只搜索最终回答，之前可搜索呈现的非思考助手正文。直接 Shell 的命令与输出也进入搜索，文档工具详情、压缩摘要、插件消息和图片数据各沿用其阅读入口。 [可查找消息投影](../../../crates/gupi-conversation-ui/src/home/messages.rs) · [Shell 输出查找](../../../crates/gupi-conversation-ui/src/home/messages/shell.rs)
+查找使用当前会话及当前预览路径的呈现文本，Unicode 字面匹配忽略大小写，保留原 UTF-8 范围。用户文本、B1 引用及完整 Skill 指令正文可搜索。助手在最终输出确定后只搜索最终回答，之前可搜索呈现的非思考助手正文。直接 Shell 的命令与输出也进入搜索，工具预览与完整记录、思考、压缩摘要、插件消息和图片数据不参与正文查找。 [可查找消息投影](../../../crates/gupi-conversation-ui/src/home/messages.rs) · [Shell 输出查找](../../../crates/gupi-conversation-ui/src/home/messages/shell.rs)
 
 列表和搜索共用 Markdown 解析实体。可查找的离屏或收起正文照常计入命中。通过 `RenderedText` 匹配并原位设置范围高亮，合成引用来源、普通匹配、当前匹配三层。只有解析快照或相关布局改变需要更新测量，切换高亮不重新解析或测量。新查询及显式前后导航才跳转，流式追加或最终回答取代过程范围时校准匹配，保留阅读位置。
 
 定位先展开命中的过程、Skill 或 Shell 容器，再用行 ID 滚动到消息，布局后交给 Kit 范围定位。最新请求代替旧请求，关闭或切换目标会话与预览路径使旧请求失效。Kit 接纳范围请求与滚动完成是两个阶段，起点可见是现有定位目标。横向滚动表格和自定义原子对象仍受组件的范围绘制与定位能力约束。 [解析与高亮合成](../../../crates/gupi-conversation-ui/src/home/messages/markdown.rs) · [范围定位](../../../crates/gupi-conversation-ui/src/home/find.rs)
+
+直接 Shell 的查找和全文展示共用同一份代码围栏源，保留输出中的星号等字面字符。末尾 80 行的预览使用单独的显示身份，避免覆盖全文或重复计入匹配。定位时先打开输出与全文，再根据实际文字位置滚动内层视口。关闭折行时还需检查水平方向。
 
 ## 轮次导航
 

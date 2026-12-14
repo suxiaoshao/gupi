@@ -1,25 +1,25 @@
 //! Window-owned readers for recorded summaries and live tool details.
-use super::actions::copy_button;
+use super::actions::{copy_button, record_copy_button};
 use super::activity::Tool;
 use super::diff::DiffBlock;
-use super::presentation::MarkerAction;
-use super::presentation::activity_marker;
+use super::markdown::{embedded_code_style, has_selection};
 use super::presentation::code_fence;
-use super::presentation::marker_trigger;
 use super::presentation::tool_action;
-use super::presentation::tool_title;
 use super::tool_details;
 use super::tool_details::Detail;
 use super::tool_details::Section;
 use super::tools::ToolProjection;
 use super::*;
-use crate::tool_icon::ToolIcon;
+use crate::components::code_block::{
+    CodeBlock, CodeBlockActions, CodeBlockHeader, CodeBlockSize, CodeBlockTitle, CodeBlockVariant,
+};
 use gpui_kit::base::TextSelection;
 use gpui_kit::component::StyledExt;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::text::TextViewState;
 
+#[derive(Clone)]
 struct Target {
     key: String,
     tool: String,
@@ -28,6 +28,7 @@ struct Target {
 struct TextBlock {
     source: String,
     view: Entity<TextViewState>,
+    replacement_pending: bool,
     _subscription: Subscription,
 }
 struct DetailsView {
@@ -107,79 +108,97 @@ impl HomeView {
             })
     }
 
-    pub(super) fn tool_trigger(&self, key: &str, tool: &Tool, cx: &App) -> impl IntoElement {
-        let state = self.state.clone();
-        let key = key.to_owned();
-        let preview = self.views[&key].preview.clone();
-        let tool = tool.clone();
-        let title = tool_title(&tool, cx);
-        let failed = tool.status == ToolStatus::Failed;
-        let error = failed.then(|| {
-            gupi_conversation::session_catalog::text_content(&tool.result)
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default()
-                .to_owned()
-        });
-        let id = format!("tool-details-{}", tool.id);
-        let marker = activity_marker(
-            MarkerContent::new()
-                .min_w_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text(title.clone()),
-            Some(tool.kind().icon()),
-            tool.status == ToolStatus::Running,
-            failed,
-            cx,
-        );
-        #[cfg(feature = "performance")]
-        let marker =
-            crate::performance::measure("tool_marker", tool.status == ToolStatus::Running, marker);
-        let action: MarkerAction = Rc::new(move |window, cx| {
-            let target = Target {
-                key: key.clone(),
+    pub(super) fn tool_record_button(&self, key: &str, tool: &Tool, cx: &App) -> impl IntoElement {
+        ToolRecordButton {
+            target: Target {
+                key: key.to_owned(),
                 tool: tool.id.clone(),
-                preview: preview.clone(),
-            };
-            let view = cx.new(|cx| DetailsView::for_tool(&state, target, tool.clone(), window, cx));
-            let title = tool.name.clone();
-            window.open_dialog(cx, move |dialog, window, _| {
-                dialog
-                    .title(title.clone())
-                    .width(
-                        (window.rem_size() * 48.)
-                            .min(window.viewport_size().width - window.rem_size() * 2.),
-                    )
-                    .on_ok(|_, _, _| false)
-                    .content({
-                        let view = view.clone();
-                        move |content, _, _| content.min_h_0().child(view.clone())
-                    })
-            });
-        });
-        v_flex()
-            .min_w_0()
-            .child(marker_trigger(id, title, marker, None, Some(action), cx))
-            .when_some(error.filter(|s| !s.is_empty()), |body, error| {
-                body.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().danger)
-                        .truncate()
-                        .child(error),
-                )
+                preview: self.views[key].preview.clone(),
+            },
+            state: self.state.clone(),
+            owner: self.history_list.read(cx).delegate().owner.clone(),
+        }
+    }
+}
+
+#[derive(IntoElement)]
+struct ToolRecordButton {
+    target: Target,
+    state: Entity<ConversationState>,
+    owner: WeakEntity<HomeView>,
+}
+impl RenderOnce for ToolRecordButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = format!("tool-record-{}-{}", self.target.key, self.target.tool);
+        let focus = window
+            .use_keyed_state(format!("{id}-focus"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        Button::new(id)
+            .track_focus(&focus)
+            .ghost()
+            .small()
+            .label(t(cx, "tool-detail-view-record"))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let target = &self.target;
+                let Ok(Some(fallback)) = self.owner.read_with(cx, |home, _| {
+                    (home.shown_key.as_ref() == Some(&target.key)
+                        && home
+                            .views
+                            .get(&target.key)
+                            .is_some_and(|view| view.preview == target.preview))
+                    .then(|| home.messages_focus.clone())
+                }) else {
+                    return;
+                };
+                let Some(tool) = find_tool(self.state.read(cx), target) else {
+                    return;
+                };
+                let title = tool.name.clone();
+                let view = cx
+                    .new(|cx| DetailsView::for_tool(&self.state, target.clone(), tool, window, cx));
+                // Kit buttons do not focus on a mouse press. Give Root the
+                // same return target for a mouse click and keyboard activation.
+                focus.focus(window, cx);
+                let fallback = fallback.downgrade();
+                window.open_dialog(cx, move |dialog, window, _| {
+                    let fallback = fallback.clone();
+                    dialog
+                        .title(title.clone())
+                        .width(
+                            (window.rem_size() * 48.)
+                                .min(window.viewport_size().width - window.rem_size() * 2.),
+                        )
+                        .on_ok(|_, _, _| false)
+                        .on_close(move |_, window, _| {
+                            let fallback = fallback.clone();
+                            window.on_next_frame(move |window, cx| {
+                                if !window.has_active_dialog(cx)
+                                    && let Some(fallback) = fallback.upgrade()
+                                    && !fallback.contains_focused(window, cx)
+                                {
+                                    fallback.focus(window, cx);
+                                }
+                            });
+                        })
+                        .content({
+                            let view = view.clone();
+                            move |content, _, _| content.min_h_0().child(view.clone())
+                        })
+                });
             })
     }
 }
 
-#[cfg(test)]
 fn find_tool(state: &ConversationState, target: &Target) -> Option<Tool> {
     let session = state.sessions().get(&target.key)?;
     ToolProjection::default()
         .sync(session, target.preview.as_deref())
-        .tool(&target.tool)
-        .cloned()
+        .shared_tool(&target.tool)
+        .map(|tool| tool.as_ref().clone())
 }
 
 impl DetailsView {
@@ -301,9 +320,15 @@ impl DetailsView {
                     code_source(language, text)
                 };
                 if let Some(block) = self.text.get_mut(&id) {
+                    block.replacement_pending = false;
                     if source != block.source {
+                        let delta = source.strip_prefix(&block.source);
+                        if delta.is_none() && has_selection(block.view.read(cx)) {
+                            block.replacement_pending = true;
+                            continue;
+                        }
                         block.view.update(cx, |view, cx| {
-                            if let Some(delta) = source.strip_prefix(&block.source) {
+                            if let Some(delta) = delta {
                                 view.push_str(delta, cx);
                             } else {
                                 view.set_text(&source, cx);
@@ -313,7 +338,15 @@ impl DetailsView {
                     }
                 } else {
                     let view = cx.new(|cx| TextViewState::markdown(&source, cx));
-                    let subscription = cx.observe_in(&view, window, |this, _, window, cx| {
+                    let subscription = cx.observe_in(&view, window, |this, changed, window, cx| {
+                        if this
+                            .text
+                            .values()
+                            .any(|block| block.replacement_pending && block.view == changed)
+                            && !has_selection(changed.read(cx))
+                        {
+                            this.sync_text(window, cx);
+                        }
                         if this.follow && !TextSelection::has_selection(window, cx) {
                             this.scroll.scroll_to_bottom();
                         }
@@ -324,6 +357,7 @@ impl DetailsView {
                         TextBlock {
                             source,
                             view,
+                            replacement_pending: false,
                             _subscription: subscription,
                         },
                     );
@@ -384,6 +418,25 @@ impl DetailsView {
                     .text_color(cx.theme().muted_foreground)
                     .child(t(cx, "tool-nested-incomplete")),
             );
+        }
+        let failures = nested
+            .calls
+            .iter()
+            .filter(|call| call.status == ToolStatus::Failed)
+            .count();
+        if failures > 0 {
+            let mut args = FluentArgs::new();
+            args.set("count", failures as u64);
+            section = section.child(div().text_sm().text_color(cx.theme().danger).child({
+                let label = div().id("nested-failed-count").child(t_with_args(
+                    cx,
+                    "tool-preview-nested-failed",
+                    &args,
+                ));
+                #[cfg(test)]
+                let label = label.test_support();
+                label
+            }));
         }
         for call in &nested.calls[start..] {
             let mut args = FluentArgs::new();
@@ -487,23 +540,6 @@ impl Render for DetailsView {
         }
         for section in &self.sections {
             let mut content = v_flex().min_w_0().flex_none().gap_2();
-            if section.id != "summary" {
-                let copy = section.copy_text();
-                content = content.child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().font_semibold().child(t(cx, section.label)))
-                        .when(!copy.is_empty(), |head| {
-                            head.child(copy_button(
-                                format!("detail-{}-copy-{}", cx.entity_id().as_u64(), section.id),
-                                copy,
-                                t(cx, "conversation-copy"),
-                                window,
-                                cx,
-                            ))
-                        }),
-                );
-            }
             for (index, part) in section.parts.iter().enumerate() {
                 content = match part {
                     Detail::Code { language, .. } if language == "diff" => {
@@ -512,6 +548,10 @@ impl Render for DetailsView {
                     Detail::Code { .. } => content.child(
                         TextView::new(&self.text[&format!("{}-{index}", section.id)].view)
                             .image_source(|uri| gupi_resources::links::markdown_image(uri, None))
+                            .when(section.id != "summary", |view| {
+                                view.style(embedded_code_style(true))
+                                    .code_block_actions(|_, _, _| div())
+                            })
                             .selectable(true),
                     ),
                     Detail::Image(source) => content.child(super::images::ToolImage {
@@ -533,7 +573,50 @@ impl Render for DetailsView {
                     _ => unreachable!(),
                 };
             }
-            body = body.child(content);
+            if section.id == "summary" {
+                body = body.child(content);
+                continue;
+            }
+            let id = format!("detail-{}-{}", cx.entity_id().as_u64(), section.id);
+            let copy = section.copy_text();
+            let mut header =
+                CodeBlockHeader::new().child(CodeBlockTitle::new(t(cx, section.label)));
+            if !copy.is_empty() {
+                let label = match section.label {
+                    "tool-detail-command" => "tool-detail-copy-command",
+                    "tool-detail-output"
+                        if section
+                            .parts
+                            .iter()
+                            .all(|part| matches!(part, Detail::Code { .. })) =>
+                    {
+                        "tool-detail-copy-output"
+                    }
+                    _ => "tool-detail-copy-section",
+                };
+                header = header.child(CodeBlockActions::new().child(record_copy_button(
+                    format!("detail-{}-copy-{}", cx.entity_id().as_u64(), section.id),
+                    copy,
+                    t(cx, label),
+                    cx,
+                )));
+            }
+            let has_diagnostic = section.id == "output"
+                && self
+                    .tool
+                    .as_ref()
+                    .is_some_and(|tool| tool.status == ToolStatus::Failed);
+            body = body.child(
+                CodeBlock::new(id)
+                    .size(CodeBlockSize::Sm)
+                    .variant(if has_diagnostic {
+                        CodeBlockVariant::Destructive
+                    } else {
+                        CodeBlockVariant::Default
+                    })
+                    .child(header)
+                    .custom_child(content.px_3()),
+            );
         }
         body.id("message-details-body")
             .debug_selector(|| "message-details-body".into())
@@ -661,7 +744,8 @@ mod tests {
                     "isError":false, "content":"parent result", "nestedCalls":{
                         "complete":false, "calls":(0..10).map(|index|json!({
                             "id":format!("recorded-{index}"),"name":format!("nested_{index}"),
-                            "status":"unfinished", "argumentsBytes":9000
+                            "status":if index == 0 { "error" } else { "ok" },
+                            "argumentsBytes":9000
                         })).collect::<Vec<_>>()
                     }
                 }}),
@@ -681,6 +765,7 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("nested-call-recorded-0").is_none());
             assert!(window.try_find("nested-call-recorded-1").is_none());
+            assert!(window.try_find("nested-failed-count").is_some());
             for index in 2..10 {
                 assert!(
                     window
@@ -702,6 +787,129 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("nested-call-recorded-0").is_none());
             assert!(!reader.read(cx).nested_expanded);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn record_dialog_copies_mixed_text_and_restores_reading_focus(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{ElementId, px, size};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::time::Duration;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::host::install_headless(cx);
+            app_theme::init(cx);
+            gupi_settings::theme::init(cx);
+            gupi_settings::i18n::apply(Default::default(), cx);
+            gpui_tokio::init(cx);
+            gupi_pi_runtime::init(cx);
+            cx.set_global(gupi_settings::layout::LayoutState::default());
+        });
+        let state = cx.new(|cx| ConversationState::temporary("unused".into(), cx));
+        state.update(cx, |state, _| {
+            let mut session = session("first");
+            session.receive_message_for_test(
+                "message_end",
+                &json!({"message":{
+                    "role":"toolResult", "toolCallId":"call", "toolName":"bash", "timestamp":3,
+                    "isError":true, "details":{"linesTruncated":true},
+                    "content":[
+                        {"type":"text", "text":"first  "},
+                        {"type":"image", "mimeType":"image/png", "data":"invalid for this fixture"},
+                        {"type":"text", "text":"  second\n"}
+                    ]
+                }}),
+            );
+            state.sessions_for_test().insert("source".into(), session);
+            *state.selected_for_test() = Some("source".into());
+        });
+        let current_reader = Rc::new(RefCell::new(None));
+        let _observer = cx.update(|cx| {
+            let current_reader = current_reader.clone();
+            cx.observe_new::<DetailsView>(move |_, _, cx| {
+                current_reader.borrow_mut().replace(cx.entity().downgrade());
+            })
+        });
+        let mut home = None;
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| super::HomeView::with_state(state, window, cx));
+            home = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let home = home.unwrap();
+        visual.simulate_resize(size(px(900.), px(800.)));
+        visual.run_until_parked();
+        let trigger = (ElementId::from("source-tool-preview-tool-call"), "trigger");
+        let record_button = "tool-record-source-tool-call";
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(trigger, cx);
+        });
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(300));
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(current_reader.borrow().is_none());
+            window.click(record_button, cx);
+        });
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(300));
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let reader = current_reader.borrow().as_ref().unwrap().upgrade().unwrap();
+            let output = &reader.read(cx).sections[1];
+            assert!(matches!(
+                output.parts.as_slice(),
+                [
+                    super::Detail::Notice(_),
+                    super::Detail::Code { .. },
+                    super::Detail::Image(_),
+                    super::Detail::Code { .. },
+                    super::Detail::Status(..),
+                ]
+            ));
+            window.click(
+                format!("detail-{}-copy-output", reader.entity_id().as_u64()),
+                cx,
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("first  \n  second\n"),
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(300));
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+            assert_eq!(window.find(record_button).focused(), Some(true));
+            window.click(record_button, cx);
+        });
+        visual.run_until_parked();
+        home.update(visual, |home, cx| {
+            let row = home.views["source"]
+                .tools
+                .owner("tool-call")
+                .unwrap()
+                .to_owned();
+            home.set_process_open("source", &row, "tool-preview-tool-call", false, false, cx);
+        });
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(300));
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.executor().advance_clock(Duration::from_millis(300));
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(home.read(cx).messages_focus.is_focused(window));
         });
     }
 
@@ -767,6 +975,37 @@ mod tests {
                 reader.update_follow(window, cx);
                 assert!(!reader.follow, "selecting output must pause following");
             });
+        });
+        state.update(visual, |state, cx| {
+            let session = state.sessions_for_test().get_mut("source").unwrap();
+            let replacement = session.tools_for_test();
+            replacement[0] = std::sync::Arc::new(ToolActivity::new(
+                "call".into(),
+                "bash".into(),
+                json!({"command":"printf hello"}),
+                ToolExecution::Running(json!({"content":[{"type":"text","text":"replacement"}]})),
+            ));
+            let mut changes = Changes::default();
+            changes.bodies = ["source".into()].into();
+            cx.emit(ConversationEvent::Changed(changes));
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            // Selection and whole-section copy deliberately refer to different
+            // snapshots until the reader clears the selection.
+            assert_eq!(text.read(cx).selected_text(), "first\nsecond\n");
+            assert_eq!(reader.read(cx).sections[1].copy_text(), "replacement");
+            text.update(cx, |text, cx| text.clear_selection(cx));
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert_eq!(reader.read(cx).text["output-0"].view, text);
+            assert!(
+                text.read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .starts_with("replacement")
+            );
         });
         let weak = reader.downgrade();
         visual.update(|window, _| window.remove_window());

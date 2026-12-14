@@ -1,6 +1,11 @@
 use super::activity::Tool;
 use super::viewport::ActivityViewport;
 use super::*;
+use crate::components::trace::{
+    Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription,
+    TraceIcon, TraceLine, TraceStatus, TraceTitle,
+};
+use crate::tool_icon::ToolIcon as _;
 use fluent_bundle::FluentArgs;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -13,14 +18,8 @@ use gpui_kit::component::marker::MarkerVariant;
 use gpui_kit::prelude::FluentBuilder;
 use gupi_conversation::tool_presentation::ToolKind;
 use gupi_settings::i18n::t_with_args;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Level {
-    Run,
-    Group,
-    Tool,
-}
 
 pub(super) type MarkerAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -85,38 +84,167 @@ pub(super) fn marker_trigger(
 
 pub(super) struct Disclosure {
     title: String,
-    clock: Option<Entity<super::super::progress::ProcessClock>>,
-    icon: Option<IconName>,
-    level: Level,
-    loading: bool,
-    failed: bool,
-    locked: bool,
+}
+
+pub(super) struct TraceHeading {
+    pub label: String,
+    pub line: TraceLine,
+    pub locked: bool,
+    group: Option<GroupScroll>,
+}
+
+impl TraceHeading {
+    pub fn run(label: String, line: TraceLine, locked: bool) -> Self {
+        Self {
+            label,
+            line,
+            locked,
+            group: None,
+        }
+    }
+
+    fn activity(title: String, icon: Option<IconName>, status: Option<TraceStatus>) -> Self {
+        Self {
+            line: TraceLine::new()
+                .status(status)
+                .when_some(icon, |line, icon| {
+                    line.child(TraceIcon::new().child(Icon::new(icon)))
+                })
+                .title(TraceTitle::new(title.clone())),
+            label: title,
+            locked: false,
+            group: None,
+        }
+    }
+
+    pub fn note(mut self, text: String) -> Self {
+        self.label.push_str(" · ");
+        self.label.push_str(&text);
+        self.line = self
+            .line
+            .child(TraceDescription::new(text).max_w(relative(0.4)).truncate());
+        self
+    }
+}
+
+#[derive(Clone, Default)]
+struct GroupScroll(Rc<RefCell<Option<GroupScrollState>>>);
+
+#[derive(Clone, Default)]
+struct GroupScrollState {
+    handle: ScrollHandle,
+    target: Rc<RefCell<Option<String>>>,
+}
+
+#[derive(IntoElement)]
+struct ToolGroup {
+    id: String,
+    items: AnyElement,
+    scroll: GroupScroll,
+}
+
+impl RenderOnce for ToolGroup {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window
+            .use_keyed_state((ElementId::from(self.id.clone()), "scroll"), cx, |_, _| {
+                GroupScrollState::default()
+            })
+            .read(cx)
+            .clone();
+        let viewport = ActivityViewport::new(self.id, self.items, state.handle.clone());
+        self.scroll.0.replace(Some(state));
+        viewport
+    }
+}
+
+fn reveal_group_step(
+    id: String,
+    group: GroupScroll,
+    history: Rc<RefCell<Option<String>>>,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let Some(state) = group.0.borrow().clone() else {
+                return;
+            };
+            let viewport = state
+                .handle
+                .bounds()
+                .intersect(&window.content_mask().bounds);
+            let opening = (window.rem_size() * 2.5).min(viewport.size.height);
+            let historical = history.borrow().as_deref() == Some(&id);
+            if (!historical && state.target.borrow().as_deref() != Some(&id))
+                || opening.is_zero()
+                || bounds.size.height < opening
+            {
+                return;
+            }
+            let offset = state.handle.offset();
+            let delta = if bounds.top() < viewport.top() {
+                viewport.top() - bounds.top()
+            } else {
+                (viewport.bottom() - (bounds.top() + opening)).min(Pixels::ZERO)
+            };
+            let y = (offset.y + delta).clamp(-state.handle.max_offset().y, Pixels::ZERO);
+            if y == offset.y && !delta.is_zero() {
+                return;
+            }
+            if historical {
+                history.borrow_mut().take();
+            } else {
+                state.target.borrow_mut().take();
+            }
+            if y != offset.y {
+                window.defer(cx, move |window, _| {
+                    if state.handle.offset() == offset {
+                        state.handle.set_offset(point(offset.x, y));
+                        window.refresh();
+                    }
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+pub(super) fn tool_preview_id(tool: &Tool) -> String {
+    format!("tool-preview-{}", tool.id)
+}
+
+fn activity_open(open: &HashMap<String, bool>, item: &Activity) -> bool {
+    match item {
+        Activity::Tool(tool) => open.get(&tool_preview_id(tool)).copied(),
+        Activity::Text { id, .. } => open.get(id).copied(),
+    }
+    .unwrap_or(false)
+}
+
+pub(super) fn block_open(open: &HashMap<String, bool>, block: &ActivityBlock<'_>) -> bool {
+    match block {
+        ActivityBlock::Group { items: [item], .. } => activity_open(open, item),
+        ActivityBlock::Group { id, items } => open
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| items.iter().any(|item| activity_open(open, item))),
+        ActivityBlock::Message(_) => false,
+    }
+}
+
+pub(super) fn tool_failed(tool: &Tool) -> bool {
+    tool.status == ToolStatus::Failed
+        || tool
+            .nested
+            .calls
+            .iter()
+            .any(|call| call.status == ToolStatus::Failed)
 }
 impl Disclosure {
-    pub fn run(title: String) -> Self {
-        Self {
-            title,
-            clock: None,
-            icon: None,
-            level: Level::Run,
-            loading: false,
-            failed: false,
-            locked: false,
-        }
-    }
     pub fn resource(title: String) -> Self {
-        Self {
-            level: Level::Group,
-            ..Self::run(title)
-        }
-    }
-    pub fn clock(mut self, clock: Option<Entity<super::super::progress::ProcessClock>>) -> Self {
-        self.clock = clock;
-        self
-    }
-    pub fn locked(mut self, locked: bool) -> Self {
-        self.locked = locked;
-        self
+        Self { title }
     }
 }
 
@@ -131,13 +259,12 @@ impl HomeView {
         cx: &App,
     ) -> AnyElement {
         let (key, row) = location;
-        let open = heading.locked
-            || self
-                .views
-                .get(key)
-                .and_then(|v| v.process_open.get(id))
-                .copied()
-                .unwrap_or(default);
+        let open = self
+            .views
+            .get(key)
+            .and_then(|v| v.process_open.get(id))
+            .copied()
+            .unwrap_or(default);
         let owner = self.history_list.read(cx).delegate().owner.clone();
         let key = key.to_owned();
         let id = id.to_owned();
@@ -148,63 +275,28 @@ impl HomeView {
                 this.toggle_process(&key, &row, &target, open, cx)
             });
         });
-        let group = SharedString::from(format!("disclosure-{id}"));
-        let tool = heading.level == Level::Tool;
-        let arrow = div()
-            .flex_none()
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size_3(),
-            )
-            .when(tool, |arrow| {
-                arrow
-                    .opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
-            });
+        let arrow = div().flex_none().child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size_3(),
+        );
         let marker_content = MarkerContent::new()
             .min_w_0()
             .whitespace_nowrap()
             .text_ellipsis()
-            .map(|content| {
-                if let Some(clock) = heading.clock {
-                    content.child(clock)
-                } else {
-                    content.text(heading.title.clone())
-                }
-            });
-        let marker = activity_marker(
-            marker_content,
-            heading.icon,
-            heading.loading && heading.level != Level::Run,
-            heading.failed && heading.level == Level::Tool,
-            cx,
-        )
-        .with_variant(if heading.level == Level::Run {
-            MarkerVariant::Border
-        } else {
-            MarkerVariant::Plain
-        })
-        .when(!heading.locked, |m| m.child(arrow));
+            .text(heading.title.clone());
+        let marker = activity_marker(marker_content, None, false, false, cx).child(arrow);
         #[cfg(feature = "performance")]
-        let marker = crate::performance::measure(
-            match heading.level {
-                Level::Run => "run_marker",
-                Level::Group => "group_marker",
-                Level::Tool => "tool_marker",
-            },
-            heading.loading && heading.level != Level::Run,
-            marker,
-        );
+        let marker = crate::performance::measure("resource_marker", false, marker);
         let trigger = marker_trigger(
             id,
             heading.title,
             marker,
             Some(open),
-            (!heading.locked).then_some(action as MarkerAction),
+            Some(action as MarkerAction),
             cx,
         );
         v_flex()
@@ -219,6 +311,91 @@ impl HomeView {
                     .open(open)
                     .content(content),
             )
+            .into_any_element()
+    }
+
+    pub(super) fn trace_fold(
+        &self,
+        (key, row): (&str, &str),
+        id: &str,
+        heading: TraceHeading,
+        default: bool,
+        build_body: impl FnOnce() -> AnyElement,
+        cx: &App,
+    ) -> AnyElement {
+        let view = &self.views[key];
+        let open = heading.locked || view.process_open.get(id).copied().unwrap_or(default);
+        let body = TraceCollapsibleContent::new().when(open, |body| body.child(build_body()));
+        if heading.locked {
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .child(heading.line)
+                .child(body)
+                .into_any_element();
+        }
+
+        let owner = self.history_list.read(cx).delegate().owner.clone();
+        let preview = view.preview.clone();
+        let history = view.history_tool_reveal.clone();
+        let key = key.to_owned();
+        let row = row.to_owned();
+        let id = id.to_owned();
+        let reveal = heading.group.clone();
+        let reveal_id = id.clone();
+        let disclosure = TraceCollapsible::new(format!("{key}-{id}"))
+            .open(open, move |next, _, cx| {
+                let _ = owner.update(cx, |home, cx| {
+                    if home.shown_key.as_deref() != Some(&key)
+                        || !home
+                            .views
+                            .get(&key)
+                            .is_some_and(|view| view.preview == preview)
+                    {
+                        return;
+                    }
+                    if let Some(tool_id) = id.strip_prefix("tool-preview-")
+                        && home.views[&key].tools.owner(tool_id) != Some(row.as_str())
+                    {
+                        return;
+                    }
+                    let view = &home.views[&key];
+                    if next && view.row_positions.borrow().contains_key(&row) {
+                        view.scroller.update(cx, |scroller, cx| {
+                            if scroller.is_following_tail() {
+                                // Hold the current reading offset before the expanded row grows.
+                                scroller.scroll_to_offset(scroller.logical_scroll_top(), cx);
+                            }
+                        });
+                    }
+                    home.set_process_open(&key, &row, &id, default, next, cx);
+                    home.views[&key].history_tool_reveal.borrow_mut().take();
+                    if let Some(group) = &heading.group
+                        && let Some(scroll) = group.0.borrow().as_ref()
+                    {
+                        let mut target = scroll.target.borrow_mut();
+                        if next {
+                            *target = Some(id.clone());
+                        } else if target.as_deref() == Some(&id) {
+                            *target = None;
+                        }
+                    }
+                });
+            })
+            .trigger(
+                TraceCollapsibleTrigger::new()
+                    .accessibility_label(heading.label)
+                    .line(heading.line),
+            )
+            .content(body);
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(disclosure)
+            .when_some(reveal, |step, group| {
+                step.child(reveal_group_step(reveal_id, group, history))
+            })
             .into_any_element()
     }
 
@@ -242,7 +419,7 @@ impl HomeView {
             ActivityBlock::Message(_) => unreachable!("Only assistant prose separates groups"),
             ActivityBlock::Group { id, items } => {
                 if let [item] = items {
-                    return self.render_activity(key, row, item, cx);
+                    return self.render_activity(key, row, item, None, cx);
                 }
                 let tools: Vec<_> = items
                     .iter()
@@ -281,51 +458,85 @@ impl HomeView {
                 } else {
                     group_summary(&tools, cx)
                 };
-                let heading = Disclosure {
-                    title,
-                    clock: None,
-                    icon: tools
-                        .iter()
-                        .any(|tool| tool.status == ToolStatus::Failed)
-                        .then_some(IconName::CircleAlert),
-                    level: Level::Group,
-                    loading: running_tool.is_some() || thinking,
-                    failed: tools.iter().any(|tool| tool.status == ToolStatus::Failed),
-                    locked: false,
+                let failed = tools.iter().filter(|tool| tool_failed(tool)).count();
+                let status = if running_tool.is_some() || thinking {
+                    Some(TraceStatus::Running)
+                } else if failed > 0 {
+                    Some(TraceStatus::Error)
+                } else {
+                    None
                 };
-                let content = v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_1()
-                    .children(
-                        items
-                            .iter()
-                            .map(|item| self.render_activity(key, row, item, cx)),
-                    )
-                    .into_any_element();
-                self.fold(
+                let mut heading = TraceHeading::activity(
+                    title,
+                    (failed > 0).then_some(IconName::CircleAlert),
+                    status,
+                );
+                if failed > 0 {
+                    heading = heading.note(super::tool_preview::count(
+                        cx,
+                        "tool-preview-failed-steps",
+                        failed,
+                    ));
+                }
+                let open = &self.views[key].process_open;
+                let keep_visible =
+                    !open.is_empty() && items.iter().any(|item| activity_open(open, item));
+                let group = self.trace_fold(
                     (key, row),
                     &id,
                     heading,
-                    false,
-                    ActivityViewport::new(format!("{key}-{id}"), content).into_any_element(),
+                    keep_visible,
+                    || {
+                        let scroll = GroupScroll::default();
+                        let items = Trace::new()
+                            .children(items.iter().map(|item| {
+                                self.render_activity(key, row, item, Some(scroll.clone()), cx)
+                            }))
+                            .into_any_element();
+                        ToolGroup {
+                            id: format!("{key}-{id}"),
+                            items,
+                            scroll,
+                        }
+                        .into_any_element()
+                    },
                     cx,
-                )
+                );
+                #[cfg(feature = "performance")]
+                let group = crate::performance::measure(
+                    "group_trace",
+                    running_tool.is_some() || thinking,
+                    group,
+                );
+                group
             }
         }
     }
 
-    fn render_activity(&self, key: &str, row: &str, item: &Activity, cx: &App) -> AnyElement {
+    fn render_activity(
+        &self,
+        key: &str,
+        row: &str,
+        item: &Activity,
+        group: Option<GroupScroll>,
+        cx: &App,
+    ) -> AnyElement {
         match item {
-            Activity::Tool(tool) => self.render_tool(key, tool, cx),
+            Activity::Tool(tool) => {
+                let step = self.render_tool(key, row, tool, group, cx);
+                #[cfg(feature = "performance")]
+                let step = crate::performance::measure(
+                    "tool_trace",
+                    tool.status == ToolStatus::Running,
+                    step,
+                );
+                step
+            }
             Activity::Text {
                 id, text, running, ..
-            } => self.fold(
-                (key, row),
-                id,
-                Disclosure {
-                    clock: None,
-                    title: t(
+            } => {
+                let mut heading = TraceHeading::activity(
+                    t(
                         cx,
                         if *running {
                             "conversation-thinking-running"
@@ -333,27 +544,76 @@ impl HomeView {
                             "conversation-thinking-content"
                         },
                     ),
-                    icon: Some(IconName::Brain),
-                    level: Level::Tool,
-                    loading: *running,
-                    failed: false,
-                    locked: text.is_empty(),
-                },
-                false,
-                div()
-                    .pl_6()
-                    .child(
+                    Some(IconName::Lightbulb),
+                    (*running).then_some(TraceStatus::Running),
+                );
+                if text.trim().is_empty() {
+                    return heading.line.into_any_element();
+                }
+                heading.group = group;
+                self.trace_fold(
+                    (key, row),
+                    id,
+                    heading,
+                    false,
+                    || {
                         self.text_view(key, row, id.clone(), text.clone(), cx)
-                            .stream_fade(),
-                    )
-                    .into_any_element(),
-                cx,
-            ),
+                            .stream_fade()
+                            .into_any_element()
+                    },
+                    cx,
+                )
+            }
         }
     }
 
-    fn render_tool(&self, key: &str, tool: &Tool, cx: &App) -> AnyElement {
-        self.tool_trigger(key, tool, cx).into_any_element()
+    fn render_tool(
+        &self,
+        key: &str,
+        row: &str,
+        tool: &Tool,
+        group: Option<GroupScroll>,
+        cx: &App,
+    ) -> AnyElement {
+        let status = match tool.status {
+            ToolStatus::Running => Some(TraceStatus::Running),
+            ToolStatus::Failed => Some(TraceStatus::Error),
+            ToolStatus::Complete | ToolStatus::Unfinished => None,
+        };
+        let failed_nested = tool
+            .nested
+            .calls
+            .iter()
+            .filter(|call| call.status == ToolStatus::Failed)
+            .count();
+        let icon = if failed_nested > 0 && tool.status != ToolStatus::Failed {
+            IconName::CircleAlert
+        } else {
+            tool.kind().icon()
+        };
+        let mut heading = TraceHeading::activity(tool_title(tool, cx), Some(icon), status);
+        let nested = (failed_nested > 0)
+            .then(|| super::tool_preview::count(cx, "tool-preview-nested-failed", failed_nested));
+        match (nested, tool_details::failure_excerpt(tool)) {
+            (Some(nested), Some(diagnostic)) => {
+                heading = heading.note(format!("{nested} · {diagnostic}"))
+            }
+            (Some(note), None) => heading = heading.note(note),
+            (None, Some(note)) => heading = heading.note(note.to_owned()),
+            (None, None) => {}
+        }
+        if !tool_details::has_detail(tool) {
+            return heading.line.into_any_element();
+        }
+        heading.group = group;
+        self.trace_fold(
+            (key, row),
+            &tool_preview_id(tool),
+            heading,
+            false,
+            || self.render_tool_preview(key, tool, cx),
+            cx,
+        )
     }
 }
 
@@ -408,7 +668,7 @@ fn group_summary(tools: &[&Tool], cx: &App) -> String {
         (ToolKind::Other, "conversation-tool-group"),
     ];
     let category = |tool: &&Tool| match tool.kind() {
-        ToolKind::List => ToolKind::Search,
+        ToolKind::Find | ToolKind::List => ToolKind::Search,
         ToolKind::Write => ToolKind::Edit,
         kind => kind,
     };
@@ -540,6 +800,28 @@ mod tests {
             assert!(summary.contains(&tool_action(&failed, cx)));
             assert!(!summary.contains(&tool_action(&complete, cx)));
             assert!(!group_summary(&[&complete], cx).contains(&tool_action(&failed, cx)));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn group_summary_counts_search_find_and_list_together(cx: &mut TestAppContext) {
+        cx.update(|cx| gupi_settings::i18n::apply(Default::default(), cx));
+        let tools = ["grep", "find", "ls"].map(|name| Tool {
+            id: name.into(),
+            entries: vec![],
+            name: name.into(),
+            args: None,
+            result: serde_json::Value::Null.into(),
+            status: ToolStatus::Complete,
+            nested: Default::default(),
+        });
+        cx.update(|cx| {
+            let mut args = super::FluentArgs::new();
+            args.set("count", tools.len());
+            assert_eq!(
+                group_summary(&tools.each_ref(), cx),
+                super::t_with_args(cx, "conversation-tool-group-search", &args)
+            );
         });
     }
 }

@@ -26,7 +26,7 @@ GUPI_PERFORMANCE_TRACE="$PWD/build/Work/unassigned/performance/before.json" targ
 
 使用同一性能构建，将 `GUPI_PERFORMANCE_TRACE` 指向新的文件，例如 `build/Work/unassigned/performance/draw.json`。按日常方式使用真实 Pi：运行一轮，中间停留一段，适当展开工具详情、滚动消息，然后 Cmd+Q 退出。
 
-`ui.request_layout`、`ui.prepaint`、`ui.paint` 分别记录页面、消息行、Markdown 和运行/聚合/单次工具标记的子树耗时。`region` 区分区域，`view` 为所属 GPUI Entity ID；标记的 `shimmer` 字段表示加载效果已开启，`reduce_motion` 表示是否关闭装饰性动画。按每个 `draw` 内的标记区间计数，可观察加载标记数量及所属 View。`visible` 只判断元素与视口、当前裁剪区域是否相交，不判断遮挡、窗口隐藏或实际屏幕可见性。
+`ui.request_layout`、`ui.prepaint`、`ui.paint` 分别记录页面、消息行、Markdown 和过程子树的耗时。`region` 中的 `run_trace`、`group_trace`、`tool_trace` 对应整轮过程、活动组和单次工具，包含当前展开的内容。`resource_marker` 对应资源等独立折叠入口。`view` 为所属 GPUI Entity ID。`shimmer` 记录加载状态，`reduce_motion` 表示是否关闭装饰性动画。`visible` 只判断元素与视口、当前裁剪区域是否相交，不判断遮挡、窗口隐藏或实际屏幕可见性。
 
 采集包装直接转发 Element 的三个阶段，复用子元素 LayoutId，不新增布局节点、ID、通知或帧请求。性能 feature 未启用时不存在包装；启用但未开始记录时直接返回原元素。新增的区域 render、Markdown 同步及计时器/解析重测事件用于区分页面构建、文本更新和既有周期通知。
 

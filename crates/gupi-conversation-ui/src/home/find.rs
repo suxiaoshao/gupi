@@ -439,6 +439,201 @@ mod tests {
     use gpui_kit::component::message_scroller::MessageScrollerState;
     use std::cell::Cell;
     use std::rc::Rc;
+    // A hit must re-open the row and place the actual glyphs in the output viewport.
+    #[gpui_kit::test]
+    fn shell_find_reveals_matches_in_collapsed_and_scrolled_output(cx: &mut TestAppContext) {
+        use super::{ConversationState, HomeView};
+        use gpui_kit::component::{Root, text::CaretAffinity};
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{Bounds, Point, px, size};
+        use gupi_conversation::conversation::Session;
+        use serde_json::json;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::host::install_headless(cx);
+            app_theme::init(cx);
+            gupi_settings::theme::init(cx);
+            gupi_settings::i18n::apply(Default::default(), cx);
+            gpui_tokio::init(cx);
+            gupi_pi_runtime::init(cx);
+            cx.set_global(gupi_settings::layout::LayoutState::default());
+        });
+        let target = "查找 [空行] **样例**";
+        let wide = "wide-end-标记";
+        let output = format!(
+            "{target} first\n{} {wide}\n\n{}\n{target} last\n",
+            "123456789 ".repeat(20),
+            (3..99)
+                .map(|line| format!("output line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let state = cx.new(|cx| ConversationState::temporary("unused".into(), cx));
+        state.update(cx, |state, _| {
+            let mut messages = vec![json!({
+                "type": "message_end", "message": {
+                    "role": "bashExecution", "command": "printf fixture", "output": output,
+                    "timestamp": 1, "exitCode": 0, "excludeFromContext": true
+                }
+            })];
+            messages.extend((2..26).map(|index| {
+                json!({"type":"message_end", "message":{
+                    "role":"user", "timestamp":index, "content":format!("later message {index}")
+                }})
+            }));
+            state
+                .sessions_for_test()
+                .insert("a".into(), Session::from_rpc_messages(&messages));
+            *state.selected_for_test() = Some("a".into());
+        });
+        let mut home = None;
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HomeView::with_state(state, window, cx));
+            home = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let home = home.unwrap();
+        visual.simulate_resize(size(px(900.), px(760.)));
+        visual.run_until_parked();
+        let (id, scroller) = visual.update(|window, cx| {
+            let session = &home.read(cx).views["a"];
+            let shell = session
+                .rows
+                .iter()
+                .position(|row| {
+                    row.find_sources()
+                        .iter()
+                        .any(|s| s.id.starts_with("shell-"))
+                })
+                .unwrap();
+            let id = session.rows[shell].id.clone();
+            let scroller = session.scroller.clone();
+            scroller.update(cx, |scroller, cx| scroller.scroll_to_item(shell, cx));
+            window.render_frame(cx);
+            (id, scroller)
+        });
+        visual.update(|window, cx| window.click(format!("shell-output-{id}"), cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .try_find(format!("shell-scroll-{id}"))
+                    .is_none_or(|element| !element.visible())
+            );
+            scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            home.update(cx, |home, cx| home.open_find(window, cx));
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .try_find(format!("shell-output-{id}"))
+                    .is_none_or(|element| !element.visible())
+            );
+        });
+        visual.simulate_input(target);
+        visual.run_until_parked();
+        let view = visual.update(|window, cx| {
+            window.render_frame(cx);
+            let find = home.read(cx).find.as_ref().unwrap().read(cx);
+            assert_eq!(
+                find.hits.len(),
+                2,
+                "the tail preview must not contribute extra hits"
+            );
+            let hit = find
+                .current
+                .as_ref()
+                .expect("official query should find the hidden line");
+            let document = find
+                .documents
+                .iter()
+                .find(|document| document.id == hit.id)
+                .unwrap();
+            assert!(document.id.ends_with("-output"));
+            let view = document.markdown.read(cx).view.clone();
+            view.update(cx, |view, cx| view.set_hit_testable(true, cx));
+            view
+        });
+
+        let verify_hit =
+            |before: &str, needle: &str, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                window.render_frame(cx);
+                let find = home.read(cx).find.as_ref().unwrap().read(cx);
+                let hit = find
+                    .current
+                    .as_ref()
+                    .expect("render should retain the same hit");
+                let view = view.read(cx);
+                let rendered = view.rendered_text();
+                let offset = rendered.source().find(before).unwrap();
+                assert_eq!(
+                    rendered.range_for_source(offset..offset + needle.len()),
+                    Some(hit.range.clone())
+                );
+                let caret = view
+                    .bounds_for_source_offset(offset, CaretAffinity::Downstream)
+                    .expect("match should have painted geometry");
+                let end = view
+                    .bounds_for_source_offset(offset + needle.len(), CaretAffinity::Upstream)
+                    .expect("match end should have painted geometry");
+                let viewport = window.find(format!("shell-scroll-{id}"));
+                assert!(viewport.visible());
+                let viewable = viewport
+                    .bounds()
+                    .intersect(&Bounds::new(Point::default(), window.viewport_size()));
+                assert!(
+                    caret.left() >= viewable.left() - px(0.5)
+                        && end.right() <= viewable.right() + px(0.5)
+                        && caret.top() >= viewable.top() - px(0.5)
+                        && caret.bottom() <= viewable.bottom() + px(0.5),
+                    "match={caret:?}, end={end:?}, visible={viewable:?}"
+                );
+                let center = gpui_kit::point((caret.left() + end.right()) / 2., caret.center().y);
+                assert!(
+                view.source_offset_for_point(center)
+                    .is_some_and(|hit| (offset..=offset + needle.len()).contains(&hit.offset())),
+                "the hit must be inside the painted text clip as well as the output bounds"
+            );
+            };
+        visual.run_until_parked();
+        visual.update(|window, cx| verify_hit(&format!("{target} first"), target, window, cx));
+        visual.update(|window, cx| window.click("find-next", cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| verify_hit(&format!("{target} last"), target, window, cx));
+        visual.update(|window, cx| window.click("find-previous", cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| verify_hit(&format!("{target} first"), target, window, cx));
+        visual.update(|window, cx| window.click(format!("shell-wrap-{id}"), cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let view = view.read(cx);
+            let offset = view.rendered_text().source().find(wide).unwrap();
+            let caret = view
+                .bounds_for_source_offset(offset, CaretAffinity::Downstream)
+                .unwrap();
+            let viewport = window.find(format!("shell-scroll-{id}")).bounds();
+            assert!(caret.left() > viewport.right());
+            assert!(caret.top() >= viewport.top() && caret.bottom() <= viewport.bottom());
+        });
+        visual.simulate_keystrokes("secondary-a");
+        visual.simulate_input(wide);
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(
+                home.read(cx).views["a"]
+                    .process_open
+                    .get(&format!("shell-wrap-{id}")),
+                Some(&false)
+            );
+            verify_hit(wide, wide, window, cx);
+        });
+    }
+
     #[test]
     fn literal_matching_preserves_original_unicode_byte_ranges() {
         let text = "é HELLO 中 hello 👋 [.*]";

@@ -344,4 +344,24 @@ mod tests {
             "powershell · Get-ChildItem"
         );
     }
+
+    #[test]
+    fn history_keeps_the_search_tool_kind_on_calls_and_results() {
+        for (name, kind) in [
+            ("grep", ToolKind::Search),
+            ("find", ToolKind::Find),
+            ("ls", ToolKind::List),
+        ] {
+            let entries: Entries = serde_json::from_value(serde_json::json!({"leafId":"result", "entries":[
+                {"id":"call","type":"message","timestamp":"t","message":{"role":"assistant","content":[
+                    {"type":"toolCall","id":"tool","name":name,"arguments":{"path":"src"}}
+                ]}},
+                {"id":"result","parentId":"call","type":"message","timestamp":"t","message":{"role":"toolResult","toolCallId":"tool","toolName":name,"content":"ok"}}
+            ]})).unwrap();
+            let descriptions = describe(&entries.entries);
+            assert_eq!(descriptions["call"].tool_kind, Some(kind));
+            assert_eq!(descriptions["result"].tool_kind, Some(kind));
+            assert_eq!(descriptions["result"].title, format!("{name} · src"));
+        }
+    }
 }

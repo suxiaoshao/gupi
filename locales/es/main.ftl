@@ -178,7 +178,7 @@ conversation-thinking-running = Pensando…
 conversation-tool-group = Llamadas a herramientas ({ $count })
 conversation-tool-group-read = Lecturas de archivos ({ $count })
 conversation-tool-group-bash = Comandos ({ $count })
-conversation-tool-group-search = Búsquedas ({ $count })
+conversation-tool-group-search = Búsquedas en el proyecto ({ $count })
 conversation-tool-group-edit = Cambios en archivos ({ $count })
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read =
@@ -211,10 +211,24 @@ conversation-tool-action-bash =
     }
 conversation-tool-action-search =
     { $state ->
-        [running] Buscando
-        [complete] Búsqueda completada
-        [failed] Falló la búsqueda
-        *[unfinished] Búsqueda sin terminar
+        [running] Buscando texto
+        [complete] Búsqueda de texto completada
+        [failed] Falló la búsqueda de texto
+        *[unfinished] Búsqueda de texto sin terminar
+    }
+conversation-tool-action-find =
+    { $state ->
+        [running] Buscando archivos
+        [complete] Búsqueda de archivos completada
+        [failed] Falló la búsqueda de archivos
+        *[unfinished] Búsqueda de archivos sin terminar
+    }
+conversation-tool-action-list =
+    { $state ->
+        [running] Listando directorio
+        [complete] Directorio listado
+        [failed] No se pudo listar el directorio
+        *[unfinished] Listado de directorio sin terminar
     }
 conversation-tool-action-other =
     { $state ->
@@ -1513,3 +1527,19 @@ settings-key-app-heading = Atajos dentro de Gupi
 settings-key-app-help = Úsalos en Gupi; cada comando indica dónde se aplica.
 settings-key-launcher-help = Mostrar la ventana temporal, incluso con Gupi en segundo plano.
 settings-theme-preview = Gupi · Vista previa del tema
+
+# Conversation tool previews and records
+tool-detail-view-record = Ver el registro completo…
+tool-detail-copy-command = Copiar comando
+tool-detail-copy-output = Copiar salida
+tool-detail-copy-section = Copiar todo el texto registrado de esta sección
+tool-preview-first-lines = Se muestra el inicio ({ $shown } de { $total } líneas).
+tool-preview-last-lines = Se muestra el final ({ $shown } de { $total } líneas).
+tool-preview-first-fragment = Solo se muestra un fragmento del inicio.
+tool-preview-last-fragment = Solo se muestra un fragmento del final.
+tool-preview-images = Imágenes registradas: { $count }
+tool-preview-patch = Parche registrado
+tool-preview-nested = Llamadas anidadas registradas: { $count }
+tool-preview-nested-failed = Llamadas anidadas fallidas: { $count }
+shell-no-output = Sin salida
+tool-preview-failed-steps = Pasos fallidos: { $count }

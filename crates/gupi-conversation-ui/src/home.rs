@@ -52,6 +52,7 @@ use gupi_settings::assets::IconName;
 use gupi_settings::i18n::t;
 use gupi_settings::layout;
 use pi_rpc::protocol::StreamingBehavior;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -81,6 +82,7 @@ struct SessionView {
     clock: Entity<progress::ProcessClock>,
     list_projection: Option<(u64, HistoryDetail, HistoryScope, Option<String>)>,
     preview: Option<String>,
+    history_tool_reveal: Rc<RefCell<Option<String>>>,
     process_open: HashMap<String, bool>,
     queue_open: bool,
     notices_open: bool,
@@ -225,6 +227,7 @@ impl HomeView {
             .is_some_and(|id| session.history().entry(id).is_none());
         if stale_preview {
             view.preview = None;
+            view.history_tool_reveal.borrow_mut().take();
         }
         view.workspace.reconcile_records(session, window, cx);
         view.changes.sync_scope(session, view.preview.as_deref());
@@ -961,6 +964,7 @@ impl HomeView {
                     clock: cx.new(progress::ProcessClock::new),
                     list_projection: None,
                     preview: None,
+                    history_tool_reveal: Rc::default(),
                     process_open: HashMap::new(),
                     queue_open: false,
                     notices_open: false,
@@ -1291,21 +1295,23 @@ impl HomeView {
         };
         if let Some(view) = self.views.get_mut(&key) {
             view.preview = Some(id.clone());
+            view.history_tool_reveal.borrow_mut().take();
             view.history_canvas
                 .update(cx, |canvas, cx| canvas.reveal(id.clone(), cx));
         }
         self.sync(true, window, cx);
         if let Some(view) = self.views.get_mut(&key)
-            && let Some(index) = messages::reveal_entry(
+            && let Some(target) = messages::reveal_entry(
                 view.rows.iter().map(Rc::as_ref),
                 &view.tools,
                 &id,
                 &mut view.process_open,
             )
         {
+            view.history_tool_reveal.replace(target.tool);
             view.scroller.update(cx, |s, cx| {
-                s.remeasure_items(index..index + 1, cx);
-                s.scroll_to_item(index, cx);
+                s.remeasure_items(target.row..target.row + 1, cx);
+                s.scroll_to_item(target.row, cx);
             });
         }
     }
@@ -1337,6 +1343,7 @@ impl HomeView {
             && let Some(view) = self.views.get_mut(key)
         {
             view.preview = None;
+            view.history_tool_reveal.borrow_mut().take();
             view.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
         }
         self.sync(true, window, cx);

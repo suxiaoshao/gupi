@@ -1,44 +1,63 @@
 //! A bounded activity list with native scrolling and theme-colored edge fades.
+#[cfg(test)]
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::scroll::ScrollableMask;
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[derive(IntoElement)]
 pub(super) struct ActivityViewport {
     id: String,
     content: AnyElement,
+    scroll: ScrollHandle,
+    horizontal: bool,
 }
 impl ActivityViewport {
-    pub fn new(id: String, content: AnyElement) -> Self {
-        Self { id, content }
+    pub fn new(id: String, content: AnyElement, scroll: ScrollHandle) -> Self {
+        Self {
+            id,
+            content,
+            scroll,
+            horizontal: false,
+        }
+    }
+
+    pub(super) fn horizontal(mut self, horizontal: bool) -> Self {
+        self.horizontal = horizontal;
+        self
     }
 }
 impl RenderOnce for ActivityViewport {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scroll = window
-            .use_keyed_state(format!("activity-scroll-{}", self.id), cx, |_, _| {
-                ScrollHandle::new()
-            })
-            .read(cx)
-            .clone();
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = self.scroll;
+        let viewport = div().id(self.id.clone());
+        #[cfg(test)]
+        let viewport = viewport.test_support();
         div()
             .relative()
             .w_full()
             .min_w_0()
             .child(
-                div()
-                    .id(self.id.clone())
+                viewport
                     .w_full()
                     .min_w_0()
                     .max_h(px(224.))
                     .overflow_hidden()
+                    .when(self.horizontal, |viewport| {
+                        viewport.flex().flex_row().items_start().overflow_scroll()
+                    })
                     .track_scroll(&scroll)
                     .child(self.content),
             )
             .child(ScrollableMask::new(Axis::Vertical, &scroll).id(self.id.clone()))
             .child(edge_fades(scroll.clone(), cx.theme().background))
-            .child(Scrollbar::vertical(&scroll))
+            .child(if self.horizontal {
+                Scrollbar::new(&scroll)
+            } else {
+                Scrollbar::vertical(&scroll)
+            })
     }
 }
 

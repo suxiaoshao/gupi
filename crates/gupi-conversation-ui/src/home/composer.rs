@@ -85,9 +85,8 @@ impl HomeView {
             return div().into_any_element();
         };
         let key = self.shown_key.clone().unwrap_or_default();
-        let preview = self
-            .views
-            .get(&key)
+        let view = self.views.get(&key);
+        let preview = view
             .and_then(|v| v.preview.as_deref())
             .is_some_and(|id| !session.history().on_current_path(id));
         let mut shell = v_flex().w_full().max_w(max_width).gap_2();
@@ -789,7 +788,10 @@ impl HomeView {
             .flex()
             .justify_center()
             .px_5()
-            .pt_2()
+            // With a transcript, the last message owns the space above the composer.
+            .when(view.is_none_or(|view| view.rows.is_empty()), |this| {
+                this.pt_2()
+            })
             .pb_4()
             .child(shell)
             .into_any_element()

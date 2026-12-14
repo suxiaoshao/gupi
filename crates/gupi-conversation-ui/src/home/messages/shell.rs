@@ -1,8 +1,14 @@
 //! Direct Pi bash records are Shell rows, never synthetic agent tool calls.
+use super::actions::record_copy_button;
+use super::markdown::Markdown;
 use super::presentation::code_fence;
 use super::viewport::ActivityViewport;
 use super::*;
+use crate::components::code_block::{
+    CodeBlock, CodeBlockActions, CodeBlockFooter, CodeBlockHeader, CodeBlockTitle, CodeBlockVariant,
+};
 use fluent_bundle::FluentArgs;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::Icon;
 use gupi_settings::i18n::t_with_args;
 
@@ -40,13 +46,17 @@ pub(super) fn plain_output(text: &str) -> String {
     }
     output
 }
-fn preview_tail(output: &str) -> String {
-    let mut lines = output.lines().rev().take(PREVIEW_LINES).collect::<Vec<_>>();
-    lines.reverse();
-    lines.join("\n")
+fn preview_tail(output: &str) -> &str {
+    let end = output.strip_suffix('\n').unwrap_or(output).len();
+    let start = output[..end]
+        .rmatch_indices('\n')
+        .nth(PREVIEW_LINES - 1)
+        .map_or(0, |(start, _)| start + 1);
+    &output[start..]
 }
+
 fn code(text: &str) -> String {
-    format!("{}text\n{text}", code_fence(text))
+    format!("{}\n{text}", code_fence(text))
 }
 
 pub(super) fn find_sources(row: &str, message: &DisplayMessage) -> Vec<super::super::find::Source> {
@@ -68,11 +78,46 @@ pub(super) fn find_sources(row: &str, message: &DisplayMessage) -> Vec<super::su
     .map(|(part, text)| super::super::find::Source {
         id: format!("shell-{}-{part}", message.id),
         row: row.to_owned(),
-        text,
-        process: Some(format!("shell-output-{}", message.id)),
+        text: code(&text),
+        process: (part == "output").then(|| format!("shell-output-{}", message.id)),
     })
     .collect()
 }
+#[derive(IntoElement)]
+struct ShellOutput {
+    id: String,
+    wrap: bool,
+    text: Markdown,
+}
+impl RenderOnce for ShellOutput {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window
+            .use_keyed_state(format!("shell-output-scroll-{}", self.id), cx, |_, _| {
+                ScrollHandle::new()
+            })
+            .read(cx)
+            .clone();
+        ActivityViewport::new(
+            self.id,
+            self.text
+                .record_code(self.wrap, Some(scroll.clone()))
+                .into_any_element(),
+            scroll,
+        )
+        .horizontal(!self.wrap)
+    }
+}
+
+fn can_stop_shell(session: &Session, message: &str) -> bool {
+    session.shell_running()
+        && !session.shell_stopping()
+        && session.messages(None).iter().any(|entry| {
+            entry.id == message
+                && entry.role() == "bashExecution"
+                && entry.value["shellRunning"] == true
+        })
+}
+
 impl HomeView {
     pub(super) fn render_shell(
         &self,
@@ -108,65 +153,104 @@ impl HomeView {
         };
         let failed = value["shellError"].is_string()
             || value["exitCode"].as_i64().is_some_and(|exit| exit != 0);
-        let mut header = h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .items_center()
-            .child(Icon::new(IconName::Terminal).size_4())
-            .child(t(cx, "shell-title"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(if failed {
-                        cx.theme().danger
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    .child(status),
-            );
+        let view = &self.views[key];
+        let wrap_id = format!("shell-wrap-{}", message.id);
+        let wrap = view.process_open.get(&wrap_id).copied().unwrap_or(true);
+        let owner = self.history_list.read(cx).delegate().owner.clone();
+        let wrap_button = CodeBlockActions::icon_button(wrap_id.clone(), IconName::TextWrap, cx)
+            .selected(wrap)
+            .tooltip(t(cx, "files-wrap"))
+            .accessibility_label(t(cx, "files-wrap"))
+            .on_click({
+                let owner = owner.clone();
+                let key = key.to_owned();
+                let row = row.id.clone();
+                move |_, _, cx| {
+                    let _ = owner.update(cx, |home, cx| {
+                        home.toggle_process(&key, &row, &wrap_id, wrap, cx)
+                    });
+                }
+            });
+        let mut actions = CodeBlockActions::new();
         if running {
             let state = self.state.clone();
             let target = key.to_owned();
-            header = header.child(
-                Button::new(format!("shell-stop-{}", message.id))
-                    .small()
-                    .ghost()
-                    .ml_auto()
-                    .icon(IconName::Square)
-                    .label(t(cx, "shell-stop"))
-                    .accessibility_label(t(cx, "shell-stop"))
-                    .disabled(
-                        self.state
-                            .read(cx)
-                            .sessions()
-                            .get(key)
-                            .is_none_or(|s| s.shell_stopping()),
-                    )
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.stop_shell(&target, cx))
-                    }),
+            let message_id = message.id.clone();
+            actions = actions.child(
+                CodeBlockActions::icon_button(
+                    format!("shell-stop-{}", message.id),
+                    IconName::Square,
+                    cx,
+                )
+                .tooltip(t(cx, "shell-stop"))
+                .accessibility_label(t(cx, "shell-stop"))
+                .disabled(
+                    view.preview.is_some()
+                        || state.read(cx).sessions().get(key).is_none_or(|session| {
+                            !session.shell_running() || session.shell_stopping()
+                        }),
+                )
+                .on_click(move |_, _, cx| {
+                    let current = owner
+                        .read_with(cx, |home, _| {
+                            home.shown_key.as_deref() == Some(target.as_str())
+                                && home.views[&target].preview.is_none()
+                        })
+                        .unwrap_or(false);
+                    if current {
+                        state.update(cx, |state, cx| {
+                            if state
+                                .sessions()
+                                .get(&target)
+                                .is_some_and(|session| can_stop_shell(session, &message_id))
+                            {
+                                state.stop_shell(&target, cx);
+                            }
+                        });
+                    }
+                }),
             );
         }
-        let mut content = v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .when(value["excludeFromContext"] == true, |content| {
-                content.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t(cx, "shell-excluded")),
-                )
-            })
-            .child(self.text_view(
+        let actions = actions
+            .child(wrap_button.disabled(output.is_empty()))
+            .child(record_copy_button(
+                format!("copy-shell-copy-{key}-{}", message.id),
+                format!("{command}\n\n{output}"),
+                t(cx, "message-details-copy-all"),
+                cx,
+            ));
+        let header = CodeBlockHeader::new()
+            .child(CodeBlockTitle::custom(
+                h_flex()
+                    .gap_2()
+                    .child(Icon::new(IconName::Terminal).size_4())
+                    .child(t(cx, "shell-title")),
+            ))
+            .child(actions);
+        let mut content = v_flex().w_full().min_w_0().gap_2().px_4().child(
+            self.text_view(
                 key,
                 &row.id,
                 format!("shell-{}-command", message.id),
                 code(command),
                 cx,
-            ));
+            )
+            .record_code(true, None),
+        );
+        let mut footer = CodeBlockFooter::new().child(
+            div()
+                .text_xs()
+                .min_w_0()
+                .text_color(if failed {
+                    cx.theme().danger
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .child(status),
+        );
+        if value["excludeFromContext"] == true {
+            footer = footer.child(div().text_xs().child(t(cx, "shell-excluded")));
+        }
         let mut preview_truncated = false;
         if !output.is_empty() {
             let expanded = self.views[key]
@@ -176,22 +260,27 @@ impl HomeView {
                 .unwrap_or(false);
             let long = output.lines().count() > PREVIEW_LINES;
             preview_truncated = long && !expanded;
+            let part = if preview_truncated {
+                "output-tail"
+            } else {
+                "output"
+            };
             let preview = if preview_truncated {
                 preview_tail(&output)
             } else {
-                output.clone()
+                &output
             };
-            let body = ActivityViewport::new(
-                format!("shell-scroll-{}", message.id),
-                self.text_view(
+            let body = ShellOutput {
+                id: format!("shell-scroll-{}", message.id),
+                wrap,
+                text: self.text_view(
                     key,
                     &row.id,
-                    format!("shell-{}-output", message.id),
-                    code(&preview),
+                    format!("shell-{}-{part}", message.id),
+                    code(preview),
                     cx,
-                )
-                .into_any_element(),
-            );
+                ),
+            };
             content = content.child(self.fold(
                 (key, &row.id),
                 &format!("shell-output-{}", message.id),
@@ -205,7 +294,7 @@ impl HomeView {
                 let key = key.to_owned();
                 let row_id = row.id.clone();
                 let id = format!("shell-full-{}", message.id);
-                content = content.child(
+                footer = footer.child(
                     Button::new(id.clone())
                         .ghost()
                         .small()
@@ -224,9 +313,16 @@ impl HomeView {
                         }),
                 );
             }
+        } else if !running {
+            content = content.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(cx, "shell-no-output")),
+            );
         }
         if value["shellDisplayTruncated"] == true || preview_truncated {
-            content = content.child(
+            footer = footer.child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -234,7 +330,7 @@ impl HomeView {
             );
         }
         if value["truncated"] == true {
-            content = content.child(
+            footer = footer.child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -244,7 +340,7 @@ impl HomeView {
         if let Some(path) = value["fullOutputPath"].as_str() {
             let path = PathBuf::from(path);
             let owner = self.history_list.read(cx).delegate().owner.clone();
-            content = content.child(
+            footer = footer.child(
                 Button::new(format!("shell-full-output-{}", message.id))
                     .small()
                     .ghost()
@@ -265,19 +361,25 @@ impl HomeView {
                     }),
             );
         }
+        let block = CodeBlock::new(format!("shell-{key}-{}", message.id))
+            .variant(if failed {
+                CodeBlockVariant::Destructive
+            } else {
+                CodeBlockVariant::Default
+            })
+            .child(header)
+            .custom_child(content)
+            .child(footer.flex_wrap());
         Message::new()
-            .header(MessageHeader::new().content_inset(false).child(header))
-            .content(MessageContent::new().child(content))
-            .footer(
-                MessageFooter::new()
-                    .content_inset(false)
-                    .child(actions::MessageActions {
-                        id: format!("shell-copy-{key}-{}", message.id),
-                        message: message.clone(),
-                        text: format!("{command}\n\n{output}"),
-                        before_copy: None,
-                    }),
-            )
+            .content(MessageContent::new().child(block))
+            .footer(MessageFooter::new().content_inset(false).children(
+                metadata::timestamp(message).map(|time| {
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(time)
+                }),
+            ))
             .into_any_element()
     }
 }
@@ -291,7 +393,10 @@ mod tests {
             .collect::<String>();
         let tail = super::preview_tail(&output);
         assert!(tail.starts_with("line 20\n"));
-        assert!(tail.ends_with("line 99"));
+        assert!(tail.ends_with("line 99\n"));
+        let edge = "line\n".repeat(80);
+        assert_eq!(super::preview_tail(&edge), edge);
+        assert_eq!(super::preview_tail(&format!("first\n{edge}")), edge);
         assert_eq!(
             super::plain_output("\x1b[31mred\x1b[0m\r\nnext\rline\x1b]0;title\x07!"),
             "red\nnext\nline!"
@@ -357,6 +462,16 @@ mod tests {
                     .process_open
                     .get(&format!("shell-full-{id}")),
                 Some(&true)
+            );
+            window.click(format!("shell-full-{id}"), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(
+                home.read(cx).views["a"]
+                    .process_open
+                    .get(&format!("shell-full-{id}")),
+                Some(&false),
             );
             let scroller = home.read(cx).views["a"].scroller.clone();
             scroller.update(cx, |s, cx| s.scroll_to_end(cx));

@@ -1,0 +1,280 @@
+use super::{
+    Detail, Document, RESULT_FIELDS, Section, Tool, ToolKind, ToolStatus, Value, argument_fields,
+    read_path,
+};
+use unicode_segmentation::UnicodeSegmentation as _;
+
+fn recorded_value(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Object(fields) => !fields.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::String(text) => !text.trim().is_empty(),
+        _ => true,
+    }
+}
+
+fn title_contains(tool: &Tool, value: &str) -> bool {
+    tool.summary() == Some(value) && !value.contains(['\r', '\n'])
+}
+
+fn recorded_patch(tool: &Tool) -> bool {
+    tool.kind() == ToolKind::Edit
+        && ["patch", "diff"].into_iter().any(|field| {
+            tool.result["details"][field]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        })
+}
+
+pub(in crate::home::messages) fn failure_excerpt(tool: &Tool) -> Option<&str> {
+    if tool.status != ToolStatus::Failed {
+        return None;
+    }
+    let content = &tool.result["content"];
+    let texts = content.as_array().into_iter().flatten().filter_map(|part| {
+        (part["type"] == "text")
+            .then(|| part["text"].as_str())
+            .flatten()
+    });
+    texts
+        .chain(content.as_str())
+        .flat_map(str::lines)
+        .find(|line| !line.trim().is_empty())
+        .map(|line| Excerpt::input(line.trim()).text)
+}
+
+pub(in crate::home::messages) fn has_detail(tool: &Tool) -> bool {
+    let args = tool.args.as_ref().unwrap_or(&Value::Null);
+    let kind = tool.kind();
+    let details = &tool.result["details"];
+    let has_input = match kind {
+        ToolKind::Other => recorded_value(args),
+        ToolKind::Shell => args["command"]
+            .as_str()
+            .is_some_and(|command| !command.trim().is_empty() && !title_contains(tool, command)),
+        ToolKind::Write => recorded_value(&args["content"]),
+        ToolKind::Edit => {
+            recorded_patch(tool)
+                || ["edits", "oldText", "newText"]
+                    .iter()
+                    .any(|field| recorded_value(&args[*field]))
+        }
+        _ => false,
+    };
+    has_input
+        || read_path(args).is_some_and(|path| !title_contains(tool, path))
+        || argument_fields(kind)
+            .iter()
+            .any(|(field, _)| args.get(field).is_some_and(recorded_value))
+        || match &tool.result["content"] {
+            Value::Array(parts) => parts
+                .iter()
+                .any(|part| part["type"] != "text" || recorded_value(&part["text"])),
+            content => content.as_str().is_some_and(|text| !text.trim().is_empty()),
+        }
+        || if kind == ToolKind::Other {
+            recorded_value(details)
+        } else {
+            details["truncation"]["truncated"] == true
+                || details["linesTruncated"] == true
+                || RESULT_FIELDS
+                    .iter()
+                    .any(|(field, _)| details.get(field).is_some_and(recorded_value))
+        }
+        || !tool.nested.calls.is_empty()
+        || tool.nested.complete == Some(false)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::home::messages) enum Direction {
+    Start,
+    End,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::home::messages) struct Excerpt<'a> {
+    pub text: &'a str,
+    pub direction: Direction,
+    pub omitted: bool,
+    pub whole_lines: bool,
+    pub total_lines: usize,
+}
+
+impl<'a> Excerpt<'a> {
+    pub fn input(source: &'a str) -> Self {
+        Self::new(source, Direction::Start, 1, 120)
+    }
+
+    fn output(source: &'a str, direction: Direction) -> Self {
+        Self::new(source, direction, 4, 320)
+    }
+
+    fn new(source: &'a str, direction: Direction, lines: usize, graphemes: usize) -> Self {
+        let total_lines = source.split_inclusive('\n').count();
+        let chunks = source.split_inclusive('\n');
+        let (mut start, mut end): (usize, usize) = match direction {
+            Direction::Start => (0, chunks.take(lines).map(str::len).sum()),
+            Direction::End => (
+                chunks
+                    .take(total_lines.saturating_sub(lines))
+                    .map(str::len)
+                    .sum(),
+                source.len(),
+            ),
+        };
+        let mut indices = source[start..end].grapheme_indices(true);
+        match direction {
+            Direction::Start => {
+                if let Some((offset, _)) = indices.nth(graphemes) {
+                    end = start + offset;
+                }
+            }
+            Direction::End => {
+                if let Some((offset, grapheme)) = indices.rev().nth(graphemes) {
+                    start += offset + grapheme.len();
+                }
+            }
+        }
+        Self {
+            text: &source[start..end],
+            direction,
+            omitted: start > 0 || end < source.len(),
+            whole_lines: (start == 0 || source.as_bytes()[start - 1] == b'\n')
+                && (end == source.len() || source.as_bytes()[end - 1] == b'\n'),
+            total_lines,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::home::messages) struct PreviewSection<'a> {
+    pub section: &'a Section,
+    pub text: Option<Excerpt<'a>>,
+}
+
+pub(in crate::home::messages) struct Preview<'a> {
+    pub metadata: Vec<&'a Detail>,
+    pub input: Option<PreviewSection<'a>>,
+    pub output: Option<PreviewSection<'a>>,
+    pub notices: Vec<&'a Detail>,
+    pub image_count: usize,
+    pub patch: bool,
+    pub needs_record: bool,
+}
+
+pub(in crate::home::messages) fn preview<'a>(tool: &Tool, document: &'a Document) -> Preview<'a> {
+    let kind = tool.kind();
+    let metadata: Vec<_> = document
+        .metadata
+        .iter()
+        .filter(|part| match part {
+            Detail::Path(value) | Detail::Query(value) => !title_contains(tool, value),
+            Detail::Field(_, value) => !value.trim().is_empty(),
+            _ => false,
+        })
+        .collect();
+    let mut preview = Preview {
+        needs_record: metadata.iter().any(|part| match part {
+            Detail::Path(value) | Detail::Query(value) | Detail::Field(_, value) => {
+                Excerpt::input(value).omitted
+            }
+            _ => false,
+        }),
+        metadata,
+        input: None,
+        output: None,
+        notices: vec![],
+        image_count: 0,
+        patch: recorded_patch(tool),
+    };
+    preview.needs_record |=
+        preview.patch || !tool.nested.calls.is_empty() || tool.nested.complete == Some(false);
+
+    for section in &document.sections {
+        let mut code = section.parts.iter().filter_map(|detail| match detail {
+            Detail::Code { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        });
+        let primary = code.next();
+        preview.needs_record |= code.next().is_some();
+        for part in &section.parts {
+            match part {
+                Detail::Image(_) => {
+                    preview.image_count += 1;
+                    preview.needs_record = true;
+                }
+                Detail::Notice("tool-detail-image-unavailable") => {
+                    preview.needs_record = true;
+                    preview.notices.push(part);
+                }
+                Detail::Status(..) => preview.notices.push(part),
+                _ => {}
+            }
+        }
+
+        let Some(source) = primary else {
+            continue;
+        };
+        let section_view = |text| PreviewSection { section, text };
+        match section.id {
+            "input" | "old" | "new" if preview.patch => {}
+            "input" | "old" | "new" if preview.input.is_none() => {
+                let text = if kind == ToolKind::Shell && title_contains(tool, source) {
+                    None
+                } else if kind == ToolKind::Other && !tool.args.as_ref().is_some_and(recorded_value)
+                {
+                    continue;
+                } else {
+                    Some(Excerpt::input(source))
+                };
+                preview.needs_record |= text.is_some_and(|text| text.omitted);
+                preview.input = Some(section_view(text));
+            }
+            "output" if preview.output.is_none() => {
+                let direction = if kind == ToolKind::Shell || tool.status == ToolStatus::Failed {
+                    Direction::End
+                } else {
+                    Direction::Start
+                };
+                let text = Excerpt::output(source, direction);
+                preview.needs_record |= text.omitted;
+                preview.output = Some(section_view(Some(text)));
+            }
+            "additional" if !recorded_value(&tool.result["details"]) => {}
+            _ => preview.needs_record = true,
+        }
+    }
+    preview
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_count_complete_lines_and_extended_graphemes_in_either_direction() {
+        let full = "1\r\n\r\n  3\r\n4\r\n";
+        assert!(!Excerpt::output(full, Direction::End).omitted);
+        assert_eq!(Excerpt::input(full).text, "1\r\n");
+        let long = format!("older\r\n{full}");
+        let tail = Excerpt::output(&long, Direction::End);
+        assert_eq!(tail.text, full);
+        assert_eq!(tail.total_lines, 5);
+        assert!(tail.omitted && tail.whole_lines);
+
+        let glyph = "e\u{301}👩\u{200d}💻";
+        let input = glyph.repeat(60);
+        assert!(!Excerpt::input(&input).omitted);
+        let larger = format!("{input}x");
+        let prefix = Excerpt::input(&larger);
+        assert_eq!(prefix.text, input);
+        assert!(prefix.omitted && !prefix.whole_lines);
+        let output = glyph.repeat(160);
+        assert!(!Excerpt::output(&output, Direction::Start).omitted);
+        let larger = format!("x{output}");
+        let tail = Excerpt::output(&larger, Direction::End);
+        assert_eq!(tail.text, output);
+        assert!(tail.omitted && !tail.whole_lines);
+    }
+}

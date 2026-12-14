@@ -2,16 +2,11 @@
 
 本页记录影响下一步选择的产品目标和技术前提。排期以项目工单为准。已经实现的能力见[开发指南](dev/README.md)，仍缺少的运行证据见[验证边界](dev/engineering/verification.md)。
 
-## 已确认的设计
-
-[会话代码块与执行步骤](https://github.com/suxiaoshao/gupi/issues/182)由 Gupi 的会话界面维护，主窗口和临时窗口共用。CodeBlock 统一标题、正文和复制等操作，Trace 区分原地展开的思考或步骤组与打开详情的单次工具。保留现有停止、复制范围和运行状态语义。
-
-先用长日志复测[查找定位](dev/conversation/search.md)，让唯一命中落在截断预览之外，核对展开、内层滚动和复制内容。再依次处理步骤行、Shell 和工具详情。若确需在同一 Markdown 选区内绘制行号或整行底色，再评估上游能力。当前交互见[工具与 Shell](dev/conversation/tools.md)。
-
 ## 依赖能力与接入条件
 
 | 场景 | 何时重新评估 |
 | --- | --- |
+| Markdown 围栏内的行装饰 | 如需在同一 Markdown 选区内绘制行号或整行底色，再评估 Kit 的文本布局能力。独立代码块和执行步骤见[会话组件](dev/conversation/README.md#独立组件)。 |
 | Markdown 内嵌图片与阻止加载 | [Kit 图片来源策略](https://github.com/longbridge/gpui-kit/issues/4316)进入项目锁定版本后，分别核对内嵌解码、逐图审查和拦截占位。复用解码不代表禁止联网。需要审查的来源仍交应用判断。 |
 | SVG 内部外链 | 顶层图片规则不能约束 SVG 解析器读取的资源。待[解码器](https://github.com/zed-industries/gpui/issues/167)提供受限选项后，验证外部引用被忽略及内嵌资源仍可使用。 |
 | 无障碍下长消息定位 | 在实际依赖包含[列表二次预绘制回滚](https://github.com/zed-industries/gpui/issues/176)后，开启无障碍复测离屏命中与重复节点。保留正常的元素标识和读屏能力。 |

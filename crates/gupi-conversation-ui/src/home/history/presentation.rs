@@ -81,7 +81,7 @@ pub(super) fn role(row: &HistoryRow, cx: &App) -> (IconName, Hsla, String) {
             "conversation-history-progress",
         ),
         HistoryKind::Thinking => (
-            IconName::Brain,
+            IconName::Lightbulb,
             cx.theme().muted_foreground,
             "conversation-history-thinking",
         ),

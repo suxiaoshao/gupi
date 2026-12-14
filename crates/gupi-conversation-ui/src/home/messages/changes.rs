@@ -411,9 +411,9 @@ impl HomeView {
         if let Some(index) = view.row_positions.borrow().get(run).copied() {
             view.scroller.update(cx, |state, cx| {
                 if state.is_following_tail() {
-                    // A disclosure starts reading this response. Stop the next frame
-                    // snapping back to its tail before revealing the clicked row.
-                    state.scroll_to_item(index, cx);
+                    // Keep the reader's position while the card grows. Aligning the
+                    // whole response to the top can land back at the tail.
+                    state.scroll_to_offset(state.logical_scroll_top(), cx);
                 }
                 state.remeasure_items(index..index + 1, cx);
             });

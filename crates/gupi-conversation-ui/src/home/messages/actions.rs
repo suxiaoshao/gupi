@@ -1,10 +1,24 @@
 use super::*;
+use crate::components::code_block::CodeBlockCopyButton;
 use gpui_kit::component::Icon;
 use gpui_kit::component::StyledExt;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::FluentBuilder;
 use std::time::Duration;
+
+pub(super) fn record_copy_button(
+    id: impl Into<ElementId>,
+    text: String,
+    label: String,
+    cx: &App,
+) -> CodeBlockCopyButton {
+    CodeBlockCopyButton::new(id, text)
+        .labels(label, t(cx, "conversation-copied"))
+        .on_copy_failed(|window, cx| {
+            window.push_notification(Notification::error(t(cx, "conversation-copy-failed")), cx);
+        })
+}
 
 #[derive(IntoElement)]
 pub(super) struct MessageActions {

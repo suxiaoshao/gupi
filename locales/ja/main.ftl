@@ -178,7 +178,7 @@ conversation-thinking-running = 思考中…
 conversation-tool-group = ツール呼び出し（{ $count }）
 conversation-tool-group-read = ファイルを読み込み（{ $count }）
 conversation-tool-group-bash = コマンド（{ $count }）
-conversation-tool-group-search = 検索（{ $count }）
+conversation-tool-group-search = プロジェクト内の検索（{ $count }）
 conversation-tool-group-edit = ファイルの変更（{ $count }）
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read = { $state ->
@@ -206,10 +206,22 @@ conversation-tool-action-bash = { $state ->
    *[unfinished] コマンド実行未完了
 }
 conversation-tool-action-search = { $state ->
-    [running] 検索中
-    [complete] 検索済み
-    [failed] 検索に失敗
-   *[unfinished] 検索未完了
+    [running] テキストを検索中
+    [complete] テキストを検索済み
+    [failed] テキスト検索に失敗
+   *[unfinished] テキスト検索が未完了
+}
+conversation-tool-action-find = { $state ->
+    [running] ファイルを検索中
+    [complete] ファイルを検索済み
+    [failed] ファイル検索に失敗
+   *[unfinished] ファイル検索が未完了
+}
+conversation-tool-action-list = { $state ->
+    [running] ディレクトリの一覧を取得中
+    [complete] ディレクトリの一覧を取得済み
+    [failed] ディレクトリの一覧取得に失敗
+   *[unfinished] ディレクトリの一覧取得が未完了
 }
 conversation-tool-action-other = { $state ->
     [running] { $name} を呼び出し中
@@ -1487,3 +1499,19 @@ settings-key-app-heading = アプリ内ショートカット
 settings-key-app-help = Gupi 内で使用します。適用範囲は各コマンドの説明をご覧ください。
 settings-key-launcher-help = 一時ウィンドウを表示します。Gupi がバックグラウンドでも使用できます。
 settings-theme-preview = Gupi · テーマプレビュー
+
+# Conversation tool previews and records
+tool-detail-view-record = 完全な記録を表示…
+tool-detail-copy-command = コマンドをコピー
+tool-detail-copy-output = 出力をコピー
+tool-detail-copy-section = このセクションに記録された全文をコピー
+tool-preview-first-lines = 全 { $total } 行のうち先頭 { $shown } 行を表示しています。
+tool-preview-last-lines = 全 { $total } 行のうち末尾 { $shown } 行を表示しています。
+tool-preview-first-fragment = 先頭の一部のみを表示しています。
+tool-preview-last-fragment = 末尾の一部のみを表示しています。
+tool-preview-images = 記録された画像：{ $count } 件
+tool-preview-patch = 記録されたパッチ
+tool-preview-nested = 記録された子呼び出し：{ $count } 件
+tool-preview-nested-failed = 失敗した子呼び出し：{ $count } 件
+shell-no-output = 出力なし
+tool-preview-failed-steps = 失敗したステップ：{ $count } 件

@@ -178,7 +178,7 @@ conversation-thinking-running = 추론 중…
 conversation-tool-group = 도구 호출({ $count}개)
 conversation-tool-group-read = 파일 읽기({ $count}개)
 conversation-tool-group-bash = 명령({ $count}개)
-conversation-tool-group-search = 검색({ $count}개)
+conversation-tool-group-search = 프로젝트 검색({ $count}개)
 conversation-tool-group-edit = 파일 변경({ $count}개)
 conversation-tool-line = { $action} { $summary}
 conversation-tool-action-read = { $state ->
@@ -206,10 +206,22 @@ conversation-tool-action-bash = { $state ->
    *[unfinished] 명령 미완료
 }
 conversation-tool-action-search = { $state ->
-    [running] 검색 중
-    [complete] 검색함
-    [failed] 검색 실패
-   *[unfinished] 검색 미완료
+    [running] 텍스트 검색 중
+    [complete] 텍스트 검색 완료
+    [failed] 텍스트 검색 실패
+   *[unfinished] 텍스트 검색 미완료
+}
+conversation-tool-action-find = { $state ->
+    [running] 파일 검색 중
+    [complete] 파일 검색 완료
+    [failed] 파일 검색 실패
+   *[unfinished] 파일 검색 미완료
+}
+conversation-tool-action-list = { $state ->
+    [running] 디렉터리 목록 조회 중
+    [complete] 디렉터리 목록 조회 완료
+    [failed] 디렉터리 목록 조회 실패
+   *[unfinished] 디렉터리 목록 조회 미완료
 }
 conversation-tool-action-other = { $state ->
     [running] { $name} 호출 중
@@ -1487,3 +1499,19 @@ settings-key-app-heading = 앱 내 단축키
 settings-key-app-help = Gupi 안에서 사용합니다. 적용 범위는 각 명령 설명을 확인하세요.
 settings-key-launcher-help = Gupi가 백그라운드에 있어도 임시 창을 표시합니다.
 settings-theme-preview = Gupi · 테마 미리 보기
+
+# Conversation tool previews and records
+tool-detail-view-record = 전체 기록 보기…
+tool-detail-copy-command = 명령 복사
+tool-detail-copy-output = 출력 복사
+tool-detail-copy-section = 이 섹션에 기록된 전체 텍스트 복사
+tool-preview-first-lines = 전체 { $total }줄 중 처음 { $shown }줄을 표시합니다.
+tool-preview-last-lines = 전체 { $total }줄 중 마지막 { $shown }줄을 표시합니다.
+tool-preview-first-fragment = 앞부분만 표시합니다.
+tool-preview-last-fragment = 끝부분만 표시합니다.
+tool-preview-images = 기록된 이미지: { $count }개
+tool-preview-patch = 기록된 패치
+tool-preview-nested = 기록된 하위 호출: { $count }개
+tool-preview-nested-failed = 실패한 하위 호출: { $count }개
+shell-no-output = 출력 없음
+tool-preview-failed-steps = 실패한 단계: { $count }개

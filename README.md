@@ -235,7 +235,9 @@ At the message editor's visual-row boundaries, use **Up / Down** to recall this 
 
 ### Models, responses, and tools
 
-Responses render as Markdown with code blocks, lists, and tables. Expand a process section to inspect thinking and tool calls, or open tool details to read and copy their content. In the main window, file, directory and skill-location references inside the session's project open in **Files**; external references and references in temporary conversations use the system's default application.
+Responses render as Markdown with code blocks, lists, and tables. Expand a process section to inspect thinking and tool calls. Click a tool row with a chevron to see its result inline. You can keep several rows open to compare results. For long output, patches, or images, choose **View full record**. The copy button in a preview copies all recorded text for that section. To copy just a snippet, select the text first.
+
+In the main window, file, directory and skill-location references inside the session's project open in **Files**. External references and references in temporary conversations use the system's default application.
 
 Interface errors show a localized summary and keep their recovery actions visible. Expand **Technical details** to read the original system, process or RPC error. Pi responses and tool, shell and extension content remain verbatim.
 
@@ -417,7 +419,7 @@ Use **Help** to open the documentation or log location and copy basic diagnostic
 
 The root `gupi` package is the application. Internal crates live in `crates/`; dependency versions are defined by `Cargo.toml` and `Cargo.lock`.
 
-Report problems or suggestions through [GitHub Issues](https://github.com/suxiaoshao/gupi/issues/new/choose). See the [developer reference](docs/dev/pi-rpc-gaps.md) for the full Pi integration boundary.
+Report problems or suggestions through [GitHub Issues](https://github.com/suxiaoshao/gupi/issues/new/choose). See the [developer reference](docs/dev/pi/protocol.md) for the full Pi integration boundary.
 
 ## License
 

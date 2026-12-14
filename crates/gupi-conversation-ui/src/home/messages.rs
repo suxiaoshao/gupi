@@ -35,18 +35,19 @@ pub(super) mod resources;
 pub(super) mod row_sync;
 mod shell;
 mod tool_details;
+mod tool_preview;
 pub(super) mod tools;
 mod viewport;
+use crate::components::trace::{TraceIcon, TraceLine, TraceStatus, TraceTitle};
 pub(super) use actions::copy_button;
 use activity::Activity;
 use activity::ActivityBlock;
 use activity::RunContent;
+use activity::RunOutcome;
 use activity::RunSection;
 use activity::ToolStatus;
 use presentation::Disclosure;
-
-// MessageScroller carries this spacing on the first/last rows, inside its viewport.
-const MESSAGE_INSET_REM: f32 = 0.5;
+use presentation::TraceHeading;
 
 type RowPositions = Rc<std::cell::RefCell<HashMap<String, usize>>>;
 
@@ -229,18 +230,23 @@ impl ChatRow {
                     return;
                 }
                 let content = RunContent::project_indexed(messages, false, tools);
+                let owns_tool_entry = |item: &Activity| matches!(item, Activity::Tool(tool) if tool.entries.iter().any(|id| id == entry));
+                let locates_tool = content.activities.iter().any(owns_tool_entry);
                 for section in &content.sections {
                     if let RunSection::Process(range) = section {
+                        if locates_tool
+                            && !content.activities[range.clone()]
+                                .iter()
+                                .any(owns_tool_entry)
+                        {
+                            continue;
+                        }
                         open.insert(content.process_id(&self.id, range), true);
                         for block in content.blocks_in(range.clone()) {
-                            if let ActivityBlock::Group { id, items } = block {
-                                for item in items {
-                                    if let Activity::Tool(tool) = item
-                                        && tool.entries.iter().any(|id| id == entry)
-                                    {
-                                        open.insert(id.clone(), true);
-                                    }
-                                }
+                            if let ActivityBlock::Group { id, items } = block
+                                && items.iter().any(owns_tool_entry)
+                            {
+                                open.insert(id, true);
                             }
                         }
                     }
@@ -265,21 +271,51 @@ enum RowKind {
     BranchSummary(DisplayMessage),
     Shell(DisplayMessage),
 }
+pub(super) struct RevealedEntry {
+    pub row: usize,
+    pub tool: Option<String>,
+}
+
 pub(super) fn reveal_entry<'a>(
-    rows: impl IntoIterator<Item = &'a ChatRow>,
+    mut rows: impl Iterator<Item = &'a ChatRow> + Clone,
     tools: &tools::ToolIndex,
     entry: &str,
     open: &mut HashMap<String, bool>,
-) -> Option<usize> {
+) -> Option<RevealedEntry> {
     let owner = tools.entry_owner(entry);
-    let (index, row) = rows.into_iter().enumerate().find(|(_, row)| {
+    let (index, row) = rows.clone().enumerate().find(|(_, row)| {
         owner.map_or_else(
             || row.entries.iter().any(|id| id == entry),
             |id| row.id == id,
         )
     })?;
     row.reveal(entry, tools, open);
-    Some(index)
+    let result = rows.any(|row| {
+        matches!(
+            &row.kind,
+            RowKind::Run { messages, .. } if messages.iter().any(|message| {
+                message.entry.as_deref() == Some(entry) && message.role() == "toolResult"
+            })
+        )
+    });
+    let mut target = None;
+    if result {
+        let mut candidates = tools.iter_shared().filter_map(|(owner, tool)| {
+            (owner == row.id && tool.entries.iter().any(|id| id == entry)).then_some(tool)
+        });
+        if let Some(tool) = candidates.next()
+            && candidates.next().is_none()
+            && tool_details::has_detail(tool, false)
+        {
+            let id = presentation::tool_preview_id(tool);
+            open.insert(id.clone(), true);
+            target = Some(id);
+        }
+    }
+    Some(RevealedEntry {
+        row: index,
+        tool: target,
+    })
 }
 
 pub(super) fn project(session: &Session, preview: Option<&str>) -> Vec<ChatRow> {
@@ -653,14 +689,16 @@ impl HomeView {
                         // Gupi owns spacing between row kinds; the scroller's default
                         // bottom padding would separate compaction from its run.
                         .with_row_style(StyleRefinement::default().px_5().pb_0())
-                        .with_list_style(StyleRefinement::default().py(rems(MESSAGE_INSET_REM)))
+                        // Keep the breathing room on the last row so it scrolls away with it.
+                        .with_list_style(StyleRefinement::default().pt_2().pb_4())
+                        .with_bottom_fade(cx.theme().background)
                         .with_jump_button_label(t(cx, "conversation-bottom"))
                         .size_full(),
                     )
                     .when(temporary, |body| body.child(navigator.clone()))
                     .on_children_prepainted(move |bounds, window, cx| {
                         if let Some(bounds) = bounds.get(1) {
-                            // In Kit 0.9 list padding belongs to the boundary rows;
+                            // List padding belongs to the boundary rows;
                             // autoscroll compares against the full list viewport.
                             viewport.set(Some(*bounds));
                             let rows = measurement.borrow().rows.clone();
@@ -708,15 +746,32 @@ impl HomeView {
         current: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(view) = self.views.get_mut(key) {
-            view.process_open.insert(id.to_owned(), !current);
-            if let Some(index) = view.row_positions.borrow().get(row).copied() {
-                view.scroller.update(cx, |s, cx| {
-                    s.remeasure_items(index..index + 1, cx);
-                });
-            }
-            cx.notify();
+        self.set_process_open(key, row, id, current, !current, cx);
+    }
+
+    fn set_process_open(
+        &mut self,
+        key: &str,
+        row: &str,
+        id: &str,
+        default: bool,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.views.get_mut(key) else {
+            return;
+        };
+        if view.process_open.get(id).copied().unwrap_or(default) == open {
+            return;
         }
+        let Some(index) = view.row_positions.borrow().get(row).copied() else {
+            return;
+        };
+        view.process_open.insert(id.to_owned(), open);
+        view.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(index..index + 1, cx);
+        });
+        cx.notify();
     }
     fn render_row(
         &self,
@@ -958,41 +1013,82 @@ impl HomeView {
                             } else {
                                 t(cx, "conversation-process")
                             };
-                            let blocks = content.blocks_in(range.clone());
-                            let last = blocks.len().saturating_sub(1);
-                            let process = MessageGroup::new()
-                                .w_full()
-                                .children(blocks.into_iter().enumerate().map(|(i, block)| {
-                                    self.render_block(
-                                        key,
-                                        &row.id,
-                                        block,
-                                        *active
-                                            && !content.final_started
-                                            && range.end == content.activities.len()
-                                            && i == last,
-                                        cx,
-                                    )
-                                }))
-                                .into_any_element();
-                            result = result.child(
-                                self.fold(
-                                    (key, &row.id),
-                                    &content.process_id(&row.id, range),
-                                    Disclosure::run(title)
-                                        .clock(
-                                            (*active && current && first)
-                                                .then(|| self.views[key].clock.clone()),
-                                        )
-                                        .locked(
-                                            (*active && !content.final_started)
-                                                || content.interrupted,
-                                        ),
-                                    *active || content.interrupted || content.answer.is_none(),
-                                    process,
+                            let outcome = activity::run_outcome(messages);
+                            let locked = (*active && !content.final_started)
+                                || content.interrupted
+                                || outcome != RunOutcome::Complete;
+                            let failed_steps = content.activities[range.clone()].iter().filter(|item| {
+                                matches!(item, Activity::Tool(tool) if presentation::tool_failed(tool))
+                            }).count();
+                            let clock = *active && current && first;
+                            let line = TraceLine::new()
+                                .status(
+                                    (!*active && outcome == RunOutcome::Failed)
+                                        .then_some(TraceStatus::Error),
+                                )
+                                .when(failed_steps > 0, |line| {
+                                    line.child(TraceIcon::new().child(
+                                        gpui_kit::component::Icon::new(IconName::CircleAlert),
+                                    ))
+                                })
+                                .map(|line| {
+                                    if clock {
+                                        line.child(self.views[key].clock.clone())
+                                    } else {
+                                        line.title(TraceTitle::new(title.clone()))
+                                    }
+                                });
+                            let mut heading = TraceHeading::run(title, line, locked);
+                            if failed_steps > 0 {
+                                heading = heading.note(tool_preview::count(
                                     cx,
-                                ),
+                                    "tool-preview-failed-steps",
+                                    failed_steps,
+                                ));
+                            }
+                            let blocks = content.blocks_in(range.clone());
+                            let open = &self.views[key].process_open;
+                            let keep_visible = !open.is_empty()
+                                && blocks
+                                    .iter()
+                                    .any(|block| presentation::block_open(open, block));
+                            let process = self.trace_fold(
+                                (key, &row.id),
+                                &content.process_id(&row.id, range),
+                                heading,
+                                *active
+                                    || content.interrupted
+                                    || content.answer.is_none()
+                                    || keep_visible,
+                                || {
+                                    let last = blocks.len().saturating_sub(1);
+                                    MessageGroup::new()
+                                        .w_full()
+                                        .children(blocks.into_iter().enumerate().map(
+                                            |(i, block)| {
+                                                self.render_block(
+                                                    key,
+                                                    &row.id,
+                                                    block,
+                                                    *active
+                                                        && !content.final_started
+                                                        && range.end == content.activities.len()
+                                                        && i == last,
+                                                    cx,
+                                                )
+                                            },
+                                        ))
+                                        .into_any_element()
+                                },
+                                cx,
                             );
+                            #[cfg(feature = "performance")]
+                            let process = crate::performance::measure(
+                                "run_trace",
+                                *active && !content.final_started,
+                                process,
+                            );
+                            result = result.child(process);
                         }
                         RunSection::Process(_) => {}
                         RunSection::Answer => {
@@ -1404,6 +1500,7 @@ mod tests {
         );
         assert_eq!(open.get("run-after-u-process-tool-b"), Some(&true));
         assert_eq!(open.get("group-tool-b"), Some(&true));
+        assert!(!open.contains_key("run-after-u"));
         assert!(!open.contains_key("group-tool-a"));
     }
     #[test]
@@ -1414,6 +1511,8 @@ mod tests {
             let mut result = message("result", "toolResult");
             result.value_mut()["toolCallId"] = "one".into();
             result.value_mut()["toolName"] = "read".into();
+            result.value_mut()["content"] =
+                serde_json::json!([{"type":"text","text":"recorded file contents"}]);
             let rows = project_rows(
                 vec![
                     message("u", "user"),
@@ -1434,16 +1533,24 @@ mod tests {
                 .unwrap();
             assert_ne!(owner, result_row);
             let mut open = HashMap::new();
+            let assistant = super::reveal_entry(rows.iter(), &tools, "call", &mut open).unwrap();
+            assert_eq!(assistant.row, owner);
+            assert!(assistant.tool.is_none());
+            assert!(!open.contains_key("tool-preview-tool-one"));
+            open.clear();
             assert_eq!(
-                super::reveal_entry(rows.iter(), &tools, "result", &mut open),
+                super::reveal_entry(rows.iter(), &tools, "result", &mut open)
+                    .map(|target| target.row),
                 Some(owner)
             );
             assert_eq!(open.get(&rows[owner].id), Some(&true));
             assert_eq!(open.get("group-tool-one"), Some(&true));
+            assert_eq!(open.get("tool-preview-tool-one"), Some(&true));
             assert!(!open.contains_key(&rows[result_row].id));
             // Non-tool history nodes still locate their chronological row.
             assert_eq!(
-                super::reveal_entry(rows.iter(), &tools, "boundary", &mut open),
+                super::reveal_entry(rows.iter(), &tools, "boundary", &mut open)
+                    .map(|target| target.row),
                 Some(2)
             );
         }

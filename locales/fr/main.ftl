@@ -178,7 +178,7 @@ conversation-thinking-running = Réflexion…
 conversation-tool-group = Appels d’outils ({ $count })
 conversation-tool-group-read = Fichiers lus ({ $count })
 conversation-tool-group-bash = Commandes ({ $count })
-conversation-tool-group-search = Recherches ({ $count })
+conversation-tool-group-search = Recherches dans le projet ({ $count })
 conversation-tool-group-edit = Modifications de fichiers ({ $count })
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read =
@@ -211,10 +211,24 @@ conversation-tool-action-bash =
     }
 conversation-tool-action-search =
     { $state ->
-        [running] Recherche en cours
-        [complete] Recherché
-        [failed] Échec de la recherche
-       *[unfinished] Recherche inachevée
+        [running] Recherche de texte en cours
+        [complete] Recherche de texte terminée
+        [failed] Échec de la recherche de texte
+       *[unfinished] Recherche de texte inachevée
+    }
+conversation-tool-action-find =
+    { $state ->
+        [running] Recherche de fichiers en cours
+        [complete] Recherche de fichiers terminée
+        [failed] Échec de la recherche de fichiers
+       *[unfinished] Recherche de fichiers inachevée
+    }
+conversation-tool-action-list =
+    { $state ->
+        [running] Lecture du dossier en cours
+        [complete] Contenu du dossier listé
+        [failed] Échec de la lecture du dossier
+       *[unfinished] Lecture du dossier inachevée
     }
 conversation-tool-action-other =
     { $state ->
@@ -1514,3 +1528,19 @@ settings-key-app-heading = Raccourcis dans Gupi
 settings-key-app-help = À utiliser dans Gupi ; chaque commande précise sa portée.
 settings-key-launcher-help = Afficher la fenêtre temporaire, même lorsque Gupi est en arrière-plan.
 settings-theme-preview = Gupi · Aperçu du thème
+
+# Conversation tool previews and records
+tool-detail-view-record = Afficher l’enregistrement complet…
+tool-detail-copy-command = Copier la commande
+tool-detail-copy-output = Copier la sortie
+tool-detail-copy-section = Copier tout le texte enregistré de la section
+tool-preview-first-lines = Début affiché ({ $shown } lignes sur { $total }).
+tool-preview-last-lines = Fin affichée ({ $shown } lignes sur { $total }).
+tool-preview-first-fragment = Seul un extrait du début est affiché.
+tool-preview-last-fragment = Seul un extrait de la fin est affiché.
+tool-preview-images = Images enregistrées : { $count }
+tool-preview-patch = Correctif enregistré
+tool-preview-nested = Appels imbriqués enregistrés : { $count }
+tool-preview-nested-failed = Appels imbriqués en échec : { $count }
+shell-no-output = Aucune sortie
+tool-preview-failed-steps = Étapes en échec : { $count }

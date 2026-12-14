@@ -1,4 +1,4 @@
 interface:
-  display_name: "GPUI Computer Use Debugging"
-  short_description: "Validate GPUI apps with Computer Use"
-  default_prompt: "Use $gpui-computer-use-debugging to validate a local GPUI desktop app with Computer Use."
+  display_name: "Gupi Gallery Debugging"
+  short_description: "Verify desktop behavior in Gupi Gallery"
+  default_prompt: "Use $gpui-computer-use-debugging to reproduce the reported behavior in an isolated Gupi Gallery session."

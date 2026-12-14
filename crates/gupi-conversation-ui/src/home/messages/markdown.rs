@@ -16,10 +16,13 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::text::{CaretAffinity, TextViewState, TextViewStyle};
 use gpui_kit::component::text::{RangeHighlight, RenderedText};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{StyleRefinement, Styled};
+use gpui_kit::{
+    Bounds, Pixels, ScrollHandle, StyleRefinement, Styled, canvas, div, px, relative,
+    transparent_black,
+};
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -82,12 +85,101 @@ impl Registry {
     }
 }
 pub(in crate::home) struct Parsed;
+#[derive(Clone)]
 struct Reveal {
     epoch: Rc<Cell<u64>>,
     generation: u64,
     snapshot: RenderedText,
     range: Range<usize>,
     requested: Instant,
+    horizontal_done: Rc<Cell<bool>>,
+}
+impl Reveal {
+    fn current(&self, view: &TextViewState) -> bool {
+        self.epoch.get() == self.generation
+            && self.requested.elapsed().as_secs_f32() < 1.
+            && self.snapshot == view.rendered_text()
+    }
+
+    fn code_bounds(&self, view: &TextViewState) -> Option<Bounds<Pixels>> {
+        // This view holds one unindented fenced block with literal Shell output.
+        let (fence, payload) = self.snapshot.source().split_once('\n')?;
+        let rendered = self.snapshot.as_str();
+        if !payload.starts_with(rendered) {
+            return None;
+        }
+        let start = fence.len() + 1 + self.range.start;
+        let end = fence.len() + 1 + self.range.end;
+        let mut bounds = view.bounds_for_source_offset(start, CaretAffinity::Downstream)?;
+        if let Some(end) = view.bounds_for_source_offset(end, CaretAffinity::Upstream)
+            && end.top() == bounds.top()
+        {
+            bounds.size.width = (end.left() - bounds.left()).max(px(1.));
+        }
+        Some(bounds)
+    }
+}
+
+pub(super) fn embedded_code_style(wrap: bool) -> TextViewStyle {
+    let style = StyleRefinement::default()
+        .border_0()
+        .bg(transparent_black())
+        .p_0()
+        .line_height(relative(1.625));
+    TextViewStyle::default().code_block(if wrap {
+        style
+    } else {
+        style.w_auto().whitespace_nowrap()
+    })
+}
+
+fn reveal_in_output(
+    scroll: &ScrollHandle,
+    target: Bounds<Pixels>,
+    vertical: bool,
+    window: &mut Window,
+) {
+    let viewport = scroll.bounds();
+    let max = scroll.max_offset();
+    let mut offset = scroll.offset();
+    if vertical {
+        offset.y = (offset.y
+            + reveal_delta(
+                target.top(),
+                target.bottom(),
+                viewport.top(),
+                viewport.bottom(),
+            ))
+        .clamp(-max.y, px(0.));
+    }
+    offset.x = (offset.x
+        + reveal_delta(
+            target.left(),
+            target.right(),
+            viewport.left(),
+            viewport.right(),
+        ))
+    .clamp(-max.x, px(0.));
+    if offset != scroll.offset() {
+        scroll.set_offset(offset);
+        window.refresh();
+    }
+}
+
+fn reveal_delta(start: Pixels, end: Pixels, near: Pixels, far: Pixels) -> Pixels {
+    if start < near || end - start > far - near {
+        near - start
+    } else if end > far {
+        far - end
+    } else {
+        px(0.)
+    }
+}
+
+#[derive(Clone)]
+struct RecordCode {
+    wrap: bool,
+    scroll: Option<ScrollHandle>,
 }
 
 /// No extra layout surface: this renders the managed TextView directly.
@@ -101,6 +193,7 @@ pub(super) struct Markdown {
     registry: Registry,
     resource: Option<super::super::resource::Context>,
     quote: Option<(WeakEntity<HomeView>, String, String)>,
+    record_code: Option<RecordCode>,
 }
 
 impl Markdown {
@@ -119,6 +212,7 @@ impl Markdown {
             registry,
             quote: None,
             resource: None,
+            record_code: None,
         }
     }
 
@@ -139,6 +233,10 @@ impl Markdown {
         self.row = Some((id, positions));
         self
     }
+    pub(super) fn record_code(mut self, wrap: bool, scroll: Option<ScrollHandle>) -> Self {
+        self.record_code = Some(RecordCode { wrap, scroll });
+        self
+    }
     pub fn stream_fade(mut self) -> Self {
         self.stream_fade = true;
         self
@@ -157,6 +255,9 @@ pub(in crate::home) struct MarkdownState {
     _subscription: Subscription,
     row: Rc<RefCell<RowTarget>>,
     pending: Option<Reveal>,
+    output_reveal: Option<Reveal>,
+    preserve_selection: bool,
+    replacement: Option<String>,
 }
 
 impl EventEmitter<Parsed> for MarkdownState {}
@@ -172,6 +273,10 @@ impl MarkdownState {
         let target = row.clone();
         let mut snapshot = view.read(cx).rendered_text();
         let subscription = cx.observe(&view, move |this: &mut Self, view, cx| {
+            if this.replacement.is_some() && !has_selection(view.read(cx)) {
+                let replacement = this.replacement.take().unwrap();
+                this.sync(replacement, cx);
+            }
             let current = view.read(cx).rendered_text();
             if current == snapshot {
                 return; // Highlight/reveal notifications do not change row geometry.
@@ -197,6 +302,9 @@ impl MarkdownState {
             _subscription: subscription,
             row,
             pending: None,
+            output_reveal: None,
+            preserve_selection: false,
+            replacement: None,
         }
     }
 
@@ -206,8 +314,18 @@ impl MarkdownState {
             tracing::debug_span!(target: "gupi::performance", "markdown.sync", bytes = text.len())
                 .entered();
         if text == self.text {
+            self.replacement = None;
             return;
         }
+        if self.preserve_selection
+            && !text.starts_with(&self.text)
+            && has_selection(self.view.read(cx))
+        {
+            self.replacement = Some(text);
+            return;
+        }
+        self.replacement = None;
+        self.output_reveal = None;
         self.revision = self.revision.wrapping_add(1);
         self.quote_highlight = None;
         self.paint_highlights(cx);
@@ -309,22 +427,35 @@ impl MarkdownState {
             range,
             snapshot: self.view.read(cx).rendered_text(),
             requested: Instant::now(),
+            horizontal_done: Rc::default(),
         });
     }
-    fn render_view(&mut self, row: RowTarget, cx: &mut App) -> Entity<TextViewState> {
+    fn render_view(&mut self, row: RowTarget, has_output_scroll: bool, cx: &mut App) {
         *self.row.borrow_mut() = row;
         if let Some(reveal) = self.pending.take()
-            && reveal.epoch.get() == reveal.generation
-            && reveal.requested.elapsed().as_secs_f32() < 1.
-            && reveal.snapshot == self.view.read(cx).rendered_text()
+            && reveal.current(self.view.read(cx))
         {
             self.view.update(cx, |view, cx| {
-                let _ = view.reveal_range(reveal.range, cx);
+                let _ = view.reveal_range(reveal.range.clone(), cx);
             });
+            self.output_reveal = has_output_scroll.then_some(reveal);
+        }
+        if self
+            .output_reveal
+            .as_ref()
+            .is_some_and(|reveal| !reveal.current(self.view.read(cx)))
+        {
+            self.output_reveal = None;
         }
         self.paint_highlights(cx);
-        self.view.clone()
     }
+}
+
+pub(super) fn has_selection(view: &TextViewState) -> bool {
+    view.is_selecting()
+        || view
+            .selected_source_range()
+            .is_some_and(|range| !range.is_empty())
 }
 
 impl RenderOnce for Markdown {
@@ -338,10 +469,22 @@ impl RenderOnce for Markdown {
                 .get(&self.id, self.text.clone(), self.scroller.clone(), cx)
         });
         let state = retained.read(cx).clone();
-        let view = state.update(cx, |state, cx| {
+        let output_scroll = self
+            .record_code
+            .as_ref()
+            .and_then(|code| code.scroll.clone());
+        let horizontal = self.record_code.as_ref().is_some_and(|code| !code.wrap);
+        let (view, output_reveal) = state.update(cx, |state, cx| {
             state.quote_role = self.quote.as_ref().map(|(_, _, role)| role.clone());
+            state.preserve_selection = self.record_code.is_some();
+            if horizontal {
+                state
+                    .view
+                    .update(cx, |view, cx| view.set_hit_testable(true, cx));
+            }
             state.sync(self.text, cx);
-            state.render_view(self.row, cx)
+            state.render_view(self.row, output_scroll.is_some(), cx);
+            (state.view.clone(), state.output_reveal.clone())
         });
         // MessageContent aligns children instead of stretching them. Give the
         // Markdown root the available width before its list items are measured.
@@ -364,7 +507,22 @@ impl RenderOnce for Markdown {
             .w_full()
             .min_w_0()
             .selectable(true)
-            .stream_fade(self.stream_fade);
+            .stream_fade(self.stream_fade)
+            .when_some(self.record_code, |content, code| {
+                content.style(embedded_code_style(code.wrap))
+            })
+            .when(horizontal, |content| content.w_auto().whitespace_nowrap())
+            .when_some(
+                output_scroll.clone().zip(output_reveal.clone()),
+                |content, (scroll, reveal)| {
+                    let view = view.clone();
+                    content.on_reveal(move |bounds, window, cx| {
+                        if reveal.current(view.read(cx)) {
+                            reveal_in_output(&scroll, bounds, true, window);
+                        }
+                    })
+                },
+            );
         #[cfg(feature = "performance")]
         let content = crate::performance::measure("markdown", false, content);
         if let Some((owner, key, role)) = self.quote {
@@ -410,6 +568,32 @@ impl RenderOnce for Markdown {
                     )
                 })
                 .into_any_element()
+        } else if horizontal {
+            div()
+                .min_w_full()
+                .flex_none()
+                .relative()
+                .child(content)
+                .children(output_scroll.zip(output_reveal).map(|(scroll, reveal)| {
+                    // Kit only reports vertically hidden targets through on_reveal.
+                    // Read the painted carets to reveal a match clipped only on x.
+                    canvas(
+                        |_, _, _| (),
+                        move |_, (), window, cx| {
+                            let view = view.read(cx);
+                            if !reveal.horizontal_done.get()
+                                && reveal.current(view)
+                                && let Some(bounds) = reveal.code_bounds(view)
+                            {
+                                reveal.horizontal_done.set(true);
+                                reveal_in_output(&scroll, bounds, false, window);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_full()
+                }))
+                .into_any_element()
         } else {
             content.into_any_element()
         }
@@ -433,6 +617,71 @@ mod tests {
     use gpui_kit::px;
     use gpui_kit::size;
     use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn shell_snapshot_replacement_waits_for_the_selected_text(cx: &mut TestAppContext) {
+        struct ShellText {
+            source: String,
+            registry: Registry,
+            scroller: Entity<MessageScrollerState>,
+        }
+        impl Render for ShellText {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Markdown::new(
+                    "shell-tail".into(),
+                    self.source.clone(),
+                    self.scroller.downgrade(),
+                    self.registry.clone(),
+                )
+                .record_code(true, None)
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let registry = Registry::default();
+        let scroller = cx.new(|cx| MessageScrollerState::new(1, cx));
+        let original = format!(
+            "{}\noriginal line\n",
+            super::super::presentation::code_fence("")
+        );
+        let markdown =
+            cx.update(|cx| registry.get("shell-tail", original.clone(), scroller.downgrade(), cx));
+        let shell = cx.new(|_| ShellText {
+            source: original,
+            registry,
+            scroller,
+        });
+        let (_, visual) = cx.add_window_view(|window, cx| Root::new(shell.clone(), window, cx));
+        visual.run_until_parked();
+        let view = visual.update(|window, cx| {
+            window.render_frame(cx);
+            let view = markdown.read(cx).view.clone();
+            view.update(cx, |view, cx| view.select_all(cx));
+            view
+        });
+        let fence = super::super::presentation::code_fence("");
+        for output in ["discarded intermediate", "newest recorded line"] {
+            shell.update(visual, |shell, cx| {
+                shell.source = format!("{fence}\n{output}\n");
+                cx.notify();
+            });
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.render_frame(cx);
+                assert_eq!(view.read(cx).selected_text(), "original line\n");
+            });
+        }
+        view.update(visual, |view, cx| view.clear_selection(cx));
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .starts_with("newest recorded line")
+            )
+        });
+    }
 
     struct WidthFixture {
         registry: Registry,

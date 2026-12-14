@@ -178,7 +178,7 @@ conversation-thinking-running = Denkt …
 conversation-tool-group = Werkzeugaufrufe ({ $count })
 conversation-tool-group-read = Dateien gelesen ({ $count })
 conversation-tool-group-bash = Befehle ({ $count })
-conversation-tool-group-search = Suchvorgänge ({ $count })
+conversation-tool-group-search = Projektsuchen ({ $count })
 conversation-tool-group-edit = Dateiänderungen ({ $count })
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read =
@@ -211,10 +211,24 @@ conversation-tool-action-bash =
     }
 conversation-tool-action-search =
     { $state ->
-        [running] Sucht
-        [complete] Gesucht
-        [failed] Suche fehlgeschlagen
-       *[unfinished] Suche nicht abgeschlossen
+        [running] Textsuche läuft
+        [complete] Textsuche abgeschlossen
+        [failed] Textsuche fehlgeschlagen
+       *[unfinished] Textsuche nicht abgeschlossen
+    }
+conversation-tool-action-find =
+    { $state ->
+        [running] Dateisuche läuft
+        [complete] Dateisuche abgeschlossen
+        [failed] Dateisuche fehlgeschlagen
+       *[unfinished] Dateisuche nicht abgeschlossen
+    }
+conversation-tool-action-list =
+    { $state ->
+        [running] Listet Verzeichnis auf
+        [complete] Verzeichnis aufgelistet
+        [failed] Auflisten des Verzeichnisses fehlgeschlagen
+       *[unfinished] Verzeichnis nicht vollständig aufgelistet
     }
 conversation-tool-action-other =
     { $state ->
@@ -1514,3 +1528,19 @@ settings-key-app-heading = Tastenkürzel in Gupi
 settings-key-app-help = In Gupi verwenden; der Geltungsbereich steht bei jedem Befehl.
 settings-key-launcher-help = Temporäres Fenster anzeigen, auch wenn Gupi im Hintergrund läuft.
 settings-theme-preview = Gupi · Designvorschau
+
+# Conversation tool previews and records
+tool-detail-view-record = Vollständige Aufzeichnung anzeigen…
+tool-detail-copy-command = Befehl kopieren
+tool-detail-copy-output = Ausgabe kopieren
+tool-detail-copy-section = Gesamten aufgezeichneten Abschnitt kopieren
+tool-preview-first-lines = Zeigt den Anfang ({ $shown } von { $total } Zeilen).
+tool-preview-last-lines = Zeigt das Ende ({ $shown } von { $total } Zeilen).
+tool-preview-first-fragment = Nur ein Ausschnitt vom Anfang wird angezeigt.
+tool-preview-last-fragment = Nur ein Ausschnitt vom Ende wird angezeigt.
+tool-preview-images = Aufgezeichnete Bilder: { $count }
+tool-preview-patch = Aufgezeichneter Patch
+tool-preview-nested = Aufgezeichnete untergeordnete Aufrufe: { $count }
+tool-preview-nested-failed = Fehlgeschlagene untergeordnete Aufrufe: { $count }
+shell-no-output = Keine Ausgabe
+tool-preview-failed-steps = Fehlgeschlagene Schritte: { $count }

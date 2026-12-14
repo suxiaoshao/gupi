@@ -9,6 +9,7 @@ pub enum ToolKind {
     Edit,
     Shell,
     Search,
+    Find,
     List,
     Other,
 }
@@ -20,7 +21,8 @@ impl ToolKind {
             "write" => Self::Write,
             "edit" => Self::Edit,
             "bash" | "powershell" => Self::Shell,
-            "grep" | "find" => Self::Search,
+            "grep" => Self::Search,
+            "find" => Self::Find,
             "ls" => Self::List,
             _ => Self::Other,
         }
@@ -32,7 +34,9 @@ impl ToolKind {
             Self::Write => "conversation-tool-action-write",
             Self::Edit => "conversation-tool-action-edit",
             Self::Shell => "conversation-tool-action-bash",
-            Self::Search | Self::List => "conversation-tool-action-search",
+            Self::Search => "conversation-tool-action-search",
+            Self::Find => "conversation-tool-action-find",
+            Self::List => "conversation-tool-action-list",
             Self::Other => "conversation-tool-action-other",
         }
     }

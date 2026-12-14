@@ -20,7 +20,7 @@ Gupi.icon 使用 Assets/logo.svg 矢量图层：默认浅灰背景、黑色标�
 rsvg-convert -w 36 -h 36 assets/brand/tray-template.svg -o assets/brand/tray-template.png
 ```
 
-`assets/brand/logo-color.svg` 为 2026-09-24 获取的 https://pi.dev/logo-auto.svg 原始内容，颜色为 `#F09082`、`#4D9ABF`、`#F1BE58`。用于正式 Pi 彩色主题与派生变体；默认仍保留经典。主题范围、打包与动态切换边界见[开发计划](../../docs/dev/issue-223/README.md)。
+`assets/brand/logo-color.svg` 为 2026-09-24 获取的 https://pi.dev/logo-auto.svg 原始内容，颜色为 `#F09082`、`#4D9ABF`、`#F1BE58`。用于正式 Pi 彩色主题与派生变体；默认仍保留经典。主题范围、打包与动态切换边界见[应用图标](../../docs/dev/platform/icons.md)。
 
 ## 主题资源
 

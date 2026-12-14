@@ -178,7 +178,7 @@ conversation-thinking-running = Thinking…
 conversation-tool-group = Tool calls ({ $count })
 conversation-tool-group-read = Read files ({ $count })
 conversation-tool-group-bash = Commands ({ $count })
-conversation-tool-group-search = Searches ({ $count })
+conversation-tool-group-search = Project searches ({ $count })
 conversation-tool-group-edit = File changes ({ $count })
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read =
@@ -211,10 +211,24 @@ conversation-tool-action-bash =
     }
 conversation-tool-action-search =
     { $state ->
-        [running] Searching
-        [complete] Searched
-        [failed] Search failed
-        *[unfinished] Unfinished search
+        [running] Searching text
+        [complete] Searched text
+        [failed] Text search failed
+        *[unfinished] Unfinished text search
+    }
+conversation-tool-action-find =
+    { $state ->
+        [running] Searching for files
+        [complete] Searched for files
+        [failed] File search failed
+        *[unfinished] Unfinished file search
+    }
+conversation-tool-action-list =
+    { $state ->
+        [running] Listing directory
+        [complete] Listed directory
+        [failed] Failed to list directory
+        *[unfinished] Unfinished directory listing
     }
 conversation-tool-action-other =
     { $state ->
@@ -1514,3 +1528,19 @@ settings-key-app-heading = In-app shortcuts
 settings-key-app-help = Use inside Gupi; each command describes where it applies.
 settings-key-launcher-help = Show the temporary window, even while Gupi is in the background.
 settings-theme-preview = Gupi · Theme preview
+
+# Conversation tool previews and records
+tool-detail-view-record = View full record…
+tool-detail-copy-command = Copy command
+tool-detail-copy-output = Copy output
+tool-detail-copy-section = Copy full recorded section
+tool-preview-first-lines = Showing the first { $shown } of { $total } lines.
+tool-preview-last-lines = Showing the last { $shown } of { $total } lines.
+tool-preview-first-fragment = Showing only the beginning.
+tool-preview-last-fragment = Showing only the end.
+tool-preview-images = Recorded images: { $count }
+tool-preview-patch = Recorded patch
+tool-preview-nested = Recorded nested calls: { $count }
+tool-preview-nested-failed = Failed nested calls: { $count }
+shell-no-output = No output
+tool-preview-failed-steps = Failed steps: { $count }

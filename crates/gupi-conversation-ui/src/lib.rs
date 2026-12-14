@@ -2,6 +2,7 @@
 mod camera;
 pub mod chrome;
 pub mod command_palette;
+pub mod components;
 pub mod composer;
 pub mod diagnostic;
 pub mod home;

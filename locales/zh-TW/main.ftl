@@ -178,7 +178,7 @@ conversation-thinking-running = 正在思考
 conversation-tool-group = 工具調用（{ $count }）
 conversation-tool-group-read = 讀取檔案（{ $count }）
 conversation-tool-group-bash = 執行指令（{ $count }）
-conversation-tool-group-search = 尋找內容（{ $count }）
+conversation-tool-group-search = 搜尋專案（{ $count }）
 conversation-tool-group-edit = 修改檔案（{ $count }）
 conversation-tool-line = { $action } { $summary }
 conversation-tool-action-read =
@@ -211,10 +211,24 @@ conversation-tool-action-bash =
     }
 conversation-tool-action-search =
     { $state ->
-        [running] 正在尋找
-        [complete] 已尋找
-        [failed] 尋找失敗
-        *[unfinished] 未完成尋找
+        [running] 正在搜尋內容
+        [complete] 已搜尋內容
+        [failed] 搜尋內容失敗
+        *[unfinished] 內容搜尋未完成
+    }
+conversation-tool-action-find =
+    { $state ->
+        [running] 正在尋找檔案
+        [complete] 已尋找檔案
+        [failed] 尋找檔案失敗
+        *[unfinished] 檔案搜尋未完成
+    }
+conversation-tool-action-list =
+    { $state ->
+        [running] 正在列出目錄
+        [complete] 已列出目錄
+        [failed] 列出目錄失敗
+        *[unfinished] 未列完目錄
     }
 conversation-tool-action-other =
     { $state ->
@@ -1494,3 +1508,19 @@ settings-key-app-heading = 應用程式內快捷鍵
 settings-key-app-help = 在 Gupi 內使用，具體生效位置請見命令說明。
 settings-key-launcher-help = 顯示臨時視窗；Gupi 在背景時也可使用。
 settings-theme-preview = Gupi · 主題預覽
+
+# Conversation tool previews and records
+tool-detail-view-record = 查看完整記錄…
+tool-detail-copy-command = 複製指令
+tool-detail-copy-output = 複製輸出
+tool-detail-copy-section = 複製本節已記錄全文
+tool-preview-first-lines = 開頭 { $shown } 行，共 { $total } 行。
+tool-preview-last-lines = 末尾 { $shown } 行，共 { $total } 行。
+tool-preview-first-fragment = 僅顯示開頭片段。
+tool-preview-last-fragment = 僅顯示末尾片段。
+tool-preview-images = 已記錄圖片：{ $count } 張
+tool-preview-patch = 已記錄修補內容
+tool-preview-nested = 已記錄子呼叫：{ $count } 項
+tool-preview-nested-failed = 失敗的子呼叫：{ $count } 項
+shell-no-output = 無輸出
+tool-preview-failed-steps = 失敗步驟：{ $count } 項

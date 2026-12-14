@@ -9,3 +9,9 @@ Pi 负责执行、模型上下文与会话文件。Gupi 将同一会话的已保
 - [扩展交互与隔离验证](extension-ui.md)
 
 开发边界见 [能力架构](../engineering/architecture.md)、[Pi 协议](../pi/protocol.md)和 [Pi 生命周期](../pi/lifecycle.md)。
+
+## 独立组件
+
+[CodeBlock](../../../crates/gupi-conversation-ui/src/components/code_block.rs) 和 [Trace](../../../crates/gupi-conversation-ui/src/components/trace.rs) 可以只用 GPUI Kit 组合。运行 `cargo run --locked -p gupi-conversation-ui --example conversation_blocks` 查看[独立示例](../../../crates/gupi-conversation-ui/examples/conversation_blocks.rs)。示例使用固定数据，不加载会话或启动 Pi。
+
+CodeBlock 的正文、行号和行标记共用布局。复制按钮接收独立的原文，标题、页脚和操作由调用方组合。TraceLine 只呈现内容和状态。TraceCollapsible 默认收起，可用稳定 ID 保存本地开合值，或用 `open` 接收调用方提供的值与变更回调。运行或失败状态不会改变开合值。

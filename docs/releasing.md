@@ -151,7 +151,7 @@ References: [GitHub runner labels](https://docs.github.com/en/actions/reference/
 
 Use the version's documentation and code cleanup issue before preparing the version bump. Compare the changes since the previous release with the local plans in `build/Work/v<version>/`. Update the affected [development topics](dev/README.md) from the shipped behavior, record the actual [verification limits](dev/engineering/verification.md), and keep deferred work in the [roadmap](roadmap.md). Include any necessary product README changes in both languages. Check for stale references, especially links to ignored prototypes. Keep publishing, merging and cleanup within the scope the user authorized.
 
-Retain the local material through release. After publishing, report the paths, sizes, reasons and exclusions for any proposed cleanup. Remove only what the user approved. See the [documentation workflow](../.agents/skills/implementation-plan-design/references/documentation-layout.md).
+Keep useful dated research and measurements in [history](history/README.md) with their source revisions. Retain [local review material](../AGENTS.md#文档与技能) through release. After publishing, report the paths, sizes, reasons and exclusions for any proposed cleanup. Remove only what the user approved.
 
 ## Create a versioned release
 

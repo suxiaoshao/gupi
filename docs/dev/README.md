@@ -17,6 +17,6 @@
 
 ## 文档怎样更新
 
-开发中按版本和任务在本地保留方案、交互原型与验证材料。重要行为和接口随实现更新到对应主题。发版前对照实际变更查漏，按[发行前整理](../releasing.md#review-the-release-scope)完成归并。具体存放和清理规则见[项目约定](../../AGENTS.md)和[计划技能](../../.agents/skills/implementation-plan-design/SKILL.md)。
+方案、交互原型与验证材料按[项目约定](../../AGENTS.md#文档与技能)保留在本地。重要行为和接口随实现更新到对应主题，发版前按[发行指南](../releasing.md#review-the-release-scope)查漏补缺。
 
 [路线图](../roadmap.md)记录后续选择与前提。[历史依据](../history/README.md)保留有复查价值的测量、协议研究和旧设计入口。

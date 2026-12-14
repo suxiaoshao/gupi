@@ -23,22 +23,20 @@ Rust 模块使用 `{module}.rs`，新增依赖写完整版本号，遵循根格�
 
 [英文 README](README.md) 与[中文 README](README.zh-CN.md)统一维护产品介绍、安装和使用方法；[开发索引](docs/dev/README.md)导航设计与能力边界，[发行指南](docs/releasing.md)维护产物和签名流程。
 
-- 每个版本的方案、调研、交互 HTML 和验证材料放在本地 `build/Work/v<版本>/<编号>-<简名>/`，无工单时用简名。复用同一任务目录，不提交评审材料，受版本控制的文档不链接本地文件。
+- 方案、调研、交互 HTML 和验证材料放在本地 `build/Work/v<目标版本>/<编号>-<简名>/`。未定版本用 `unassigned`，无工单时用简名。复用同一任务目录，不提交评审材料，受版本控制的文档不链接本地文件。
 - 重要行为、接口或数据契约改变时随实现同步更新所属专题。发版前通过当版「文档整理与代码清理」议题，对照实际代码和验证证据查漏补缺；未实施事项见[后续安排](docs/roadmap.md)，需要追溯的旧依据见[历史资料](docs/history/README.md)。
-- 合并后保留当版工作材料。发版后列出清理候选的路径、大小、依据和保留项，按用户确认范围清理。具体归档方法见[文档布局](.agents/skills/implementation-plan-design/references/documentation-layout.md)。
+- 合并后保留当版工作材料。按[发行指南](docs/releasing.md#review-the-release-scope)整理，发版后列出清理候选的路径、大小、依据和保留项，按用户确认范围清理。
 
-按实际任务使用 `.agents/skills/`：
+图标和文案见[图标与资源](docs/dev/platform/icons.md)、[本地化](docs/dev/platform/localization.md)。按实际任务使用 `.agents/skills/`：
 
 | 工作 | skill |
 | --- | --- |
 | 应用结构与职责选择 | `gpui-app-development` |
 | GPUI API、组件与状态所有权 | `gpui-kit` |
 | 屏幕、布局、交互和文案设计 | `gpui-kit-design-guides` |
-| 图标与资源 | `gpui-app-icon-usage` |
-| 本地化、语言和平台资源 | `gpui-i18n` |
 | Store、Operation、Form 实现或接入 | `gpui-store`、`gpui-operation`、`gpui-form` |
 | 原生界面调试与验证 | `gpui-computer-use-debugging` |
-| 复杂方案、评审材料归档和发版前文档整理 | `implementation-plan-design` |
+| 复杂方案与开发交接 | `implementation-plan-design` |
 
 skill 若实际导致暂停或额外确认，链接并引用具体条款，说明如何适用。用户当前授权优先于 skill 中的工作建议。
 

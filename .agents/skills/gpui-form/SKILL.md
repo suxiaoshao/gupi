@@ -1,16 +1,13 @@
 ---
 name: gpui-form
-description: Implement typed forms, control bindings, validation and submission using the gpui-form crates.
+description: Implement or review gpui-form editing sessions, native bindings, validation and saves.
 ---
 
 # GPUI Form
 
-Start with the [README](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form/README.md) or [guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form/docs/guide.md) and affected implementation. Macros use the [macro guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form-macros/docs/guide.md); component adapters use the [binding guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form-gpui-component/docs/guide.md).
+One [Form](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form/docs/guide.md) owns the editing session, including unresolved drafts after controls unmount. Submit its prepared snapshot and apply save results only while its version is current. Make draft loss explicit on reset or replacement.
 
-One `Entity<Form<M>>` owns an editing session. Native controls own interaction state; applications own catalogs, persistence, operations and product policy. A component cache is not the submission source. Catalog changes do not silently replace draft values.
+- [Bindings](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form-gpui-component/docs/guide.md) leave interaction state with native controls. For independent edits to a shared field, `EditResult::update` transforms the latest value. `Parsed` replaces the whole field.
+- Validate and target issues against the same request snapshot. Dynamic paths identify occurrences, so a reused index may point to a different item.
 
-Use explicit ValidationRule owners/dependencies and existing bindings and typed paths. The Form retains unresolved drafts across control unmount; native callbacks reserve shared edit tickets before defer. Lifecycle methods require an explicit DraftPolicy, and total set returns Result to protect draft-bearing dynamic subtrees. Prefer atomic rebase_preserving_edits for external refresh and typed ControlMapping for storage/display conversion. Domain field merges use #[form(merge = path)] and public FieldMerge constructors; unresolved drafts skip the whole field hook for that refresh. Apply async save results with the prepared version so a stale result cannot replace newer edits. For independent mapped edits on a shared field, return EditResult::update to transform latest storage once at admission; Parsed is whole-value replacement. Preserve source input as a draft on admission failure and never auto-retry. Use editor_status(path, EditorKey) for authoritative accepted source draft/issues after unmount or context loss, and discard_editor_draft for exact source cleanup including pending tickets; keep peer input intact. Mapped bindings and adapters forward these operations. Current exported APIs and public guides define implemented behavior.
-
-In validation rules, compose ordinary typed paths and use the request's snapshot for reads. Use `resolve_in(&request)` on case and optional resolvers. Use the snapshot's `ItemPath` values to target issues on the correct occurrences.
-
-Read [internal invariants](references/contracts.md) only for core, custom binding or lifecycle changes. Keep changed public English/Chinese docs aligned; record new development designs in Chinese.
+See the [macro guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-form-macros/docs/guide.md) for schema changes and [internal contracts](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/.agents/skills/gpui-form/references/contracts.md) for custom bindings or lifecycle changes.

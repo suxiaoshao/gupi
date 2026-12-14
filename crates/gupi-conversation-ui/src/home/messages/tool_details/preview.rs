@@ -18,6 +18,49 @@ fn title_contains(tool: &Tool, value: &str) -> bool {
     tool.summary() == Some(value) && !value.contains(['\r', '\n'])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TitleInput<'a> {
+    Path(&'a str),
+    Query(&'a str),
+}
+
+impl TitleInput<'_> {
+    fn matches(self, detail: &Detail) -> bool {
+        match (self, detail) {
+            (Self::Path(input), Detail::Path(value))
+            | (Self::Query(input), Detail::Query(value)) => input == value,
+            _ => false,
+        }
+    }
+
+    fn can_fit(self) -> bool {
+        let value = match self {
+            Self::Path(value) | Self::Query(value) => value,
+        };
+        value.trim() == value && !value.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
+    }
+}
+
+fn title_input(tool: &Tool) -> Option<TitleInput<'_>> {
+    let summary = tool.summary()?;
+    let args = tool.args.as_ref()?;
+    match tool.kind() {
+        ToolKind::Search | ToolKind::Find => {
+            (args["pattern"].as_str() == Some(summary)).then_some(TitleInput::Query(summary))
+        }
+        ToolKind::Shell | ToolKind::Other => None,
+        _ => (read_path(args) == Some(summary)).then_some(TitleInput::Path(summary)),
+    }
+}
+
+pub(in crate::home::messages) fn can_repeat_title_input(tool: &Tool) -> bool {
+    title_input(tool).is_some_and(TitleInput::can_fit)
+}
+
+fn adds_input(value: &str, covered: bool) -> bool {
+    !value.is_empty() && (!covered || Excerpt::input(value).omitted)
+}
+
 fn recorded_patch(tool: &Tool) -> bool {
     tool.kind() == ToolKind::Edit
         && ["patch", "diff"].into_iter().any(|field| {
@@ -44,15 +87,19 @@ pub(in crate::home::messages) fn failure_excerpt(tool: &Tool) -> Option<&str> {
         .map(|line| Excerpt::input(line.trim()).text)
 }
 
-pub(in crate::home::messages) fn has_detail(tool: &Tool) -> bool {
+pub(in crate::home::messages) fn has_detail(tool: &Tool, title_fits: bool) -> bool {
     let args = tool.args.as_ref().unwrap_or(&Value::Null);
     let kind = tool.kind();
     let details = &tool.result["details"];
+    let covered = title_input(tool).filter(|input| title_fits && input.can_fit());
     let has_input = match kind {
         ToolKind::Other => recorded_value(args),
         ToolKind::Shell => args["command"]
             .as_str()
             .is_some_and(|command| !command.trim().is_empty()),
+        ToolKind::Search | ToolKind::Find => args["pattern"].as_str().is_some_and(|pattern| {
+            adds_input(pattern, covered == Some(TitleInput::Query(pattern)))
+        }),
         ToolKind::Write => recorded_value(&args["content"]),
         ToolKind::Edit => {
             recorded_patch(tool)
@@ -63,7 +110,8 @@ pub(in crate::home::messages) fn has_detail(tool: &Tool) -> bool {
         _ => false,
     };
     has_input
-        || read_path(args).is_some_and(|path| !title_contains(tool, path))
+        || read_path(args)
+            .is_some_and(|path| adds_input(path, covered == Some(TitleInput::Path(path))))
         || argument_fields(kind)
             .iter()
             .any(|(field, _)| args.get(field).is_some_and(recorded_value))
@@ -161,26 +209,41 @@ pub(in crate::home::messages) struct Preview<'a> {
     pub image_count: usize,
     pub patch: bool,
     pub needs_record: bool,
+    pub recovers_title_input: bool,
 }
 
-pub(in crate::home::messages) fn preview<'a>(tool: &Tool, document: &'a Document) -> Preview<'a> {
+pub(in crate::home::messages) fn preview<'a>(
+    tool: &Tool,
+    document: &'a Document,
+    title_fits: bool,
+) -> Preview<'a> {
     let kind = tool.kind();
-    let metadata: Vec<_> = document
+    let title_input = title_input(tool);
+    let covered = title_input.filter(|input| title_fits && input.can_fit());
+    let recovers_title_input = title_input.is_some() && covered.is_none();
+    let mut metadata: Vec<_> = document
         .metadata
         .iter()
         .filter(|part| match part {
-            Detail::Path(value) | Detail::Query(value) => !title_contains(tool, value),
+            Detail::Path(value) | Detail::Query(value) => {
+                !value.is_empty() && !covered.is_some_and(|input| input.matches(part))
+            }
             Detail::Field(_, value) => !value.trim().is_empty(),
             _ => false,
         })
         .collect();
+    if recovers_title_input && let Some(input) = title_input {
+        metadata.sort_by_key(|part| !input.matches(part));
+    }
     let mut preview = Preview {
-        needs_record: metadata.iter().any(|part| match part {
+        // A long parameter still has a selectable copy in the complete record.
+        needs_record: document.metadata.iter().any(|part| match part {
             Detail::Path(value) | Detail::Query(value) | Detail::Field(_, value) => {
                 Excerpt::input(value).omitted
             }
             _ => false,
         }),
+        recovers_title_input,
         metadata,
         input: None,
         output: None,

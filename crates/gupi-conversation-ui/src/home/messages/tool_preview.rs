@@ -13,17 +13,28 @@ use gupi_conversation::tool_presentation::ToolKind;
 use gupi_settings::i18n::t_with_args;
 
 impl HomeView {
-    pub(super) fn render_tool_preview(&self, key: &str, tool: &Tool, cx: &App) -> AnyElement {
+    pub(super) fn render_tool_preview(
+        &self,
+        key: &str,
+        tool: &Tool,
+        title_fits: bool,
+        cx: &App,
+    ) -> AnyElement {
         let document = tool_details::document(tool);
-        let preview = tool_details::preview(tool, &document);
+        let preview = tool_details::preview(tool, &document, title_fits);
         let failed_nested = tool
             .nested
             .calls
             .iter()
             .filter(|call| call.status == ToolStatus::Failed)
             .count();
-        let preview_input = preview.input.filter(|input| input.text.is_some());
-        let mut needs_record = preview.needs_record;
+        let primary = preview.input.filter(|input| input.text.is_some());
+        let recovered_title = preview.recovers_title_input;
+        let preview_input = primary.filter(|_| !recovered_title);
+        let primary_copy = primary
+            .filter(|_| recovered_title)
+            .and_then(|input| copy_section(key, tool, input, cx));
+        let mut needs_record = preview.needs_record || (recovered_title && primary.is_some());
         let mut metadata_omitted = false;
         // The metadata and the primary input share one preview budget.
         let metadata = if preview_input.is_some() {
@@ -89,6 +100,7 @@ impl HomeView {
                         .gap_1()
                         .min_w_0()
                         .text_sm()
+                        .whitespace_normal()
                         .when_some(metadata, |summary, text| {
                             let text = text.text.trim_end_matches(['\r', '\n']);
                             summary.child(if metadata_omitted {
@@ -126,7 +138,12 @@ impl HomeView {
                 body.child(render_section(key, tool, output, command, cx))
             })
             .when(needs_record, |body| {
-                body.child(h_flex().child(self.tool_record_button(key, tool, cx)))
+                body.child(
+                    h_flex()
+                        .gap_2()
+                        .children(primary_copy)
+                        .child(self.tool_record_button(key, tool, cx)),
+                )
             })
             .into_any_element()
     }

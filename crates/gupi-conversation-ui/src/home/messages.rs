@@ -305,7 +305,7 @@ pub(super) fn reveal_entry<'a>(
         });
         if let Some(tool) = candidates.next()
             && candidates.next().is_none()
-            && tool_details::has_detail(tool)
+            && tool_details::has_detail(tool, false)
         {
             let id = presentation::tool_preview_id(tool);
             open.insert(id.clone(), true);

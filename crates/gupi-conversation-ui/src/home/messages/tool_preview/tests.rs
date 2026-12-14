@@ -8,8 +8,10 @@ use serde_json::json;
 
 use crate::home::{HomeView, TestLayoutDirectory};
 
-#[gpui_kit::test]
-fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppContext) {
+fn mount(
+    cx: &mut TestAppContext,
+    messages: impl IntoIterator<Item = serde_json::Value>,
+) -> (&mut gpui_kit::VisualTestContext, tempfile::TempDir) {
     let layout_directory = tempfile::tempdir().unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -23,15 +25,49 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
         cx.set_global(layout::LayoutState::default());
         cx.set_global(TestLayoutDirectory(layout_directory.path().into()));
     });
-    let first_output = "oldest\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\n";
-    let silent = format!("Set-Location '{}end'", "目录/".repeat(48));
     let state = cx.new(|cx| {
         let mut state = ConversationState::temporary("unused".into(), cx);
         let mut session = Session::new(
             SessionInfo::new(Default::default(), "a".into(), "/repo".into()),
             String::new(),
         );
-        let messages = [
+        let mut parent = None;
+        let entries = messages
+            .into_iter()
+            .enumerate()
+            .map(|(index, message)| {
+                let id = format!("entry-{index}");
+                let entry = serde_json::from_value(json!({
+                    "id":id,"parentId":parent,"timestamp":"2026-12-10T00:00:00Z",
+                    "type":"message","message":message
+                }))
+                .unwrap();
+                parent = Some(id);
+                entry
+            })
+            .collect();
+        session.replace_entries_for_test(pi_rpc::protocol::Entries {
+            entries,
+            leaf_id: parent,
+        });
+        state.sessions_for_test().insert("a".into(), session);
+        *state.selected_for_test() = Some("a".into());
+        state
+    });
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| HomeView::with_state(state.clone(), window, cx));
+        Root::new(view, window, cx)
+    });
+    (visual, layout_directory)
+}
+
+#[gpui_kit::test]
+fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppContext) {
+    let first_output = "oldest\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\n";
+    let silent = format!("Set-Location '{}end'", "目录/".repeat(48));
+    let (visual, _dir) = mount(
+        cx,
+        [
             json!({"role":"user","timestamp":1,"content":"Compare versions"}),
             json!({"role":"assistant","timestamp":2,"stopReason":"toolUse","content":[
                 {"type":"toolCall","name":"bash","id":"first","arguments":{"command":"local --version"}},
@@ -44,26 +80,8 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
             json!({"role":"toolResult","timestamp":4,"toolCallId":"second","toolName":"bash","content":[{"type":"text","text":"v24.18.0"}]}),
             json!({"role":"toolResult","timestamp":5,"toolCallId":"empty","toolName":"extension","content":[]}),
             json!({"role":"assistant","timestamp":6,"stopReason":"stop","content":"Done"}),
-        ];
-        let mut parent = None;
-        let entries = messages.into_iter().enumerate().map(|(index, message)| {
-            let id = format!("entry-{index}");
-            let entry = serde_json::from_value(json!({
-                "id":id,"parentId":parent,"timestamp":"2026-12-10T00:00:00Z",
-                "type":"message","message":message
-            })).unwrap();
-            parent = Some(id);
-            entry
-        }).collect();
-        session.replace_entries_for_test(pi_rpc::protocol::Entries { entries, leaf_id: parent });
-        state.sessions_for_test().insert("a".into(), session);
-        *state.selected_for_test() = Some("a".into());
-        state
-    });
-    let (_, visual) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| HomeView::with_state(state.clone(), window, cx));
-        Root::new(view, window, cx)
-    });
+        ],
+    );
     visual.simulate_resize(size(px(420.), px(900.)));
     visual.run_until_parked();
     let disclosure = |id| (ElementId::from(id), "trigger");
@@ -118,4 +136,94 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
         assert_eq!(window.find(second).expanded(), Some(true));
         assert!(window.try_find("tool-record-a-tool-second").is_none());
     });
+}
+
+fn open_run<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    arguments: serde_json::Value,
+    content: serde_json::Value,
+) -> (&'a mut gpui_kit::VisualTestContext, tempfile::TempDir) {
+    let (visual, dir) = mount(
+        cx,
+        [
+            json!({"role":"user","timestamp":1,"content":"Inspect the project"}),
+            json!({"role":"assistant","timestamp":2,"stopReason":"toolUse","content":[
+                {"type":"toolCall","name":name,"id":"call","arguments":arguments}
+            ]}),
+            json!({"role":"toolResult","timestamp":3,"toolCallId":"call","toolName":name,"content":content}),
+            json!({"role":"assistant","timestamp":4,"stopReason":"stop","content":"Done"}),
+        ],
+    );
+    visual.simulate_resize(size(px(1500.), px(900.)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.click((ElementId::from("a-run-after-entry-0"), "trigger"), cx);
+    });
+    visual.run_until_parked();
+    (visual, dir)
+}
+
+#[gpui_kit::test]
+fn search_preview_recovers_the_query_only_when_the_title_clips(cx: &mut TestAppContext) {
+    // Either field fits the inline budget alone. Together they need the full record.
+    let path = "workspace/".repeat(8);
+    let pattern = "conversation_tool_preview_preserves_the_complete_search_pattern";
+    let (visual, _dir) = open_run(
+        cx,
+        "grep",
+        json!({"path":path,"pattern":pattern}),
+        json!([{"type":"text","text":"match"}]),
+    );
+    let trigger = (ElementId::from("a-tool-preview-tool-call"), "trigger");
+    visual.update(|window, cx| window.click(trigger.clone(), cx));
+    for (width, needs_record) in [(1500., false), (380., true), (1500., false)] {
+        visual.simulate_resize(size(px(width), px(900.)));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(trigger.clone()).expanded(), Some(true));
+            assert!(
+                window
+                    .find("tool-preview-a-tool-call-output-body")
+                    .visible()
+            );
+            assert_eq!(
+                window
+                    .try_find("tool-record-a-tool-call")
+                    .is_some_and(|button| button.visible()),
+                needs_record,
+                "incorrect recovery action at {width}px"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn empty_read_exposes_a_disclosure_only_while_the_path_is_clipped(cx: &mut TestAppContext) {
+    let (visual, _dir) = open_run(
+        cx,
+        "read",
+        json!({"path":"crates/gupi-conversation-ui/src/home/messages/tool_details/preview.rs"}),
+        json!([]),
+    );
+    let trigger = (ElementId::from("a-tool-preview-tool-call"), "trigger");
+    for (width, clipped) in [(1500., false), (380., true), (1500., false)] {
+        visual.simulate_resize(size(px(width), px(900.)));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            if clipped {
+                window.click(trigger.clone(), cx);
+                assert_eq!(window.find(trigger.clone()).expanded(), Some(true));
+                assert!(window.try_find("tool-record-a-tool-call").is_none());
+            } else {
+                assert!(
+                    window.try_find(trigger.clone()).is_none(),
+                    "empty disclosure at {width}px"
+                );
+            }
+        });
+    }
 }

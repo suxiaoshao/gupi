@@ -1,6 +1,7 @@
 //! Compact, composable activity lines and disclosures.
 
 mod disclosure;
+mod title_truncation;
 
 pub use disclosure::{TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger};
 
@@ -17,6 +18,7 @@ use gpui_kit::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
     StyledText, Window, div, prelude::FluentBuilder as _, rems,
 };
+use title_truncation::TruncationObserver;
 
 /// A borderless vertical container for activity lines and arbitrary groups.
 #[derive(IntoElement)]
@@ -205,6 +207,7 @@ pub struct TraceTitle {
     style: StyleRefinement,
     id: Option<ElementId>,
     shimmer_style: Option<ShimmerStyle>,
+    truncation: Option<TruncationObserver>,
 }
 
 impl TraceTitle {
@@ -214,6 +217,7 @@ impl TraceTitle {
             style: StyleRefinement::default(),
             id: None,
             shimmer_style: None,
+            truncation: None,
         }
     }
 
@@ -229,29 +233,50 @@ impl TraceTitle {
         self
     }
 
+    /// Report the initial truncation result and subsequent changes after layout.
+    /// A new title text or a remount receives its own initial result.
+    pub fn on_truncation_change(
+        mut self,
+        callback: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.truncation = Some(TruncationObserver::new(callback));
+        self
+    }
+
     fn render_text(self, running: bool) -> AnyElement {
         let id = self
             .id
             .unwrap_or_else(|| (ElementId::from(self.text.clone()), "trace-title").into());
-        let title = div()
+        let label = self.text.clone();
+        let title = div().min_w_0().truncate().refine_style(&self.style);
+        let observation = self
+            .truncation
+            .map(|observer| (observer, self.text.clone()));
+        let title = if running {
+            let shimmer = ShimmerText::new(self.text)
+                .id("shimmer")
+                .when_some(self.shimmer_style, ShimmerText::with_shimmer_style);
+            let title = title.child(shimmer);
+            match observation {
+                Some((observer, source)) => observer.observe(title, source, None),
+                None => title,
+            }
+        } else {
+            let text = StyledText::new(self.text);
+            match observation {
+                Some((observer, source)) => {
+                    let layout = text.layout().clone();
+                    observer.observe(title.child(text), source, Some(layout))
+                }
+                None => title.child(text),
+            }
+        };
+        title
             .id(id)
             .test_support()
             .role(Role::Label)
-            .aria_label(self.text.clone())
-            .min_w_0()
-            .truncate()
-            .refine_style(&self.style);
-        if running {
-            title
-                .child(
-                    ShimmerText::new(self.text)
-                        .id("shimmer")
-                        .when_some(self.shimmer_style, ShimmerText::with_shimmer_style),
-                )
-                .into_any_element()
-        } else {
-            title.child(StyledText::new(self.text)).into_any_element()
-        }
+            .aria_label(label)
+            .into_any_element()
     }
 }
 

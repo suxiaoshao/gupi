@@ -7,6 +7,7 @@ use crate::components::trace::{
 };
 use crate::tool_icon::ToolIcon as _;
 use fluent_bundle::FluentArgs;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::collapsible::Collapsible;
@@ -104,14 +105,23 @@ impl TraceHeading {
     }
 
     fn activity(title: String, icon: Option<IconName>, status: Option<TraceStatus>) -> Self {
+        Self::with_title(TraceTitle::new(title.clone()), title, icon, status)
+    }
+
+    fn with_title(
+        title: TraceTitle,
+        label: String,
+        icon: Option<IconName>,
+        status: Option<TraceStatus>,
+    ) -> Self {
         Self {
             line: TraceLine::new()
                 .status(status)
                 .when_some(icon, |line, icon| {
                     line.child(TraceIcon::new().child(Icon::new(icon)))
                 })
-                .title(TraceTitle::new(title.clone())),
-            label: title,
+                .title(title),
+            label,
             locked: false,
             group: None,
         }
@@ -154,6 +164,110 @@ impl RenderOnce for ToolGroup {
         let viewport = ActivityViewport::new(self.id, self.items, state.handle.clone());
         self.scroll.0.replace(Some(state));
         viewport
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ToolTitle {
+    text: String,
+    preview: Option<String>,
+    status: ToolStatus,
+}
+
+struct ToolTitleLayout {
+    title: ToolTitle,
+    generation: Rc<()>,
+    fits: bool,
+}
+
+impl ToolTitleLayout {
+    fn new(title: ToolTitle) -> Self {
+        Self {
+            title,
+            generation: Rc::new(()),
+            fits: false,
+        }
+    }
+}
+
+#[derive(IntoElement)]
+struct MeasuredToolStep {
+    key: String,
+    row: String,
+    tool: Rc<Tool>,
+    title: ToolTitle,
+    group: Option<GroupScroll>,
+    owner: WeakEntity<HomeView>,
+}
+
+impl RenderOnce for MeasuredToolStep {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = format!("tool-title-{}-{}-{}", self.key, self.row, self.tool.id);
+        let layout = window.use_keyed_state((ElementId::from(id.clone()), "layout"), cx, |_, _| {
+            ToolTitleLayout::new(self.title.clone())
+        });
+        if layout.read(cx).title != self.title {
+            layout.update(cx, |layout, _| {
+                *layout = ToolTitleLayout::new(self.title.clone())
+            });
+        }
+        let fits = layout.read(cx).fits;
+        let generation = layout.read(cx).generation.clone();
+        let layout = layout.downgrade();
+        let owner = self.owner.clone();
+        let key = self.key.clone();
+        let row = self.row.clone();
+        let tool_id = self.tool.id.clone();
+        let expected = self.title.clone();
+        let title_id = format!("{id}-{:?}-{:?}", self.title.status, self.title.preview);
+        let title = TraceTitle::new(self.title.text.clone())
+            .id(title_id)
+            .on_truncation_change(move |truncated, _, cx| {
+                let Ok(Some((scroller, positions))) = owner.read_with(cx, |home, cx| {
+                    let view = home.views.get(&key)?;
+                    if home.shown_key.as_deref() != Some(key.as_str())
+                        || view.preview != expected.preview
+                        || view.tools.owner(&tool_id) != Some(row.as_str())
+                    {
+                        return None;
+                    }
+                    let current = view.tools.shared_tool(&tool_id)?;
+                    if current.status != expected.status || tool_title(current, cx) != expected.text
+                    {
+                        return None;
+                    }
+                    Some((view.scroller.downgrade(), view.row_positions.clone()))
+                }) else {
+                    return;
+                };
+                let fits = !truncated;
+                let changed = layout
+                    .update(cx, |layout, cx| {
+                        if !Rc::ptr_eq(&layout.generation, &generation) || layout.fits == fits {
+                            return false;
+                        }
+                        layout.fits = fits;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if changed {
+                    super::remeasure_row(&scroller, &positions, &row, cx);
+                }
+            });
+
+        self.owner
+            .read_with(cx, |home, cx| {
+                home.render_tool_step(
+                    (&self.key, &self.row),
+                    &self.tool,
+                    self.group,
+                    (title, self.title.text),
+                    Some(fits),
+                    cx,
+                )
+            })
+            .unwrap_or_else(|_| div().into_any_element())
     }
 }
 
@@ -575,6 +689,43 @@ impl HomeView {
         group: Option<GroupScroll>,
         cx: &App,
     ) -> AnyElement {
+        let title = tool_title(tool, cx);
+        if tool_details::can_repeat_title_input(tool)
+            && let Some(tool) = self.views[key].tools.shared_tool(&tool.id)
+        {
+            return MeasuredToolStep {
+                key: key.to_owned(),
+                row: row.to_owned(),
+                tool: tool.clone(),
+                title: ToolTitle {
+                    text: title,
+                    preview: self.views[key].preview.clone(),
+                    status: tool.status,
+                },
+                group,
+                owner: self.history_list.read(cx).delegate().owner.clone(),
+            }
+            .into_any_element();
+        }
+        self.render_tool_step(
+            (key, row),
+            tool,
+            group,
+            (TraceTitle::new(title.clone()), title),
+            None,
+            cx,
+        )
+    }
+
+    fn render_tool_step(
+        &self,
+        (key, row): (&str, &str),
+        tool: &Tool,
+        group: Option<GroupScroll>,
+        (title, label): (TraceTitle, String),
+        title_fits: Option<bool>,
+        cx: &App,
+    ) -> AnyElement {
         let status = match tool.status {
             ToolStatus::Running => Some(TraceStatus::Running),
             ToolStatus::Failed => Some(TraceStatus::Error),
@@ -591,7 +742,7 @@ impl HomeView {
         } else {
             tool.kind().icon()
         };
-        let mut heading = TraceHeading::activity(tool_title(tool, cx), Some(icon), status);
+        let mut heading = TraceHeading::with_title(title, label, Some(icon), status);
         let nested = (failed_nested > 0)
             .then(|| super::tool_preview::count(cx, "tool-preview-nested-failed", failed_nested));
         match (nested, tool_details::failure_excerpt(tool)) {
@@ -602,8 +753,23 @@ impl HomeView {
             (None, Some(note)) => heading = heading.note(note.to_owned()),
             (None, None) => {}
         }
-        if !tool_details::has_detail(tool) {
-            return heading.line.into_any_element();
+        let fits = title_fits.unwrap_or(false);
+        if !tool_details::has_detail(tool, fits) {
+            return if title_fits.is_some() {
+                // Measure against the same trailing space as the interactive row.
+                // The disclosure itself must not change the truncation decision.
+                div()
+                    .flex_row_dir(cx)
+                    .max_w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .child(heading.line)
+                    .child(TraceIcon::new())
+                    .into_any_element()
+            } else {
+                heading.line.into_any_element()
+            };
         }
         heading.group = group;
         self.trace_fold(
@@ -611,7 +777,7 @@ impl HomeView {
             &tool_preview_id(tool),
             heading,
             false,
-            || self.render_tool_preview(key, tool, cx),
+            || self.render_tool_preview(key, tool, fits, cx),
             cx,
         )
     }

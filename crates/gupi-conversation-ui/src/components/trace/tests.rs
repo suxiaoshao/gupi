@@ -1,8 +1,12 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Context, FocusHandle, Render, TestAppContext, rems};
+use gpui_kit::{Context, FocusHandle, FontWeight, Pixels, Render, TestAppContext, px, rems};
 
 use super::*;
 
@@ -310,4 +314,106 @@ fn narrow_running_line_keeps_its_accessible_title_and_visible_metadata(cx: &mut 
         assert!(progress.visible());
         assert_eq!(progress.bounds().size.width, progress_width);
     });
+}
+
+struct ObservedTitle {
+    text: Option<&'static str>,
+    running: bool,
+    width: Pixels,
+    rem: Pixels,
+    description: bool,
+    results: Rc<RefCell<Vec<bool>>>,
+}
+
+impl Render for ObservedTitle {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(self.rem);
+        let results = self.results.clone();
+        Trace::new()
+            .w(self.width)
+            .when_some(self.text, |trace, text| {
+                trace.child(
+                    TraceLine::new()
+                        .status(self.running.then_some(TraceStatus::Running))
+                        .title(
+                            TraceTitle::new(text)
+                                .id("observed-title")
+                                .font_weight(FontWeight::BOLD)
+                                .on_truncation_change(move |truncated, _, _| {
+                                    results.borrow_mut().push(truncated);
+                                }),
+                        )
+                        .when(self.description, |line| {
+                            line.child(TraceDescription::new("14 / 20"))
+                        }),
+                )
+            })
+    }
+}
+
+#[gpui_kit::test]
+fn title_truncation_reports_allocated_width_and_new_mounts(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (running, reduce_motion) in [(false, false), (true, false), (true, true)] {
+        cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+        let results = Rc::new(RefCell::new(Vec::new()));
+        let (view, visual) = cx.add_window_view(|_, _| ObservedTitle {
+            text: Some(LONG_TITLE),
+            running,
+            width: px(700.),
+            rem: px(16.),
+            description: false,
+            results: results.clone(),
+        });
+        let width = visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("observed-title").bounds().size.width + px(4.)
+        });
+        assert_eq!(*results.borrow(), [false]);
+
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.width = width;
+                view.description = true;
+                cx.notify();
+            });
+            window.render_frame(cx);
+        });
+        assert_eq!(*results.borrow(), [false, true]);
+
+        visual.update(|window, cx| window.render_frame(cx));
+        assert_eq!(*results.borrow(), [false, true]);
+
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.description = false;
+                cx.notify();
+            });
+            window.render_frame(cx);
+        });
+        assert_eq!(*results.borrow(), [false, true, false]);
+
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.rem = px(24.);
+                cx.notify();
+            });
+            window.render_frame(cx);
+        });
+        assert_eq!(*results.borrow(), [false, true, false, true]);
+
+        for text in [Some("Ready"), Some("Done"), None, Some("Done")] {
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.text = text;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            });
+        }
+        assert_eq!(
+            *results.borrow(),
+            [false, true, false, true, false, false, false]
+        );
+    }
 }

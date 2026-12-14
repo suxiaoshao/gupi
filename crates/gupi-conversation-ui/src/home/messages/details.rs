@@ -13,7 +13,7 @@ use super::*;
 use crate::components::code_block::{
     CodeBlock, CodeBlockActions, CodeBlockHeader, CodeBlockSize, CodeBlockTitle, CodeBlockVariant,
 };
-use gpui_kit::base::TextSelection;
+use gpui_kit::base::{SelectableText, TextSelection};
 use gpui_kit::component::StyledExt;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::TextView;
@@ -369,7 +369,7 @@ impl DetailsView {
     }
     fn render_nested(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use fluent_bundle::FluentArgs;
-        use gpui_kit::base::{SelectableText, TestSupportExt as _};
+        use gpui_kit::base::TestSupportExt as _;
         use gupi_settings::i18n::t_with_args;
         let nested = &self.tool.as_ref()?.nested;
         if nested.calls.is_empty() && nested.complete != Some(false) {
@@ -528,12 +528,15 @@ impl Render for DetailsView {
             );
         }
         for detail in &self.metadata {
-            let text = match detail {
-                Detail::Path(value) | Detail::Query(value) => value.clone(),
-                Detail::Field(label, value) => format!("{} {value}", t(cx, label)),
+            let (field, text) = match detail {
+                Detail::Path(value) => ("path", value.clone()),
+                Detail::Query(value) => ("query", value.clone()),
+                Detail::Field(label, value) => (*label, format!("{} {value}", t(cx, label))),
                 _ => unreachable!(),
             };
-            body = body.child(div().text_sm().child(text));
+            body = body.child(div().min_w_0().text_sm().whitespace_normal().child(
+                SelectableText::new(SharedString::from(format!("detail-metadata-{field}")), text),
+            ));
         }
         if let Some(nested) = self.render_nested(cx) {
             body = body.child(nested);

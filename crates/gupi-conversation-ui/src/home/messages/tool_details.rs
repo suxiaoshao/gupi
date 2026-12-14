@@ -8,7 +8,8 @@ use serde_json::Value;
 
 mod preview;
 pub(super) use preview::{
-    Direction, Excerpt, PreviewSection, failure_excerpt, has_detail, preview,
+    Direction, Excerpt, PreviewSection, can_repeat_title_input, failure_excerpt, has_detail,
+    preview,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -435,6 +436,56 @@ mod tests {
     }
 
     #[test]
+    fn clipped_paths_and_patterns_remain_available_even_without_results() {
+        let long = "directory/".repeat(15) + "end";
+        for (name, field) in [
+            ("read", "path"),
+            ("ls", "path"),
+            ("grep", "pattern"),
+            ("find", "pattern"),
+        ] {
+            for output in ["ok", ""] {
+                let call = tool(name, json!({(field): long}), json!({"content": output}));
+                let document = super::document(&call);
+                for title_fits in [false, true] {
+                    let preview = super::preview(&call, &document, title_fits);
+                    assert!(super::has_detail(&call, title_fits), "{name} must open");
+                    assert!(preview.needs_record, "{name} lost the full record");
+                    assert_eq!(preview.metadata.is_empty(), title_fits);
+                    assert!(document.metadata.iter().any(|detail| matches!(
+                        detail, Detail::Path(value) | Detail::Query(value) if value == &long
+                    )));
+                }
+            }
+            let call = tool(name, json!({(field): "src"}), Value::Null);
+            let document = super::document(&call);
+            for (title, opens) in [(false, true), (true, false)] {
+                let preview = super::preview(&call, &document, title);
+                assert_eq!(super::has_detail(&call, title), opens);
+                assert_eq!(!preview.metadata.is_empty(), opens);
+                assert!(!preview.needs_record);
+            }
+        }
+
+        let search = tool("grep", json!({"path":"src", "pattern":"src"}), Value::Null);
+        let document = super::document(&search);
+        let clipped = super::preview(&search, &document, false);
+        assert!(matches!(
+            clipped.metadata.as_slice(),
+            [Detail::Query(_), Detail::Path(_)]
+        ));
+        let complete = super::preview(&search, &document, true);
+        assert!(matches!(complete.metadata.as_slice(), [Detail::Path(_)]));
+        assert!(super::has_detail(&search, true));
+
+        let multiline = tool("grep", json!({"pattern":"first\nsecond"}), Value::Null);
+        let document = super::document(&multiline);
+        let preview = super::preview(&multiline, &document, true);
+        assert!(matches!(preview.metadata.as_slice(), [Detail::Query(_)]));
+        assert!(preview.needs_record && super::has_detail(&multiline, true));
+    }
+
+    #[test]
     fn search_preserves_text_and_reports_upstream_limits_without_inventing_hits() {
         let search = tool(
             "grep",
@@ -466,7 +517,7 @@ mod tests {
         let found = super::document(&empty);
         assert!(found.metadata.contains(&Detail::Query("*.rs".into())));
         assert_eq!(
-            super::preview(&empty, &found)
+            super::preview(&empty, &found, false)
                 .output
                 .unwrap()
                 .text
@@ -476,7 +527,7 @@ mod tests {
         );
         let listed = super::document(&listing);
         assert_eq!(
-            super::preview(&listing, &listed)
+            super::preview(&listing, &listed, false)
                 .output
                 .unwrap()
                 .text
@@ -517,29 +568,27 @@ mod tests {
     #[test]
     fn tool_preview_omits_repeated_titles_and_copies_recorded_output_in_full() {
         let shell = tool("bash", json!({"command":"node --version"}), Value::Null);
-        assert!(super::has_detail(&shell));
+        assert!(super::has_detail(&shell, false));
         let silent = super::document(&shell);
-        let preview = super::preview(&shell, &silent);
+        let preview = super::preview(&shell, &silent, false);
         let command = preview.input.unwrap();
         assert_eq!(command.text.unwrap().text, "node --version");
         assert_eq!(command.section.copy_text(), "node --version");
         assert!(!preview.needs_record);
-        assert!(!super::has_detail(&tool(
-            "bash",
-            json!({"command":"  "}),
-            Value::Null
-        )));
-        assert!(!super::has_detail(&tool(
-            "extension",
-            json!({}),
-            json!({"details": {}})
-        )));
+        assert!(!super::has_detail(
+            &tool("bash", json!({"command":"  "}), Value::Null),
+            false
+        ));
+        assert!(!super::has_detail(
+            &tool("extension", json!({}), json!({"details": {}})),
+            false
+        ));
 
         let mut shell = shell;
         shell.result = json!({"content":[{"type":"text","text":"v24.18.0\n"}],"details":{"truncation":{"truncated":true}}}).into();
-        assert!(super::has_detail(&shell));
+        assert!(super::has_detail(&shell, false));
         let document = super::document(&shell);
-        let preview = super::preview(&shell, &document);
+        let preview = super::preview(&shell, &document, false);
         let command = preview.input.unwrap();
         assert!(command.text.is_none());
         assert_eq!(command.section.copy_text(), "node --version");
@@ -554,7 +603,7 @@ mod tests {
         shell.result = json!({"content":[{"type":"text","text":output}]}).into();
         assert_eq!(super::failure_excerpt(&shell), Some("first diagnostic"));
         let document = super::document(&shell);
-        let preview = super::preview(&shell, &document);
+        let preview = super::preview(&shell, &document, false);
         let excerpt = preview.output.unwrap();
         assert_eq!(
             excerpt.text.unwrap().text,

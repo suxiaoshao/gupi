@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use panes::Panel;
@@ -256,12 +255,15 @@ impl HomeView {
             self.pane_layout.foreground = panes::Foreground::Conversation;
         }
         let preferences = cx.global::<gupi_settings::layout::LayoutState>();
+        let selected = self.shown_key.is_some() && !self.state.read(cx).is_temporary();
         let request = panes::Request {
             width: f32::from(window.viewport_size().width),
             sidebar: self.show_sidebar,
             rem: f32::from(window.rem_size()),
-            workspace_pinned: preferences.workspace_pinned,
-            history_pinned: preferences.history_pinned,
+            workspace_requested: selected
+                && (preferences.workspace_pinned || self.pane_layout.temporary_workspace),
+            history_requested: selected
+                && (preferences.history_pinned || self.pane_layout.temporary_history),
         };
         if self.pane_layout.needs_fit(request) {
             self.interrupt_pane_drag(window, cx);
@@ -370,58 +372,76 @@ impl HomeView {
     pub(super) fn show_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.interrupt_pane_drag(window, cx);
         self.end_workspace_tab_drag(window, cx);
+        if !self.pane_layout.workspace_docked && !self.pane_layout.maximized {
+            self.pane_layout.temporary_workspace = false;
+        }
         self.pane_layout.maximized = false;
         self.pane_layout.foreground = panes::Foreground::Conversation;
         self.pane_layout.allocate();
-        self.fit_workspace_layout(window, cx);
+        self.fit_layout(window, cx);
         self.focus_composer(window, cx);
         self.sync_worktree(window, cx);
         cx.notify();
     }
+    // Content links and palette navigation only reveal their target for this session.
     pub(super) fn ensure_panel(
         &mut self,
         panel: Panel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.shown_key.is_none() || self.state.read(cx).is_temporary() {
+            return;
+        }
         self.fit_layout(window, cx);
         match panel {
             Panel::Workspace => {
                 self.pane_layout.foreground = panes::Foreground::Workspace;
-                cx.global_mut::<gupi_settings::layout::LayoutState>()
-                    .workspace_pinned = true;
+                self.pane_layout.temporary_workspace = true;
                 self.pane_layout.allocate();
-                self.fit_layout(window, cx);
-                self.save_layout(None, None, window, cx);
             }
             Panel::History => {
                 if self.pane_layout.conversation == 0. {
                     self.show_conversation(window, cx);
                 }
-                if self.pane_layout.dockable(panel) {
-                    cx.global_mut::<gupi_settings::layout::LayoutState>()
-                        .history_pinned = true;
-                    self.fit_layout(window, cx);
-                    self.save_layout(None, None, window, cx);
-                } else {
-                    self.pane_layout.history_overlay = true;
-                }
+                self.pane_layout.temporary_history = true;
+                self.pane_layout.history_overlay = !self.pane_layout.dockable(panel);
             }
         }
+        self.fit_layout(window, cx);
         self.sync(false, window, cx);
         self.sync_worktree(window, cx);
         cx.notify();
     }
+    pub(super) fn remember_panel(
+        &mut self,
+        panel: Panel,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let layout = cx.global_mut::<gupi_settings::layout::LayoutState>();
+        let preference = match panel {
+            Panel::Workspace => &mut layout.workspace_pinned,
+            Panel::History => &mut layout.history_pinned,
+        };
+        if *preference != open {
+            *preference = open;
+            self.save_layout(None, None, window, cx);
+        }
+    }
+
     pub(super) fn toggle_panel(
         &mut self,
         panel: Panel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.shown_key.is_none() || self.state.read(cx).is_temporary() {
+            return;
+        }
         self.fit_layout(window, cx);
-        if panel == Panel::History && self.pane_layout.history_overlay {
-            self.close_navigator(window, cx);
-        } else if self.pane_layout.visible(panel) {
+        if self.pane_layout.visible(panel) {
             let region = match panel {
                 Panel::History => &self.history_region,
                 Panel::Workspace => &self.workspace_region,
@@ -443,19 +463,23 @@ impl HomeView {
             }
             match panel {
                 Panel::History => {
-                    cx.global_mut::<gupi_settings::layout::LayoutState>()
-                        .history_pinned = false
+                    self.pane_layout.temporary_history = false;
+                    self.pane_layout.history_overlay = false;
                 }
                 Panel::Workspace => {
-                    cx.global_mut::<gupi_settings::layout::LayoutState>()
-                        .workspace_pinned = false;
+                    self.pane_layout.temporary_workspace = false;
                     self.pane_layout.maximized = false;
+                    self.pane_layout.foreground = panes::Foreground::Conversation;
                 }
             }
+            self.remember_panel(panel, false, window, cx);
             self.fit_layout(window, cx);
-            self.save_layout(None, None, window, cx);
         } else {
+            let returning = panel == Panel::Workspace && self.pane_layout.temporary_workspace;
             self.ensure_panel(panel, window, cx);
+            if !returning && (panel == Panel::Workspace || self.pane_layout.history_docked) {
+                self.remember_panel(panel, true, window, cx);
+            }
             self.focus_panel(panel, window, cx);
         }
         self.sync_worktree(window, cx);
@@ -544,20 +568,15 @@ impl HomeView {
         self.fit_layout(window, cx);
         cx.notify();
     }
-    /// The Changes header's toggle; the Files tab renders its own in the source header.
-    pub(super) fn navigator_toggle(&self, cx: &mut Context<Self>) -> Button {
-        let visible = self.workspace_layout.navigator_visible();
-        Button::new("workspace-navigator")
-            .small()
-            .ghost()
-            .selected(visible)
-            .icon(IconName::List)
-            .tooltip(t(cx, "workspace-toggle-change-list"))
-            .accessibility_label(t(cx, "workspace-toggle-change-list"))
-            .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_workspace_navigator(window, cx)),
-            )
+    pub(super) fn reveal_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_layout.compact {
+            self.set_temporary_list(true);
+        } else {
+            self.set_files_navigator_hidden(false, cx);
+        }
+        self.fit_workspace_layout(window, cx);
     }
+
     pub(super) fn open_source(
         &mut self,
         path: PathBuf,
@@ -617,12 +636,7 @@ impl HomeView {
                     source::Event::Return => this.return_from_source(window, cx),
                     source::Event::ToggleNavigator => this.toggle_workspace_navigator(window, cx),
                     source::Event::Reveal => {
-                        this.set_files_navigator_hidden(false, cx);
-                        this.fit_layout(window, cx);
-                        if !this.workspace_layout.navigator_visible() {
-                            this.set_temporary_list(true);
-                            this.fit_workspace_layout(window, cx);
-                        }
+                        this.reveal_file_tree(window, cx);
                         if let Some(path) = this.source().map(|s| s.read(cx).path.clone()) {
                             this.files()
                                 .unwrap()
@@ -691,6 +705,8 @@ impl HomeView {
     pub(super) fn close_navigator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pane_layout.history_overlay {
             self.pane_layout.history_overlay = false;
+            self.pane_layout.temporary_history = false;
+            self.fit_layout(window, cx);
             if self.history_region.contains_focused(window, cx) {
                 self.history_button_focus.focus(window, cx);
                 window.focus_next(cx);

@@ -285,31 +285,40 @@ impl HomeView {
         let scope = self.history_scope;
         let list = self.history_view == HistoryView::List;
         let owner = cx.weak_entity();
+        let can_unpin =
+            self.pane_layout.history_overlay && cx.global::<layout::LayoutState>().history_pinned;
+        let mut summary = format!(
+            "{} · {}",
+            t(
+                cx,
+                if list {
+                    "history-view-list"
+                } else {
+                    "history-view-tree"
+                }
+            ),
+            t(
+                cx,
+                match detail {
+                    HistoryDetail::Brief => "history-level-brief",
+                    HistoryDetail::Detailed => "history-level-detailed",
+                    HistoryDetail::All => "history-level-all",
+                }
+            )
+        );
+        if list && scope == HistoryScope::Branch {
+            summary.push_str(" · ");
+            summary.push_str(&t(cx, "history-scope-branch"));
+        }
+        let options = format!("{} · {summary}", t(cx, "history-panel-options"));
         let menu = Button::new("history-options")
             .small()
             .ghost()
-            .icon(IconName::Ellipsis)
-            .tooltip(t(cx, "history-panel-options"))
-            .accessibility_label(format!(
-                "{}: {}, {}",
-                t(cx, "history-panel-options"),
-                t(
-                    cx,
-                    match detail {
-                        HistoryDetail::Brief => "history-level-brief",
-                        HistoryDetail::Detailed => "history-level-detailed",
-                        HistoryDetail::All => "history-level-all",
-                    }
-                ),
-                t(
-                    cx,
-                    if !list || scope == HistoryScope::All {
-                        "history-scope-all"
-                    } else {
-                        "history-scope-branch"
-                    }
-                )
-            ))
+            .min_w_0()
+            .child(div().min_w_0().text_ellipsis().child(summary))
+            .child(Icon::new(IconName::ChevronDown).small().flex_shrink_0())
+            .tooltip(options.clone())
+            .accessibility_label(options)
             .dropdown_menu(move |mut menu, _, cx| {
                 for (value, key) in [
                     (HistoryView::List, "history-view-list"),
@@ -363,6 +372,24 @@ impl HomeView {
                                 }),
                         );
                     }
+                }
+                if can_unpin {
+                    let owner = owner.clone();
+                    menu =
+                        menu.separator()
+                            .item(PopupMenuItem::new(t(cx, "history-unpin")).on_click(
+                                move |_, window, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        this.remember_panel(
+                                            panes::Panel::History,
+                                            false,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    });
+                                },
+                            ));
                 }
                 menu
             });

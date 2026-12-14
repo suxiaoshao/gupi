@@ -2,9 +2,10 @@ use gpui_kit::*;
 use gupi_resources::persistence;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn minimum_window_size() -> Size<Pixels> {
     size(px(800.), px(600.))
@@ -31,6 +32,12 @@ pub struct LayoutState {
     pub main_window: Option<WindowPlacement>,
     #[serde(default = "default_sidebar_visible")]
     pub sidebar_visible: bool,
+    #[serde(
+        default,
+        deserialize_with = "read_projects",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    sidebar_expanded_projects: BTreeSet<PathBuf>,
     #[serde(
         default = "default_sidebar_width_rem",
         deserialize_with = "read_number"
@@ -63,6 +70,7 @@ impl Default for LayoutState {
             git_view: GitView::List,
             main_window: None,
             sidebar_visible: default_sidebar_visible(),
+            sidebar_expanded_projects: BTreeSet::new(),
             sidebar_width_rem: default_sidebar_width_rem(),
             navigator_width_rem: default_navigator_width_rem(),
             workspace_pinned: false,
@@ -72,6 +80,37 @@ impl Default for LayoutState {
         }
     }
 }
+impl LayoutState {
+    pub fn sidebar_expanded_projects(&self) -> &BTreeSet<PathBuf> {
+        &self.sidebar_expanded_projects
+    }
+
+    pub fn set_sidebar_expanded_projects(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.sidebar_expanded_projects = valid_projects(paths);
+    }
+}
+
+fn valid_projects(paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
+    paths
+        .into_iter()
+        .filter(|p| p.is_absolute() && p.to_str().is_some_and(|s| !s.contains('\0')))
+        .collect()
+}
+
+fn read_projects<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeSet<PathBuf>, D::Error> {
+    let paths = toml::Value::deserialize(deserializer)?;
+    Ok(valid_projects(
+        paths
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(PathBuf::from),
+    ))
+}
+
 fn default_sidebar_visible() -> bool {
     true
 }
@@ -228,6 +267,7 @@ pub fn capture(window: &Window, previous: &LayoutState) -> LayoutState {
             maximized,
         }),
         sidebar_visible: previous.sidebar_visible,
+        sidebar_expanded_projects: previous.sidebar_expanded_projects.clone(),
         sidebar_width_rem: previous.sidebar_width_rem,
         navigator_width_rem: previous.navigator_width_rem,
         workspace_pinned: previous.workspace_pinned,
@@ -285,6 +325,35 @@ mod tests {
         assert_eq!(restored.history_width_rem, 25.);
         assert_eq!(restored.git_view, GitView::Tree);
         assert_eq!(restored.source_split_ratio, 0.55);
+    }
+
+    #[test]
+    fn bad_project_entries_do_not_discard_other_window_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.toml");
+        let a = directory.path().join("a/project");
+        let b = directory.path().join("b/project");
+        for invalid in ["false", "['', 12, 'relative']"] {
+            fs::write(
+                &path,
+                format!("sidebar_visible = false\nsidebar_expanded_projects = {invalid}\n"),
+            )
+            .unwrap();
+            let state = read(&path).unwrap();
+            assert!(!state.sidebar_visible);
+            assert!(state.sidebar_expanded_projects().is_empty());
+        }
+        let mut state = LayoutState::default();
+        state.set_sidebar_expanded_projects([a.clone(), b.clone(), a.clone()]);
+        save(&path, &state).unwrap();
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replacen('[', "[false, ", 1);
+        fs::write(&path, text).unwrap();
+        assert_eq!(
+            read(&path).unwrap().sidebar_expanded_projects(),
+            &[a, b].into()
+        );
     }
 
     #[test]

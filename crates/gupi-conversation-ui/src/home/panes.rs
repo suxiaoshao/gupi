@@ -28,8 +28,8 @@ pub(super) struct Request {
     pub width: f32,
     pub sidebar: bool,
     pub rem: f32,
-    pub workspace_pinned: bool,
-    pub history_pinned: bool,
+    pub workspace_requested: bool,
+    pub history_requested: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +46,9 @@ pub(super) struct PaneLayout {
     pub body_origin: f32,
     pub workspace_docked: bool,
     pub history_docked: bool,
+    // Session-local requests never become layout preferences during resize or shutdown.
+    pub temporary_workspace: bool,
+    pub temporary_history: bool,
     pub history_overlay: bool,
     pub foreground: Foreground,
     pub maximized: bool,
@@ -86,6 +89,15 @@ impl PaneLayout {
         self.apply_preferences(preferences);
         self.allocate();
     }
+    pub fn reset_session(&mut self) {
+        self.temporary_workspace = false;
+        self.temporary_history = false;
+        self.history_overlay = false;
+        self.foreground = Foreground::Conversation;
+        self.workspace_docked = false;
+        self.maximized = false;
+        self.invalidate();
+    }
     pub fn invalidate(&mut self) {
         self.invalidated = true;
     }
@@ -94,12 +106,12 @@ impl PaneLayout {
             return;
         };
         let available = self.available();
-        self.workspace_docked = request.workspace_pinned
+        self.workspace_docked = request.workspace_requested
             && !self.maximized
             && Workspace::dockable(available, request.rem);
         let workspace = if self.workspace_docked {
             Workspace::docked(available, self.ratio(), request.rem)
-        } else if request.workspace_pinned
+        } else if request.workspace_requested
             && (self.maximized || self.foreground == Foreground::Workspace)
         {
             Workspace {
@@ -118,11 +130,14 @@ impl PaneLayout {
         let history = History::new(
             self.conversation,
             self.history_preference,
-            request.history_pinned,
+            request.history_requested,
             request.rem,
         );
-        self.history_docked = request.history_pinned && history.dockable;
-        if self.history_docked {
+        self.history_docked = request.history_requested && history.dockable;
+        if self.history_docked || self.conversation == 0. {
+            if self.history_overlay && self.conversation == 0. {
+                self.temporary_history = false;
+            }
             self.history_overlay = false;
         }
         self.history_width = history.width;
@@ -978,8 +993,12 @@ pub(in crate::home) mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("state.toml");
         std::fs::write(&path, "sidebar_visible = false\nsidebar_width_rem = 18\n").unwrap();
-        let (home, visual) = setup_with_preferences(cx, layout::load(&path));
+        let project = fixture.path().join("project");
+        let mut preferences = layout::load(&path);
+        preferences.set_sidebar_expanded_projects([project.clone()]);
+        let (home, visual) = setup_with_preferences(cx, preferences);
         visual.update(|window, cx| {
+            assert!(home.read(cx).open_projects.contains(&project));
             assert_eq!(
                 home.read(cx).pane_layout.available(),
                 f32::from(window.viewport_size().width)
@@ -1007,6 +1026,15 @@ pub(in crate::home) mod tests {
             save.await;
             let saved = layout::load(&path);
             assert_eq!(saved.sidebar_visible, visible);
+            assert!(saved.sidebar_expanded_projects().contains(&project));
+            visual.update(|window, cx| {
+                let final_snapshot = layout::capture(window, cx.global::<layout::LayoutState>());
+                assert!(
+                    final_snapshot
+                        .sidebar_expanded_projects()
+                        .contains(&project)
+                );
+            });
             assert_eq!(saved.sidebar_width_rem, 18.);
         }
     }
@@ -1329,8 +1357,8 @@ pub(in crate::home) mod tests {
                                 width,
                                 sidebar,
                                 rem,
-                                workspace_pinned: true,
-                                history_pinned: false,
+                                workspace_requested: true,
+                                history_requested: false,
                             },
                             &preferences,
                         );
@@ -1353,11 +1381,109 @@ pub(in crate::home) mod tests {
         }
     }
     #[gpui_kit::test]
+    fn saved_panels_only_take_space_after_selecting_a_session(cx: &mut TestAppContext) {
+        let mut preferences = layout::LayoutState::default();
+        preferences.workspace_pinned = true;
+        preferences.history_pinned = true;
+        let (home, visual) = setup_with_preferences(cx, preferences);
+        visual.update(|window, cx| {
+            home.update(cx, |home, cx| {
+                home.state
+                    .update(cx, |state, _| *state.selected_for_test() = None);
+                home.sync(false, window, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(window.try_find("toggle-workspace").is_none());
+            assert!(window.try_find("toggle-history").is_none());
+            let panes = &home.read(cx).pane_layout;
+            assert_eq!(panes.conversation, panes.available());
+            assert!(!panes.visible(Panel::History));
+            home.update(cx, |home, cx| {
+                home.state.update(cx, |state, _| {
+                    *state.selected_for_test() = Some("empty".into())
+                });
+                home.sync(false, window, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(home.read(cx).pane_layout.visible(Panel::Workspace));
+            window.click("toggle-workspace", cx);
+            assert!(home.read(cx).pane_layout.history_docked);
+            assert!(!cx.global::<layout::LayoutState>().workspace_pinned);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn inspecting_files_and_history_does_not_pin_the_next_session(cx: &mut TestAppContext) {
+        use super::super::actions::{Kind, Run};
+        let (home, visual) = setup(cx);
+        visual.update(|window, cx| {
+            home.update(cx, |home, cx| {
+                home.run_action(&Run::new(Kind::OpenHistory), window, cx);
+                assert!(home.pane_layout.visible(Panel::History));
+                home.run_action(&Run::new(Kind::ProjectFiles), window, cx);
+                assert!(home.pane_layout.visible(Panel::Workspace));
+                assert!(home.layout_save.is_none());
+            });
+            window.click("toggle-sidebar", cx);
+            let snapshot = layout::capture(window, cx.global::<layout::LayoutState>());
+            assert!(!snapshot.workspace_pinned && !snapshot.history_pinned);
+            home.update(cx, |home, cx| {
+                home.state
+                    .update(cx, |state, _| *state.selected_for_test() = None);
+                home.sync(false, window, cx);
+                assert!(!home.pane_layout.visible(Panel::Workspace));
+                assert!(!home.pane_layout.visible(Panel::History));
+                home.state.update(cx, |state, _| {
+                    *state.selected_for_test() = Some("empty".into())
+                });
+                home.sync(false, window, cx);
+                assert!(!home.pane_layout.visible(Panel::Workspace));
+                assert!(!home.pane_layout.visible(Panel::History));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dismissing_history_preserves_docking_but_explicit_close_clears_it(cx: &mut TestAppContext) {
+        let (home, visual) = setup(cx);
+        visual.update(|window, cx| {
+            window.click("toggle-history", cx);
+            assert!(cx.global::<layout::LayoutState>().history_pinned);
+        });
+        for explicit in [false, true] {
+            visual.simulate_resize(size(px(700.), px(740.)));
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                assert!(!home.read(cx).pane_layout.visible(Panel::History));
+                window.click("toggle-history", cx);
+                assert!(home.read(cx).pane_layout.history_overlay);
+            });
+            if explicit {
+                visual.update(|window, cx| window.click("toggle-history", cx));
+            } else {
+                visual.simulate_keystrokes("escape");
+            }
+            visual.run_until_parked();
+            visual.update(|_, cx| {
+                assert!(!home.read(cx).pane_layout.visible(Panel::History));
+                assert_eq!(cx.global::<layout::LayoutState>().history_pinned, !explicit);
+            });
+            visual.simulate_resize(size(px(1728.), px(800.)));
+            visual.run_until_parked();
+            visual.update(|_, cx| assert_eq!(home.read(cx).pane_layout.history_docked, !explicit));
+        }
+    }
+
+    #[gpui_kit::test]
     fn single_region_return_and_recovery_preserve_preferences(cx: &mut TestAppContext) {
         let (home, visual) = setup(cx);
         visual.update(|window, cx| {
             home.update(cx, |home, cx| {
-                home.ensure_panel(Panel::Workspace, window, cx);
+                home.toggle_panel(Panel::Workspace, window, cx);
                 home.layout_save.take();
             })
         });
@@ -1395,8 +1521,8 @@ pub(in crate::home) mod tests {
             width: 1400.,
             sidebar: false,
             rem: 16.,
-            workspace_pinned: true,
-            history_pinned: true,
+            workspace_requested: true,
+            history_requested: true,
         };
         panes.fit(request, &preferences);
         assert!(panes.workspace_docked);

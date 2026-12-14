@@ -1002,16 +1002,14 @@ impl HomeView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.reader_fold_button(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .truncate()
-                    .id("git-path")
-                    .tooltip(move |window, cx| Tooltip::new(path_tooltip.clone()).build(window, cx))
-                    .child(path),
-            )
+            .child(div().id("git-path").flex_1().min_w_0().child({
+                let name = entry
+                    .and_then(|entry| entry.path().file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                let directory = path.strip_suffix(&name).unwrap_or("").to_owned();
+                reader::file_label(name, directory, path_tooltip, cx)
+            }))
             .child(
                 div()
                     .id("git-file-comparison")
@@ -1028,7 +1026,9 @@ impl HomeView {
                 row.child(self.git_refresh_button(tab, cx))
             })
             .child(self.reader_controls(cx))
-            .child(self.navigator_toggle(cx));
+            .when(entry.is_some(), |header| {
+                header.child(self.reader_navigator_toggle(cx))
+            });
         let mut content = v_flex()
             .id("git-body")
             .test_support()

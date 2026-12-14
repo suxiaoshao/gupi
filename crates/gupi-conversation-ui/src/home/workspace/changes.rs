@@ -451,24 +451,7 @@ impl HomeView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.reader_fold_button(cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(directory),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name),
-                    ),
-            )
+            .child(reader::file_label(name, directory, path, cx))
             .when(file.written(), |row| {
                 row.child(
                     div()
@@ -486,25 +469,8 @@ impl HomeView {
                 )
             })
             .child(messages::changes::stats(file.stats(), cx))
-            .child(
-                Button::new("change-open-file")
-                    .small()
-                    .ghost()
-                    .label(t(cx, "workspace-open-file"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let root = this
-                            .state
-                            .read(cx)
-                            .current()
-                            .map(|s| PathBuf::from(&s.info().cwd));
-                        if let Some(root) = root {
-                            this.select_workspace_tab(None, window, cx);
-                            this.open_source(root.join(&path), true, window, cx);
-                        }
-                    })),
-            )
             .child(self.reader_controls(cx))
-            .child(self.navigator_toggle(cx))
+            .child(self.reader_navigator_toggle(cx))
             .into_any_element()
     }
     pub(super) fn render_changes_main(

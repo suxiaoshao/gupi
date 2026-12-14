@@ -26,7 +26,9 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pane_layout.visible(Panel::Workspace) {
+        if self.pane_layout.visible(Panel::Workspace)
+            && (self.pane_layout.workspace_docked || self.pane_layout.maximized)
+        {
             self.interrupt_pane_drag(window, cx);
             self.end_workspace_tab_drag(window, cx);
             self.pane_layout.maximized = !self.pane_layout.maximized;
@@ -213,7 +215,7 @@ impl HomeView {
                 }
             })
             .child(tabs);
-        let back = (!self.pane_layout.workspace_docked).then(|| {
+        let back = (!self.pane_layout.workspace_docked && !self.pane_layout.maximized).then(|| {
             chrome::control(
                 "workspace-back-control",
                 chrome::button("workspace-back")
@@ -288,21 +290,26 @@ impl HomeView {
             "workspace-maximize"
         };
         let row = row
-            .child(chrome::control(
-                "workspace-maximize-control",
-                chrome::button("workspace-maximize")
-                    .debug_selector(|| "workspace-maximize".into())
-                    .icon(if self.pane_layout.maximized {
-                        IconName::Minimize2
-                    } else {
-                        IconName::Maximize2
-                    })
-                    .tooltip(t(cx, maximize))
-                    .accessibility_label(t(cx, maximize))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_workspace_maximized(window, cx)
-                    })),
-            ))
+            .when(
+                self.pane_layout.workspace_docked || self.pane_layout.maximized,
+                |row| {
+                    row.child(chrome::control(
+                        "workspace-maximize-control",
+                        chrome::button("workspace-maximize")
+                            .debug_selector(|| "workspace-maximize".into())
+                            .icon(if self.pane_layout.maximized {
+                                IconName::Minimize2
+                            } else {
+                                IconName::Maximize2
+                            })
+                            .tooltip(t(cx, maximize))
+                            .accessibility_label(t(cx, maximize))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_workspace_maximized(window, cx)
+                            })),
+                    ))
+                },
+            )
             .child(self.render_workspace_toggle(cx));
         div()
             .h(chrome::HEIGHT)

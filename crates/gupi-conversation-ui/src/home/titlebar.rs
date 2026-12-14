@@ -100,11 +100,11 @@ impl HomeView {
                     chrome::button("titlebar-new-conversation")
                         .icon(IconName::SquarePen)
                         .tooltip_with_action(
-                            t(cx, "conversation-new"),
+                            t(cx, "conversation-sidebar-new"),
                             &Run::new(Kind::New),
                             Some("Gupi"),
                         )
-                        .accessibility_label(t(cx, "conversation-new"))
+                        .accessibility_label(t(cx, "conversation-sidebar-new"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.new_conversation(window, cx);
                         })),
@@ -199,34 +199,49 @@ impl HomeView {
         }
         let history_bounds = self.panel_button_bounds[0].clone();
 
-        main = main
-            .child(div().flex_1())
-            .child(
-                div()
-                    .track_focus(&self.history_button_focus)
-                    .on_children_prepainted(move |bounds, _, _| {
-                        history_bounds.set(bounds.first().copied())
-                    })
-                    .child(chrome::control(
-                        "history-control",
-                        chrome::button("toggle-history")
-                            .icon(IconName::RotateCcwClock)
-                            .selected(self.pane_layout.visible(panes::Panel::History))
-                            .tooltip_with_action(
-                                t(cx, "conversation-history"),
-                                &Run::new(Kind::History),
-                                Some("Gupi"),
-                            )
-                            .accessibility_label(t(cx, "conversation-history"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_panel(panes::Panel::History, window, cx)
-                            })),
-                    )),
-            )
-            .when(!self.pane_layout.visible(panes::Panel::Workspace), |row| {
-                row.child(self.render_workspace_toggle(cx))
-            });
-
+        main = main.child(div().flex_1());
+        if key.is_some() && !temporary {
+            let history_label = t(
+                cx,
+                if self.pane_layout.history_overlay
+                    && cx.global::<layout::LayoutState>().history_pinned
+                {
+                    "history-close-unpin"
+                } else if self.pane_layout.visible(panes::Panel::History) {
+                    "history-close"
+                } else if self.pane_layout.dockable(panes::Panel::History) {
+                    "history-open"
+                } else {
+                    "history-peek"
+                },
+            );
+            main = main
+                .child(
+                    div()
+                        .track_focus(&self.history_button_focus)
+                        .on_children_prepainted(move |bounds, _, _| {
+                            history_bounds.set(bounds.first().copied())
+                        })
+                        .child(chrome::control(
+                            "history-control",
+                            chrome::button("toggle-history")
+                                .icon(IconName::RotateCcwClock)
+                                .selected(self.pane_layout.visible(panes::Panel::History))
+                                .tooltip_with_action(
+                                    history_label.clone(),
+                                    &Run::new(Kind::History),
+                                    Some("Gupi"),
+                                )
+                                .accessibility_label(history_label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_panel(panes::Panel::History, window, cx)
+                                })),
+                        )),
+                )
+                .when(!self.pane_layout.visible(panes::Panel::Workspace), |row| {
+                    row.child(self.render_workspace_toggle(cx))
+                });
+        }
         chrome::page_bar(cx).child(
             h_flex()
                 .size_full()
@@ -339,34 +354,33 @@ impl HomeView {
 
     pub(super) fn render_workspace_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let bounds = self.panel_button_bounds[1].clone();
+        let visible = self.pane_layout.visible(panes::Panel::Workspace);
+        let label = t(
+            cx,
+            if visible {
+                "workspace-close"
+            } else if self.pane_layout.temporary_workspace
+                || cx.global::<layout::LayoutState>().workspace_pinned
+            {
+                "workspace-return"
+            } else {
+                "workspace-open"
+            },
+        );
         div()
             .track_focus(&self.workspace_button_focus)
             .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
             .child(chrome::control(
                 "workspace-control",
                 chrome::button("toggle-workspace")
-                    .icon(if self.pane_layout.visible(panes::Panel::Workspace) {
+                    .icon(if visible {
                         IconName::PanelRightClose
                     } else {
                         IconName::PanelRightOpen
                     })
-                    .selected(self.pane_layout.visible(panes::Panel::Workspace))
-                    .tooltip(t(
-                        cx,
-                        if self.pane_layout.visible(panes::Panel::Workspace) {
-                            "workspace-close"
-                        } else {
-                            "workspace-open"
-                        },
-                    ))
-                    .accessibility_label(t(
-                        cx,
-                        if self.pane_layout.visible(panes::Panel::Workspace) {
-                            "workspace-close"
-                        } else {
-                            "workspace-open"
-                        },
-                    ))
+                    .selected(visible)
+                    .tooltip(label.clone())
+                    .accessibility_label(label)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_panel(panes::Panel::Workspace, window, cx)
                     })),

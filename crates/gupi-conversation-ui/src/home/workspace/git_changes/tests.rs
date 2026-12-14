@@ -530,17 +530,20 @@ fn git_rows_expose_button_names_and_only_groups_disclose(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn file_header_separates_reading_options_and_actions(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt as _;
     let (home, visual, _fixture) = mount(cx);
     visual.update(|window, cx| {
         home.update(cx, |home, cx| ready(home, window, cx));
     });
     visual.run_until_parked();
+    visual.simulate_resize(size(px(1280.), px(820.)));
+    visual.run_until_parked();
     visual.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            window.find("diff-toggle-file").bounds().right()
-                <= window.find("diff-previous-file").bounds().left()
-        );
+        window.render_frame(cx);
+        assert!(window.find("diff-toggle-file").visible());
+        assert!(window.try_find("diff-previous-file").is_none());
+        assert!(window.try_find("diff-next-file").is_none());
+        assert!(window.try_find_by_label(&t(cx, "diff-external")).is_none());
         let reason = t(cx, "diff-reading-options-narrow");
         assert_eq!(
             window.find("diff-reading-options").label(),
@@ -589,7 +592,12 @@ fn file_header_separates_reading_options_and_actions(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.update(|window, cx| {
         window.draw(cx).clear(cx);
-        for key in ["diff-copy-path", "diff-copy-content"] {
+        for key in [
+            "diff-previous-file",
+            "diff-next-file",
+            "diff-copy-path",
+            "diff-copy-content",
+        ] {
             assert!(window.try_find_by_label(&t(cx, key)).is_some());
         }
         assert!(
@@ -597,7 +605,7 @@ fn file_header_separates_reading_options_and_actions(cx: &mut TestAppContext) {
                 .try_find_by_label(&t(cx, "diff-copy-patch"))
                 .is_none()
         );
-        assert_eq!(window.find_all_by_label(&t(cx, "diff-external")).len(), 2);
+        assert_eq!(window.find_all_by_label(&t(cx, "diff-external")).len(), 1);
         home.update(cx, |view, cx| {
             assert!(matches!(
                 view.reader_menu_item(
@@ -611,6 +619,18 @@ fn file_header_separates_reading_options_and_actions(cx: &mut TestAppContext) {
             ));
         });
         assert!(window.try_find_by_label(&t(cx, "diff-wrap")).is_none());
+        let next = home.read(cx).active_git().unwrap().neighbors().1.unwrap();
+        let target = window
+            .find_by_label(&t(cx, "diff-next-file"))
+            .bounds()
+            .center();
+        window.pointer_move(target, None, cx);
+        window.pointer_down(target, MouseButton::Left, cx);
+        window.pointer_up(target, MouseButton::Left, cx);
+        assert_eq!(
+            home.read(cx).active_git().unwrap().selected.as_ref(),
+            Some(&next)
+        );
     });
 }
 
@@ -1193,6 +1213,18 @@ fn statistics_failure_marks_group_without_retaining_obsolete_membership(cx: &mut
 #[gpui_kit::test]
 fn session_switch_retains_git_body_and_cwd_rebuild_is_owner_scoped(cx: &mut TestAppContext) {
     let (home, visual, fixture) = mount(cx);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        // The mount opened Git temporarily. Remember the workspace explicitly
+        // before testing focus restoration across conversations.
+        window.click("toggle-workspace", cx);
+        window.click("toggle-workspace", cx);
+        assert!(
+            cx.global::<gupi_settings::layout::LayoutState>()
+                .workspace_pinned
+        );
+    });
+    visual.run_until_parked();
     visual.update(|window, cx| {
         home.update(cx, |home, cx| {
             ready(home, window, cx);

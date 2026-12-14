@@ -1832,8 +1832,25 @@ fn tab_drag_escape_structure_session_and_deactivation_end_both_owners(cx: &mut T
             assert!(!home.read(cx).workspace_tab_drag_active());
             assert!(!cx.has_active_drag());
             if kind == 3 {
+                // Viewing a change was temporary. Switching away ends that request,
+                // but reopening the workspace must preserve the original tabs.
+                assert!(
+                    !home
+                        .read(cx)
+                        .pane_layout
+                        .visible(crate::home::panes::Panel::Workspace)
+                );
+                assert!(!home.read(cx).workspace_region.contains_focused(window, cx));
                 state.update(cx, |state, _| *state.selected_for_test() = Some("a".into()));
                 home.update(cx, |home, cx| home.sync(true, window, cx));
+                assert!(
+                    !home
+                        .read(cx)
+                        .pane_layout
+                        .visible(crate::home::panes::Panel::Workspace)
+                );
+                window.click("toggle-workspace", cx);
+                assert_eq!(home.read(cx).views["a"].workspace.order, order);
             }
         });
     }

@@ -1,6 +1,7 @@
 use crate::home::panes::tests::setup_initialized;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, ClipboardItem, ElementId, TestAppContext, Window};
+use gupi_conversation::conversation::test_support::CoreRead;
 use gupi_conversation::conversation::{Session, SessionError};
 use gupi_conversation::session_catalog::SessionInfo;
 use gupi_settings::config::AppLanguage;
@@ -174,16 +175,24 @@ fn project_and_session_menus_act_on_the_row_without_selecting_it(cx: &mut TestAp
             Some("/fixtures/history/session-1.jsonl")
         );
 
-        let state = home.read(cx).state.read(cx);
-        assert_eq!(state.selected().as_deref(), Some("session-0"));
+        let state = home.read(cx).state.clone();
+        let conversations = state.read(cx);
+        assert_eq!(conversations.selected().as_deref(), Some("session-0"));
         assert!(
-            !state
+            !conversations
                 .sessions()
                 .values()
                 .any(|session| session.has_instance())
         );
         assert_eq!(window.find(project_id("project")).expanded(), Some(true));
 
+        // Keep session loading pending on the test executor when the row is opened.
+        state.update(cx, |state, cx| {
+            let target = state.sessions_for_test().get_mut("session-1").unwrap();
+            *target.core_read_for_test() = CoreRead::CheckingFile {
+                _task: cx.spawn(async |_, _| std::future::pending().await),
+            };
+        });
         window.click(other, cx);
         assert_eq!(
             home.read(cx).state.read(cx).selected().as_deref(),

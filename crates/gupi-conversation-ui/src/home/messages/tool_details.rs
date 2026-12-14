@@ -517,7 +517,18 @@ mod tests {
     #[test]
     fn tool_preview_omits_repeated_titles_and_copies_recorded_output_in_full() {
         let shell = tool("bash", json!({"command":"node --version"}), Value::Null);
-        assert!(!super::has_detail(&shell));
+        assert!(super::has_detail(&shell));
+        let silent = super::document(&shell);
+        let preview = super::preview(&shell, &silent);
+        let command = preview.input.unwrap();
+        assert_eq!(command.text.unwrap().text, "node --version");
+        assert_eq!(command.section.copy_text(), "node --version");
+        assert!(!preview.needs_record);
+        assert!(!super::has_detail(&tool(
+            "bash",
+            json!({"command":"  "}),
+            Value::Null
+        )));
         assert!(!super::has_detail(&tool(
             "extension",
             json!({}),

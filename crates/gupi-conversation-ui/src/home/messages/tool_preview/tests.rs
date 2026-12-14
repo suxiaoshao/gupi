@@ -24,6 +24,7 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
         cx.set_global(TestLayoutDirectory(layout_directory.path().into()));
     });
     let first_output = "oldest\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\n";
+    let silent = format!("Set-Location '{}end'", "目录/".repeat(48));
     let state = cx.new(|cx| {
         let mut state = ConversationState::temporary("unused".into(), cx);
         let mut session = Session::new(
@@ -34,10 +35,12 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
             json!({"role":"user","timestamp":1,"content":"Compare versions"}),
             json!({"role":"assistant","timestamp":2,"stopReason":"toolUse","content":[
                 {"type":"toolCall","name":"bash","id":"first","arguments":{"command":"local --version"}},
+                {"type":"toolCall","name":"powershell","id":"silent","arguments":{"command":silent}},
                 {"type":"toolCall","name":"bash","id":"second","arguments":{"command":"ci --version"}},
                 {"type":"toolCall","name":"extension","id":"empty","arguments":{}}
             ]}),
             json!({"role":"toolResult","timestamp":3,"toolCallId":"first","toolName":"bash","content":[{"type":"text","text":first_output}]}),
+            json!({"role":"toolResult","timestamp":4,"toolCallId":"silent","toolName":"powershell","content":[]}),
             json!({"role":"toolResult","timestamp":4,"toolCallId":"second","toolName":"bash","content":[{"type":"text","text":"v24.18.0"}]}),
             json!({"role":"toolResult","timestamp":5,"toolCallId":"empty","toolName":"extension","content":[]}),
             json!({"role":"assistant","timestamp":6,"stopReason":"stop","content":"Done"}),
@@ -73,6 +76,20 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
                 .try_find(disclosure("a-tool-preview-tool-empty"))
                 .is_none()
         );
+        let silent_step = disclosure("a-tool-preview-tool-silent");
+        window.click(silent_step.clone(), cx);
+        assert!(
+            window
+                .find("tool-preview-a-tool-silent-input-body")
+                .visible()
+        );
+        window.click("tool-preview-a-tool-silent-input-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(silent.clone())
+        );
+        assert!(window.try_find("tool-record-a-tool-silent").is_some());
+        window.click(silent_step, cx);
         window.click(disclosure("a-tool-preview-tool-first"), cx);
         let copy = window.find("tool-preview-a-tool-first-output-copy");
         assert!(copy.visible());

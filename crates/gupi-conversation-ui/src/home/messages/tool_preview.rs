@@ -78,11 +78,6 @@ impl HomeView {
             .input
             .filter(|input| input.text.is_none())
             .and_then(|input| copy_section(key, tool, input, cx));
-        let (output_command, summary_command) = if preview.output.is_some() {
-            (command, None)
-        } else {
-            (None, command)
-        };
 
         v_flex()
             .w_full()
@@ -128,17 +123,10 @@ impl HomeView {
                 body.child(render_section(key, tool, input, None, cx))
             })
             .when_some(preview.output, |body, output| {
-                body.child(render_section(key, tool, output, output_command, cx))
+                body.child(render_section(key, tool, output, command, cx))
             })
-            .when(needs_record || summary_command.is_some(), |body| {
-                body.child(
-                    h_flex()
-                        .gap_2()
-                        .children(summary_command)
-                        .when(needs_record, |actions| {
-                            actions.child(self.tool_record_button(key, tool, cx))
-                        }),
-                )
+            .when(needs_record, |body| {
+                body.child(h_flex().child(self.tool_record_button(key, tool, cx)))
             })
             .into_any_element()
     }

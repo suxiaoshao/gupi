@@ -52,7 +52,7 @@ pub(in crate::home::messages) fn has_detail(tool: &Tool) -> bool {
         ToolKind::Other => recorded_value(args),
         ToolKind::Shell => args["command"]
             .as_str()
-            .is_some_and(|command| !command.trim().is_empty() && !title_contains(tool, command)),
+            .is_some_and(|command| !command.trim().is_empty()),
         ToolKind::Write => recorded_value(&args["content"]),
         ToolKind::Edit => {
             recorded_patch(tool)
@@ -220,16 +220,12 @@ pub(in crate::home::messages) fn preview<'a>(tool: &Tool, document: &'a Document
         match section.id {
             "input" | "old" | "new" if preview.patch => {}
             "input" | "old" | "new" if preview.input.is_none() => {
-                let text = if kind == ToolKind::Shell && title_contains(tool, source) {
-                    None
-                } else if kind == ToolKind::Other && !tool.args.as_ref().is_some_and(recorded_value)
-                {
+                if kind == ToolKind::Other && !tool.args.as_ref().is_some_and(recorded_value) {
                     continue;
-                } else {
-                    Some(Excerpt::input(source))
-                };
-                preview.needs_record |= text.is_some_and(|text| text.omitted);
-                preview.input = Some(section_view(text));
+                }
+                let text = Excerpt::input(source);
+                preview.needs_record |= text.omitted;
+                preview.input = Some(section_view(Some(text)));
             }
             "output" if preview.output.is_none() => {
                 let direction = if kind == ToolKind::Shell || tool.status == ToolStatus::Failed {
@@ -244,6 +240,17 @@ pub(in crate::home::messages) fn preview<'a>(tool: &Tool, document: &'a Document
             "additional" if !recorded_value(&tool.result["details"]) => {}
             _ => preview.needs_record = true,
         }
+    }
+    // A clipped title is never the only way to read a silent command. Short
+    // commands with output can share the output header's copy actions.
+    if kind == ToolKind::Shell
+        && preview.output.is_some()
+        && let Some(input) = &mut preview.input
+        && input
+            .text
+            .is_some_and(|text| title_contains(tool, text.text))
+    {
+        input.text = None;
     }
     preview
 }

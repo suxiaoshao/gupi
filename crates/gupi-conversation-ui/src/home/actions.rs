@@ -169,6 +169,7 @@ impl HomeView {
             Kind::ShowMain => window.dispatch_action(Box::new(menus::ShowMainWindow), cx),
             Kind::Quit => window.dispatch_action(Box::new(menus::Quit), cx),
             Kind::Sidebar => {
+                self.pane_motion.transition();
                 self.show_sidebar = !self.show_sidebar;
                 if !self.show_sidebar {
                     self.focus_composer(window, cx);

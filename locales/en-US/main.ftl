@@ -95,7 +95,9 @@ conversation-sidebar-show-project = Show project folder
 conversation-sidebar-copy-project-path = Copy project folder path
 conversation-sidebar-show-session = Show session file
 conversation-sidebar-copy-session-path = Copy session file path
-conversation-sidebar-current-project = Current project
+conversation-sidebar-expand-project = Expand project conversations
+conversation-sidebar-collapse-project = Collapse project conversations
+conversation-sidebar-collapse-keep-current = Collapse other conversations and keep the current one
 conversation-sidebar-project-unread =
     { $count ->
         [one] One unread conversation
@@ -1317,8 +1319,6 @@ workspace-open-change = Open { $path } in the workspace
 history-open = Open conversation history
 history-peek = Preview conversation history
 history-close = Close conversation history
-history-close-unpin = Close history and unpin it in wide windows
-history-unpin = Unpin in wide windows
 workspace-return = Return to workspace
 history-panel-title = History
 history-panel-options = History options

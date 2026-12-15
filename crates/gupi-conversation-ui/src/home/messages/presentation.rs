@@ -275,6 +275,7 @@ fn reveal_group_step(
     id: String,
     group: GroupScroll,
     history: Rc<RefCell<Option<String>>>,
+    landing: Option<Rc<landing::Request>>,
 ) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
@@ -287,10 +288,13 @@ fn reveal_group_step(
                 .intersect(&window.content_mask().bounds);
             let opening = (window.rem_size() * 2.5).min(viewport.size.height);
             let historical = history.borrow().as_deref() == Some(&id);
-            if (!historical && state.target.borrow().as_deref() != Some(&id))
-                || opening.is_zero()
-                || bounds.size.height < opening
-            {
+            if !historical && state.target.borrow().as_deref() != Some(&id) {
+                return;
+            }
+            if opening.is_zero() || bounds.size.height < opening {
+                if historical && let Some(request) = &landing {
+                    request.wait_for_inner_scroll();
+                }
                 return;
             }
             let offset = state.handle.offset();
@@ -309,6 +313,9 @@ fn reveal_group_step(
                 state.target.borrow_mut().take();
             }
             if y != offset.y {
+                if historical && let Some(request) = &landing {
+                    request.wait_for_inner_scroll();
+                }
                 window.defer(cx, move |window, _| {
                     if state.handle.offset() == offset {
                         state.handle.set_offset(point(offset.x, y));
@@ -432,12 +439,37 @@ impl HomeView {
         &self,
         (key, row): (&str, &str),
         id: &str,
-        heading: TraceHeading,
+        mut heading: TraceHeading,
         default: bool,
         build_body: impl FnOnce() -> AnyElement,
         cx: &App,
     ) -> AnyElement {
         let view = &self.views[key];
+        let landing = view
+            .history_landing
+            .current(view.preview.as_deref())
+            .filter(|request| request.matches(row, Some(id)))
+            .cloned();
+        if let Some(request) = landing.clone() {
+            let group = heading.group.clone();
+            heading.line = heading.line.relative().child(
+                canvas(
+                    move |bounds, window, _| {
+                        let offset = group.as_ref().and_then(|group| {
+                            group
+                                .0
+                                .borrow()
+                                .as_ref()
+                                .map(|state| state.handle.offset().y)
+                        });
+                        request.measure(bounds, offset, window);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
         let open = heading.locked || view.process_open.get(id).copied().unwrap_or(default);
         let body = TraceCollapsibleContent::new().when(open, |body| body.child(build_body()));
         if heading.locked {
@@ -483,7 +515,10 @@ impl HomeView {
                         });
                     }
                     home.set_process_open(&key, &row, &id, default, next, cx);
-                    home.views[&key].history_tool_reveal.borrow_mut().take();
+                    if let Some(view) = home.views.get_mut(&key) {
+                        view.history_tool_reveal.borrow_mut().take();
+                        view.history_landing.clear();
+                    }
                     if let Some(group) = &heading.group
                         && let Some(scroll) = group.0.borrow().as_ref()
                     {
@@ -508,7 +543,7 @@ impl HomeView {
             .min_w_0()
             .child(disclosure)
             .when_some(reveal, |step, group| {
-                step.child(reveal_group_step(reveal_id, group, history))
+                step.child(reveal_group_step(reveal_id, group, history, landing))
             })
             .into_any_element()
     }

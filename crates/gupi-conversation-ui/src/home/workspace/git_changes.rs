@@ -153,6 +153,26 @@ fn kind_key(kind: ChangeKind) -> &'static str {
     }
 }
 impl GitTab {
+    pub(super) fn render_list_exit(&self, cx: &App) -> Div {
+        let list = self.list.read(cx);
+        v_flex()
+            .size_full()
+            .px_3()
+            .child(div().h_10().child(t(cx, "workspace-git-changes")))
+            .child(exit_rows(
+                list.scroll_handle(),
+                &list.delegate().items,
+                |item| {
+                    let title = match item {
+                        Item::Group(group, ..) => t(cx, group.key()),
+                        Item::Directory(dir, ..) => dir.path.display().to_string(),
+                        Item::File(row, ..) => row.label.clone(),
+                    };
+                    div().text_sm().truncate().child(title).into_any_element()
+                },
+            ))
+    }
+
     fn quote_path(&self) -> Option<PathBuf> {
         let loaded = self.current_body()?;
         Some(self.repository.as_ref()?.root().join(loaded.entry.path()))
@@ -707,7 +727,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_temporary_list(false);
+        self.leave_workspace_list();
         self.fit_workspace_layout(window, cx);
         if let Some(tab) = self.git_mut()
             && tab.rows.iter().any(|r| r.path == path)

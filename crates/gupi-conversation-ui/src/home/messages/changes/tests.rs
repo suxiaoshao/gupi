@@ -1853,6 +1853,9 @@ fn tab_drag_escape_structure_session_and_deactivation_end_both_owners(cx: &mut T
                 assert_eq!(home.read(cx).views["a"].workspace.order, order);
             }
         });
+        if kind == 3 {
+            crate::home::panes::tests::finish_panel_transition(visual);
+        }
     }
 }
 #[gpui_kit::test]

@@ -197,12 +197,31 @@ impl HomeView {
             .collect::<Vec<_>>();
         let view = self.views.get(&key)?;
         let handle = view.attachment_scroll.clone();
+        let fade = cx
+            .theme()
+            .background
+            .blend(crate::composer::composer_background(cx));
+        let geometry = (handle.offset().x, handle.max_offset().x);
+        let owner = cx.entity_id();
+        let group = AttachmentGroup::new(SharedString::from(format!("composer-attachments-{key}")))
+            .py_0()
+            .track_scroll(&handle)
+            .children(children);
+        if !fade.is_opaque() {
+            return Some(group.into_any_element());
+        }
         Some(
-            AttachmentGroup::new(SharedString::from(format!("composer-attachments-{key}")))
-                // InputGroup's BlockStart addon already owns the attachment inset.
-                .py_0()
-                .track_scroll(&handle)
-                .children(children)
+            div()
+                .w_full()
+                .min_w_0()
+                .child(group.with_edge_fade(fade))
+                .on_children_prepainted(move |_, window, _| {
+                    // Kit reads the scroll extent before layout. Resize and
+                    // removal can change it without a wheel event.
+                    if geometry != (handle.offset().x, handle.max_offset().x) {
+                        window.on_next_frame(move |_, cx| cx.notify(owner));
+                    }
+                })
                 .into_any_element(),
         )
     }
@@ -237,3 +256,6 @@ fn format_file_size(bytes: u64) -> String {
     let number = format!("{value:.1}");
     format!("{} {}", number.trim_end_matches(".0"), units[unit])
 }
+
+#[cfg(test)]
+mod tests;

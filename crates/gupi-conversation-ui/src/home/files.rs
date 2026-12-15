@@ -236,6 +236,62 @@ pub(super) struct Files {
 }
 
 impl Files {
+    pub(super) fn render_exit(&self, cx: &App) -> impl IntoElement {
+        let list = self.list.read(cx);
+        let title = self
+            .root
+            .file_name()
+            .unwrap_or(self.root.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        v_flex()
+            .size_full()
+            .child(
+                div()
+                    .h_9()
+                    .px_3()
+                    .flex_none()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(title),
+            )
+            .child(workspace::exit_rows(
+                list.scroll_handle(),
+                &list.delegate().rows,
+                |row| {
+                    let title = row.status.map(|key| t(cx, key)).unwrap_or_else(|| {
+                        row.path
+                            .file_name()
+                            .unwrap_or(row.path.as_os_str())
+                            .to_string_lossy()
+                            .into_owned()
+                    });
+                    let icon = if row.kind == directory::Kind::Directory {
+                        if row.expanded {
+                            IconName::FolderOpen
+                        } else {
+                            IconName::Folder
+                        }
+                    } else {
+                        IconName::FileText
+                    };
+                    h_flex()
+                        .debug_selector({
+                            let name = title.clone();
+                            move || format!("files-exit-{name}")
+                        })
+                        .h_full()
+                        .gap_2()
+                        .pl(rems(0.75 + row.depth as f32))
+                        .pr_3()
+                        .child(Icon::new(icon).size_4().flex_none())
+                        .child(div().text_sm().truncate().child(title))
+                        .into_any_element()
+                },
+            ))
+    }
+
     pub(super) fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let owner = cx.weak_entity();
         let list = cx.new(|inner| {
@@ -663,6 +719,70 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext, px, size};
     use std::path::PathBuf;
+
+    #[gpui_kit::test]
+    fn closing_workspace_preserves_the_scrolled_file_tree(cx: &mut TestAppContext) {
+        let mut layout = gupi_settings::layout::LayoutState::default();
+        layout.workspace_pinned = true;
+        let (home, visual) =
+            crate::home::panes::tests::setup_initialized(cx, layout, false, |home, window, cx| {
+                cx.set_reduce_motion(false);
+                home.update(cx, |home, cx| {
+                    let tree = home.files().unwrap();
+                    tree.update(cx, |tree, cx| {
+                        let root = tree.root.clone();
+                        let entries = (0..100)
+                            .map(|i| Entry {
+                                path: root.join(format!("{i:03}")),
+                                kind: Kind::Directory,
+                                link: false,
+                                target: None,
+                                error: None,
+                            })
+                            .collect();
+                        tree.install(
+                            tree.generation,
+                            root,
+                            Ok(Directory {
+                                entries,
+                                incomplete: false,
+                            }),
+                            window,
+                            cx,
+                        );
+                    });
+                    home.select_workspace_tab(None, window, cx);
+                });
+            });
+        let top = visual.update(|window, cx| {
+            let tree = home.read(cx).files().unwrap();
+            let list = tree.read(cx).list.clone();
+            list.read(cx).scroll_handle().scroll_to_bottom();
+            window.render_frame(cx);
+            list.read(cx)
+                .scroll_handle()
+                .scroll_to_item(50, gpui_kit::ScrollStrategy::Top);
+            window.render_frame(cx);
+            let scroll = list.read(cx).scroll_handle();
+            assert!(scroll.offset().y < px(0.));
+            let path = tree.read(cx).root.join("050");
+            let row = window.find(gpui_kit::ElementId::Path(path.into()));
+            assert!(row.visible());
+            let top = row.bounds().top();
+            window.click("toggle-workspace", cx);
+            top
+        });
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(32));
+        visual.update(|window, cx| window.render_frame(cx));
+        let first = visual.debug_bounds("files-exit-050").unwrap();
+        assert!(
+            (first.top() - top).abs() <= px(1.),
+            "tree jumped from {top:?} to {first:?}"
+        );
+        assert!(visual.debug_bounds("files-exit-000").is_none());
+    }
 
     #[gpui_kit::test]
     fn conversations_own_independent_file_trees_and_source_previews(cx: &mut TestAppContext) {

@@ -103,6 +103,7 @@ pub(in crate::home) struct Frame {
     pub rows: Vec<(usize, Bounds<Pixels>)>,
     pub serial: u64,
     pub host: Option<Bounds<Pixels>>,
+    pub track: Option<Bounds<Pixels>>,
 }
 pub(in crate::home) struct ViewportFrame {
     pub revision: u64,

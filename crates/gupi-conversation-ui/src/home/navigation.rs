@@ -3,12 +3,15 @@ use super::actions::Run;
 use super::*;
 use fluent_bundle::FluentArgs;
 use gpui_kit::base::Button as NavigationButton;
+use gpui_kit::base::RoleOverride;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::Collapsible as CollapsibleTrait;
 use gpui_kit::component::Icon;
 use gpui_kit::component::StyledExt;
+use gpui_kit::component::button::ButtonCustomVariant;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::menu::DropdownMenu;
@@ -27,12 +30,16 @@ use gupi_conversation::session_catalog::SessionInfo;
 use gupi_settings::commands as menus;
 use gupi_settings::i18n::t_with_args;
 use std::path::Path;
+use std::rc::Rc;
 
 type SessionRow = (String, SessionInfo, Activity, bool);
 
 #[derive(Clone)]
 enum NavigationItem {
-    Project(Entity<ProjectView>),
+    Project {
+        view: Entity<ProjectView>,
+        interactive: bool,
+    },
     Loading {
         progress: Option<ScanProgress>,
     },
@@ -40,6 +47,7 @@ enum NavigationItem {
         error: String,
         owner: WeakEntity<HomeView>,
         can_retry: bool,
+        interactive: bool,
     },
     Empty,
 }
@@ -58,13 +66,21 @@ impl SidebarItem for NavigationItem {
         _window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        match self {
-            Self::Project(project) => project.into_any_element(),
+        let id = id.into();
+        let content = match self {
+            Self::Project { view, interactive } => {
+                if interactive {
+                    view.into_any_element()
+                } else {
+                    view.read(cx).0.render(None, cx).into_any_element()
+                }
+            }
             Self::Loading { progress } => catalog_loading(progress, false, cx),
             Self::Failed {
                 error,
                 owner,
                 can_retry,
+                interactive,
             } => v_flex()
                 .min_w_0()
                 .items_start()
@@ -83,18 +99,27 @@ impl SidebarItem for NavigationItem {
                         .small()
                         .label(t(cx, "action-retry"))
                         .disabled(!can_retry)
-                        .on_click(move |_, window, cx| run(Kind::Scan, &owner, window, cx)),
+                        .when(interactive, |button| {
+                            button
+                                .on_click(move |_, window, cx| run(Kind::Scan, &owner, window, cx))
+                        })
+                        .when(!interactive, passive_button),
                 )
                 .into_any_element(),
             Self::Empty => div()
-                .id(id)
+                .id(id.clone())
                 .px_2()
                 .py_4()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(t(cx, "conversation-catalog-empty"))
                 .into_any_element(),
-        }
+        };
+        // The Kit list adds a top inset to the first item, even with a header.
+        // Keep a small gap between the Projects heading and its first row.
+        div()
+            .when(id == ElementId::from(0usize), |row| row.mt(rems(-0.5)))
+            .child(content)
     }
 }
 
@@ -161,62 +186,129 @@ fn navigation_row(
     id: impl Into<ElementId>,
     label: String,
     icon: Option<IconName>,
-    active: bool,
+    selected: bool,
+    interactive: bool,
     cx: &App,
-    action: impl Fn(&mut Window, &mut App) + 'static,
 ) -> NavigationButton {
+    let project = icon.is_some();
+    let theme = cx.theme();
     NavigationButton::new(id)
         .flex_1()
         .min_w_0()
         .h_7()
-        .px_2()
+        .pl_1()
+        .pr_1()
         .items_center()
-        .gap_x_2()
+        .gap_x_1p5()
         .overflow_hidden()
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .text_sm()
-        .text_color(cx.theme().sidebar_foreground.opacity(0.7))
-        .accessibility_label(label.clone())
-        .cursor_pointer()
-        .when(active, |row| {
-            row.font_medium()
-                .bg(cx.theme().tokens.sidebar_accent.background)
-                .text_color(cx.theme().sidebar_accent_foreground)
+        .text_color(if selected {
+            theme.sidebar_accent_foreground
+        } else if project {
+            theme.sidebar_foreground
+        } else {
+            theme.muted_foreground
         })
-        .hover(|row| {
-            row.bg(cx.theme().tokens.sidebar_accent.background.opacity(0.8))
-                .text_color(cx.theme().sidebar_accent_foreground)
+        .when(selected, |row| row.font_semibold())
+        .when(interactive, |row| {
+            row.accessibility_label(label.clone())
+                .cursor_pointer()
+                .focus_visible(|row| row.border_color(theme.ring))
         })
-        .focus_visible(|row| row.border_color(cx.theme().ring))
-        .on_click(move |_, window, cx| action(window, cx))
+        .when(!interactive, |row| {
+            row.focusable(false).role(RoleOverride::Presentational)
+        })
         .when_some(icon, |row, icon| {
-            row.child(Icon::new(icon).size_4().flex_none())
+            row.child(
+                Icon::new(icon)
+                    .size(rems(0.875))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            )
         })
-        .child(Label::new(label).text_sm().truncate().flex_1().min_w_0())
-}
-fn row_shell(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .w_full()
-        .min_w_0()
-        .h_7()
-        .flex_none()
-        .pr_1()
-        .rounded(cx.theme().radius)
-        .when(selected, |row| {
-            row.bg(cx.theme().tokens.sidebar_accent.background)
-        })
+        .child(sidebar_label(label))
 }
 
-fn row_menu_button(id: impl Into<ElementId>, label: String) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .icon(IconName::Ellipsis)
-        .tooltip(label.clone())
-        .accessibility_label(label)
+fn sidebar_label(label: String) -> impl IntoElement {
+    // The base button's single-em line box clips descenders inside truncate().
+    div()
+        .flex_1()
+        .min_w_0()
+        .line_height(rems(1.25))
+        .truncate()
+        .child(label)
+}
+
+type BuildRowMenu = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
+
+#[derive(IntoElement)]
+struct SidebarRow {
+    id: ElementId,
+    body: NavigationButton,
+    selected: bool,
+    menu: Option<(ElementId, String, Rc<BuildRowMenu>)>,
+}
+
+impl RenderOnce for SidebarRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        const ROW_GROUP: &str = "sidebar-row";
+        let theme = cx.theme();
+        let accent = theme.tokens.sidebar_accent.background;
+        let hover = accent.opacity(0.65);
+        let foreground = theme.sidebar_foreground;
+        let menu_icon = || {
+            div()
+                .id("more-icon")
+                .opacity(0.45)
+                .group_hover(ROW_GROUP, |icon| icon.opacity(1.))
+                .child(
+                    Icon::new(IconName::Ellipsis)
+                        .size(rems(0.9375))
+                        .text_color(foreground),
+                )
+        };
+        let row = h_flex()
+            .id((self.id.clone(), "row"))
+            .w_full()
+            .min_w_0()
+            .h_7()
+            .flex_none()
+            .pr_0p5()
+            .rounded(theme.radius)
+            .when(self.selected, |row| row.bg(accent))
+            .child(self.body);
+        let Some((menu_id, label, build_menu)) = self.menu else {
+            return row
+                .child(h_flex().size_6().justify_center().child(menu_icon()))
+                .into_any_element();
+        };
+        let trigger = Button::new(menu_id)
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(foreground)
+                    .hover(foreground.opacity(0.09))
+                    .active(foreground.opacity(0.12)),
+            )
+            .xsmall()
+            .size_6()
+            .p_0()
+            .tooltip(label.clone())
+            .accessibility_label(label)
+            .child(menu_icon());
+        let dropdown_menu = build_menu.clone();
+        row.group(ROW_GROUP)
+            .when(!self.selected, |row| row.hover(|row| row.bg(hover)))
+            .child(trigger.dropdown_menu(move |menu, window, cx| dropdown_menu(menu, window, cx)))
+            .context_menu(move |menu, window, cx| build_menu(menu, window, cx))
+            .into_any_element()
+    }
+}
+
+fn passive_button(button: Button) -> Button {
+    button.tab_stop(false).role(RoleOverride::Presentational)
 }
 
 struct ProjectItem {
@@ -230,10 +322,12 @@ struct ProjectItem {
     owner: WeakEntity<HomeView>,
 }
 impl ProjectItem {
-    fn render(&self, focus: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
+    fn render(&self, focus: Option<&FocusHandle>, cx: &App) -> impl IntoElement + use<> {
+        let interactive = focus.is_some();
         let activity = if self.closed {
             self.rows
                 .iter()
+                .filter(|(key, ..)| self.selected.as_ref() != Some(key))
                 .map(|(_, _, activity, _)| *activity)
                 .max()
                 .unwrap_or(Activity::Idle)
@@ -241,29 +335,46 @@ impl ProjectItem {
             Activity::Idle
         };
         let unread = self.rows.iter().filter(|(_, _, _, unread)| *unread).count();
-        let current_project = self.closed && self.selected.is_some();
         let path = self.cwd.clone();
         let owner = self.owner.clone();
-        let tooltip = path.to_string_lossy().into_owned();
+        let tooltip = interactive.then(|| {
+            let action = t(
+                cx,
+                if self.closed {
+                    "conversation-sidebar-expand-project"
+                } else if self.selected.is_some() {
+                    "conversation-sidebar-collapse-keep-current"
+                } else {
+                    "conversation-sidebar-collapse-project"
+                },
+            );
+            format!("{action}\n{}", path.display())
+        });
         let project_id = ElementId::from(std::sync::Arc::<Path>::from(self.cwd.as_path()));
         let header = navigation_row(
             (project_id.clone(), "project"),
             self.label.clone(),
             Some(if self.closed {
-                IconName::ChevronRight
+                IconName::Folder
             } else {
-                IconName::ChevronDown
+                IconName::FolderOpen
             }),
             false,
+            interactive,
             cx,
-            move |window, cx| {
-                let _ = owner.update(cx, |this, cx| this.toggle_project(&path, window, cx));
-            },
         )
-        .track_focus(focus)
-        .aria_expanded(!self.closed)
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .children(current_project.then(|| current_project_mark(cx)))
+        .when_some(focus, |button, focus| {
+            button
+                .track_focus(focus)
+                .aria_expanded(!self.closed)
+                .when_some(tooltip, |button, tooltip| {
+                    button
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |this, cx| this.toggle_project(&path, window, cx));
+                })
+        })
         .children((unread > 0).then(|| {
             let label = counted(cx, "conversation-sidebar-project-unread", unread);
             div()
@@ -299,30 +410,39 @@ impl ProjectItem {
                 cx,
             )
         };
-        let header = row_shell((project_id.clone(), "project-row"), false, cx)
-            .child(header)
-            .child(
-                row_menu_button((project_id.clone(), "project-menu"), menu_label)
-                    .dropdown_menu(build_menu.clone()),
-            )
-            .context_menu(build_menu);
+        let header = SidebarRow {
+            id: (project_id.clone(), "project").into(),
+            body: header,
+            selected: false,
+            menu: interactive.then(|| {
+                (
+                    (project_id.clone(), "project-menu").into(),
+                    menu_label,
+                    Rc::new(build_menu) as Rc<BuildRowMenu>,
+                )
+            }),
+        };
         let mut content = v_flex()
             .id((project_id.clone(), "project-group"))
             .w_full()
             .min_w_0()
-            .pb_1()
+            .pb_0p5()
             .child(header);
-        if self.closed {
+        if self.closed && self.selected.is_none() {
             return content;
         }
 
         let mut children = v_flex()
             .min_w_0()
             .border_l_1()
-            .border_color(cx.theme().sidebar_border)
-            .gap_1()
+            .border_color(if self.closed {
+                transparent_black()
+            } else {
+                cx.theme().sidebar_border
+            })
+            .gap_0p5()
             .ml_3()
-            .pl_2()
+            .pl_1p5()
             .py_0p5();
         let mut overflow = 0;
         // Also show the selected session at its normal position if it is
@@ -330,7 +450,11 @@ impl ProjectItem {
         const PREVIEW_ROWS: usize = 5;
         for (index, (key, info, activity, unread)) in self.rows.iter().enumerate() {
             let selected = self.selected.as_ref() == Some(key);
-            if index >= PREVIEW_ROWS && !selected {
+            if self.closed {
+                if !selected {
+                    continue;
+                }
+            } else if index >= PREVIEW_ROWS && !selected {
                 overflow += 1;
                 if !self.more {
                     continue;
@@ -346,11 +470,15 @@ impl ProjectItem {
                 title.clone(),
                 None,
                 selected,
+                interactive,
                 cx,
-                move |_, cx| state.update(cx, |s, cx| s.open(&open_key, cx)),
             )
-            .aria_selected(selected)
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .when(interactive, |button| {
+                button
+                    .aria_selected(selected)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| state.update(cx, |s, cx| s.open(&open_key, cx)))
+            })
             .when(*unread || *activity != Activity::Idle, |row| {
                 row.child(
                     h_flex()
@@ -373,76 +501,66 @@ impl ProjectItem {
             let menu_key = key.clone();
             let menu_state = self.state.clone();
             let menu_owner = self.owner.clone();
-            let fallback = if self.rows.len() > 1 {
-                Some(focus.clone())
-            } else {
-                self.owner
-                    .upgrade()
-                    .and_then(|home| home.read(cx).navigation.search_focus.clone())
-            };
-            let build_menu = move |menu, _: &mut Window, cx: &mut Context<PopupMenu>| {
-                session_menu_with_focus(
-                    menu,
-                    menu_key.clone(),
-                    menu_state.clone(),
-                    menu_owner.clone(),
-                    fallback.clone(),
-                    cx,
-                )
-            };
-            children = children.child(
-                row_shell((row_id.clone(), "row"), selected, cx)
-                    .child(body)
-                    .child(
-                        row_menu_button((row_id, "menu"), menu_label)
-                            .dropdown_menu(build_menu.clone()),
+            let menu = focus.map(|focus| {
+                let fallback = if self.rows.len() > 1 {
+                    Some(focus.clone())
+                } else {
+                    self.owner
+                        .upgrade()
+                        .and_then(|home| home.read(cx).navigation.search_focus.clone())
+                };
+                let build_menu: Rc<BuildRowMenu> = Rc::new(move |menu, _, cx| {
+                    session_menu_with_focus(
+                        menu,
+                        menu_key.clone(),
+                        menu_state.clone(),
+                        menu_owner.clone(),
+                        fallback.clone(),
+                        cx,
                     )
-                    .context_menu(build_menu),
-            );
+                });
+                ((row_id.clone(), "menu").into(), menu_label, build_menu)
+            });
+            children = children.child(SidebarRow {
+                id: row_id,
+                body,
+                selected,
+                menu,
+            });
         }
         content = content.child(children);
         if overflow > 0 {
             let owner = self.owner.clone();
             let path = self.cwd.clone();
             content = content.child(
-                h_flex().ml_7().mt_1().h_7().min_w_0().child(
+                h_flex().ml_5().h_7().min_w_0().child(
                     Button::new((project_id, "show-more"))
                         .ghost()
-                        .small()
+                        .xsmall()
+                        .h_7()
+                        .text_color(cx.theme().muted_foreground)
                         .max_w_full()
                         .label(if self.more {
                             t(cx, "conversation-show-less")
                         } else {
                             counted(cx, "conversation-show-more", overflow)
                         })
-                        .on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |this, cx| {
-                                if !this.projects_with_more.remove(&path) {
-                                    this.projects_with_more.insert(path.clone());
-                                }
-                                this.sync_navigation_selection(cx);
-                            });
-                        }),
+                        .when(interactive, |button| {
+                            button.on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if !this.projects_with_more.remove(&path) {
+                                        this.projects_with_more.insert(path.clone());
+                                    }
+                                    this.sync_navigation_selection(cx);
+                                });
+                            })
+                        })
+                        .when(!interactive, passive_button),
                 ),
             );
         }
         content
     }
-}
-
-fn current_project_mark(cx: &App) -> impl IntoElement + use<> {
-    let label = t(cx, "conversation-sidebar-current-project");
-    div()
-        .id("current-project")
-        .flex_none()
-        .w_1()
-        .h_3()
-        .rounded_full()
-        .bg(cx.theme().primary)
-        .role(Role::Status)
-        .aria_label(label.clone())
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-        .test_support()
 }
 
 fn for_object(cx: &App, message: &str, parameter: &str, name: &str) -> String {
@@ -808,6 +926,7 @@ pub fn activity_mark(activity: Activity, cx: &App) -> AnyElement {
     let label = t(cx, key);
     div()
         .id("activity")
+        .test_support()
         .role(Role::Status)
         .aria_label(label.clone())
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
@@ -819,23 +938,91 @@ fn run(kind: Kind, owner: &WeakEntity<HomeView>, window: &mut Window, cx: &mut A
     let _ = owner.update(cx, |home, cx| home.run_action(&Run::new(kind), window, cx));
 }
 
-fn sidebar_button(id: &'static str, label: String, icon: IconName, kind: Kind) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
+fn sidebar_button(
+    id: &'static str,
+    label: String,
+    icon: IconName,
+    kind: Kind,
+    width: Pixels,
+    interactive: bool,
+    cx: &App,
+) -> NavigationButton {
+    let primary = kind == Kind::New;
+    let theme = cx.theme();
+    let foreground = if primary {
+        theme.sidebar_foreground
+    } else {
+        theme.muted_foreground
+    };
+    let tooltip_label = label.clone();
+    NavigationButton::new(id)
         .w_full()
         .h_7()
         .min_w_0()
-        .accessibility_label(label.clone())
-        .tooltip_with_action(label.clone(), &Run::new(kind), Some("Gupi"))
+        .px_1()
+        .rounded(theme.radius)
+        .text_sm()
+        .text_color(foreground)
+        .border_1()
+        .border_color(transparent_black())
+        .when(primary, |button| button.font_semibold())
+        .when(interactive, |button| {
+            button
+                .accessibility_label(label.clone())
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.tokens.sidebar_accent.background.opacity(0.65)))
+                .focus_visible(|style| style.border_color(theme.ring))
+                .tooltip(move |window, cx| {
+                    let tooltip = Tooltip::new(tooltip_label.clone());
+                    if kind == Kind::Settings {
+                        tooltip.action(&menus::ShowSettings, None).build(window, cx)
+                    } else {
+                        tooltip
+                            .action(&Run::new(kind), Some("Gupi"))
+                            .build(window, cx)
+                    }
+                })
+        })
+        .when(!interactive, |button| {
+            button.focusable(false).role(RoleOverride::Presentational)
+        })
         .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .child(Icon::new(icon).size_4().flex_none())
-                .child(Label::new(label).text_sm().truncate().min_w_0()),
+            Icon::new(icon)
+                .size_4()
+                .mr_2()
+                .flex_none()
+                .text_color(foreground),
         )
+        .child(sidebar_label(label))
+        .child(SidebarShortcut { kind, width })
+}
+
+#[derive(IntoElement)]
+struct SidebarShortcut {
+    kind: Kind,
+    width: Pixels,
+}
+
+impl RenderOnce for SidebarShortcut {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let content = (self.width >= window.rem_size() * 12.)
+            .then(|| {
+                if self.kind == Kind::Settings {
+                    Kbd::global_binding_for_action(&menus::ShowSettings, window)
+                } else {
+                    Kbd::binding_for_action(&Run::new(self.kind), Some("Gupi"), window)
+                }
+            })
+            .flatten();
+        div().flex_none().children(content.map(|kbd| {
+            kbd.bg(transparent_black())
+                .text_size(rems(0.6875))
+                .font_normal()
+                .px_0()
+                .ml_2()
+                .min_w_0()
+        }))
+    }
 }
 
 impl HomeView {
@@ -849,7 +1036,31 @@ impl HomeView {
         }
     }
 
-    pub(super) fn render_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_sidebar(
+        &self,
+        frame: panes::motion::Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let width = frame.edges.left;
+        let slot = div()
+            .debug_selector(|| "left-pane".into())
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .overflow_hidden()
+            .bg(cx.theme().sidebar);
+        if width == 0. {
+            return slot.into_any_element();
+        }
+        let content = div()
+            .debug_selector(|| "sidebar-sliding-content".into())
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .w(px(self.pane_layout.left));
+        let interactive = self.show_sidebar;
         #[cfg(feature = "performance")]
         let _span = tracing::debug_span!(target: "gupi::performance", "sidebar.render").entered();
         let state = self.state.read(cx);
@@ -874,17 +1085,23 @@ impl HomeView {
                 error: error.to_owned(),
                 owner: owner.clone(),
                 can_retry: can_scan,
+                interactive,
             });
         } else if groups.is_empty() && state.catalog().data().is_some() && !state.scanning() {
             items.push(NavigationItem::Empty);
         }
-        items.extend(groups.into_iter().map(NavigationItem::Project));
+        items.extend(
+            groups
+                .into_iter()
+                .map(|view| NavigationItem::Project { view, interactive }),
+        );
         let new_owner = owner.clone();
         let search_owner = owner.clone();
         let refresh_label = t(cx, "conversation-sidebar-refresh");
         let header = v_flex()
             .w_full()
             .min_w_0()
+            .mt(rems(-0.5))
             .gap_1()
             .child(
                 sidebar_button(
@@ -892,9 +1109,14 @@ impl HomeView {
                     t(cx, "conversation-sidebar-new"),
                     IconName::SquarePen,
                     Kind::New,
+                    px(self.pane_layout.left),
+                    interactive,
+                    cx,
                 )
                 .disabled(!self.action_enabled(Kind::New, cx))
-                .on_click(move |_, window, cx| run(Kind::New, &new_owner, window, cx)),
+                .when(interactive, |button| {
+                    button.on_click(move |_, window, cx| run(Kind::New, &new_owner, window, cx))
+                }),
             )
             .child(
                 sidebar_button(
@@ -902,19 +1124,27 @@ impl HomeView {
                     t(cx, "conversation-search"),
                     IconName::Search,
                     Kind::QuickOpen,
+                    px(self.pane_layout.left),
+                    interactive,
+                    cx,
                 )
-                .when_some(self.navigation.search_focus.as_ref(), |button, focus| {
-                    button.track_focus(focus)
-                })
-                .on_click(move |_, window, cx| run(Kind::QuickOpen, &search_owner, window, cx)),
+                .when(interactive, |button| {
+                    button
+                        .when_some(self.navigation.search_focus.as_ref(), |button, focus| {
+                            button.track_focus(focus)
+                        })
+                        .on_click(move |_, window, cx| {
+                            run(Kind::QuickOpen, &search_owner, window, cx)
+                        })
+                }),
             )
             .child(
                 h_flex()
                     .min_w_0()
                     .h_7()
-                    .mt_2()
-                    .pl_2()
-                    .pr_1()
+                    .mt_1()
+                    .pl_1()
+                    .pr_0p5()
                     .gap_2()
                     .child(
                         Label::new(t(cx, "conversation-sidebar-projects"))
@@ -928,12 +1158,24 @@ impl HomeView {
                     .child(
                         Button::new("refresh-sessions")
                             .ghost()
+                            .text_color(cx.theme().muted_foreground)
                             .xsmall()
+                            .size_6()
                             .icon(IconName::RotateCw)
-                            .accessibility_label(refresh_label.clone())
-                            .tooltip_with_action(refresh_label, &Run::new(Kind::Scan), Some("Gupi"))
                             .disabled(!can_scan)
-                            .on_click(move |_, window, cx| run(Kind::Scan, &owner, window, cx)),
+                            .when(interactive, |button| {
+                                button
+                                    .accessibility_label(refresh_label.clone())
+                                    .tooltip_with_action(
+                                        refresh_label,
+                                        &Run::new(Kind::Scan),
+                                        Some("Gupi"),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        run(Kind::Scan, &owner, window, cx)
+                                    })
+                            })
+                            .when(!interactive, passive_button),
                     ),
             )
             .when(refreshing, |header| {
@@ -944,24 +1186,32 @@ impl HomeView {
             t(cx, "menu-settings"),
             IconName::Settings,
             Kind::Settings,
+            px(self.pane_layout.left),
+            interactive,
+            cx,
         )
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(menus::ShowSettings), cx));
-        Sidebar::new("sessions-sidebar")
-            // The collapse transition animates clip-width, which must not lag
-            // behind the content width during a pointer-driven resize.
-            .collapsible(if self.resizing_sidebar() {
-                SidebarCollapsible::None
-            } else {
-                SidebarCollapsible::Offcanvas
-            })
-            .collapsed(!self.show_sidebar)
-            .border_r_0()
-            .header(header)
-            .children(items)
-            .footer(footer)
-            .w(px(self.pane_layout.left))
-            .h_full()
-            .into_any_element()
+        .when(interactive, |button| {
+            button
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(menus::ShowSettings), cx))
+        });
+        slot.child(
+            content
+                .child(
+                    Sidebar::new("sessions-sidebar")
+                        .collapsible(SidebarCollapsible::None)
+                        .border_r_0()
+                        .bg(transparent_black())
+                        .header(header)
+                        .children(items)
+                        .footer(div().w_full().mb(rems(-0.25)).child(footer))
+                        .w_full()
+                        .h_full(),
+                )
+                .when(!interactive, |content| {
+                    content.child(div().absolute().inset_0().occlude())
+                }),
+        )
+        .into_any_element()
     }
 
     fn toggle_project(&mut self, cwd: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -1035,7 +1285,7 @@ pub(super) struct Navigation {
 struct ProjectView(ProjectItem, FocusHandle);
 impl Render for ProjectView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.render(&self.1, cx)
+        self.0.render(Some(&self.1), cx)
     }
 }
 impl HomeView {

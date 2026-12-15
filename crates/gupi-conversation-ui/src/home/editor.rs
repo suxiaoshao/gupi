@@ -151,6 +151,10 @@ impl Editor {
         self.composition.is_some()
     }
 
+    pub(super) fn has_pointer_selection(&self) -> bool {
+        self.dragging
+    }
+
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
     }

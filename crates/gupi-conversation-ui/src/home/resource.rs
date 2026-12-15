@@ -791,13 +791,10 @@ mod tests {
                 window.click("file-image-fit", cx);
                 window.render_frame(cx);
                 let surface = window.find("file-image-canvas").bounds();
-                let position =
-                    surface.origin + point(surface.size.width * 0.35, surface.size.height * 0.6);
+                // Fit can leave empty space around the image. Zoom at an off-center image point.
                 let prior = window.find("image-preview-bitmap").bounds();
-                let unit = point(
-                    (position.x - prior.left()) / prior.size.width,
-                    (position.y - prior.top()) / prior.size.height,
-                );
+                let unit = point(0.35, 0.6);
+                let position = prior.origin + point(prior.size.width * unit.x, prior.size.height * unit.y);
                 let modifiers = Modifiers {
                     control: true,
                     ..Default::default()

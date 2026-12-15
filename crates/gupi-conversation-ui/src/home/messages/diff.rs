@@ -2,9 +2,11 @@
 use super::edited_files::ChangeBody;
 use super::presentation::code_fence;
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffEvent, DiffFile, DiffInlineUnit, DiffLineRange, DiffMode, DiffState,
+    Diff, DiffDecoration, DiffEvent, DiffFile, DiffInlineUnit, DiffLineRange, DiffMode, DiffSide,
+    DiffState,
 };
 use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -352,6 +354,42 @@ impl DiffBlock {
             .child(self.render_reader(wrap))
             .into_any_element()
     }
+    pub(in crate::home) fn render_reader_exit(&self, cx: &App) -> impl IntoElement {
+        let mut body = v_flex().flex_1().min_h_0().overflow_hidden();
+        if self.reader_collapsed.get() {
+            return body;
+        }
+        if let Some(state) = &self.state {
+            let state = state.read(cx);
+            let top = state
+                .top_visible_line(DiffSide::Modified)
+                .or_else(|| state.top_visible_line(DiffSide::Original));
+            body = body.children(
+                state
+                    .files()
+                    .iter()
+                    .flat_map(DiffFile::source_lines)
+                    .skip_while(|(position, _)| top.as_ref().is_some_and(|top| position != top))
+                    .take(24)
+                    .map(|(position, content)| {
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .truncate()
+                            .child(format!(
+                                "{:>4}  {}",
+                                position.line(),
+                                content.chars().take(256).collect::<String>()
+                            ))
+                    }),
+            );
+        } else if let Some(fallback) = &self.fallback {
+            body = body.child(TextView::new(fallback).selectable(false));
+        }
+        body
+    }
+
     pub(in crate::home) fn render_reader(&self, wrap: bool) -> AnyElement {
         if self.reader_collapsed.get() {
             return div().into_any_element();

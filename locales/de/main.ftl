@@ -95,7 +95,9 @@ conversation-sidebar-show-project = Projektordner anzeigen
 conversation-sidebar-copy-project-path = Projektordnerpfad kopieren
 conversation-sidebar-show-session = Sitzungsdatei anzeigen
 conversation-sidebar-copy-session-path = Pfad der Sitzungsdatei kopieren
-conversation-sidebar-current-project = Aktuelles Projekt
+conversation-sidebar-expand-project = Projektgespräche aufklappen
+conversation-sidebar-collapse-project = Projektgespräche zuklappen
+conversation-sidebar-collapse-keep-current = Andere Gespräche zuklappen und das aktuelle behalten
 conversation-sidebar-project-unread =
     { $count ->
         [one] Ein ungelesenes Gespräch
@@ -1317,8 +1319,6 @@ workspace-open-change = { $path } im Arbeitsbereich öffnen
 history-open = Unterhaltungsverlauf öffnen
 history-peek = Verlauf vorübergehend anzeigen
 history-close = Unterhaltungsverlauf schließen
-history-close-unpin = Verlauf schließen und in breiten Fenstern lösen
-history-unpin = In breiten Fenstern lösen
 workspace-return = Zurück zum Arbeitsbereich
 history-panel-title = Verlauf
 history-panel-options = Verlaufsoptionen

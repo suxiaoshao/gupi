@@ -86,6 +86,79 @@ pub(super) struct Preview {
 }
 
 impl Preview {
+    pub(super) fn render_exit(&self, cx: &App) -> impl IntoElement {
+        // Read the editor's painted rows without mounting an interactive
+        // editor during dismissal. Display rows account for soft wrapping.
+        let editor = self.editor.read(cx);
+        let map = editor.display_map();
+        let height = editor.line_height().unwrap_or(px(0.));
+        let (first, count, leading) = if self.is_source() && height > px(0.) {
+            let offset = -f32::from(editor.scroll_offset().y).min(0.);
+            let step = f32::from(height);
+            (
+                (offset / step) as usize,
+                (f32::from(editor.input_bounds().size.height) / step).ceil() as usize + 1,
+                px(offset % step),
+            )
+        } else {
+            (0, 0, px(0.))
+        };
+        let rows = first..(first + count).min(map.display_row_count());
+        v_flex()
+            .size_full()
+            .gap_2()
+            .px_5()
+            .py_4()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(
+                        self.display_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(v_flex().mt(-leading).children(rows.map(|row| {
+                        let start = map.display_row_column_to_offset(row, 0);
+                        let end = if row + 1 < map.display_row_count() {
+                            map.display_row_column_to_offset(row + 1, 0)
+                        } else {
+                            map.text().len()
+                        };
+                        let line: String = map
+                            .text()
+                            .slice(start..end)
+                            .chars()
+                            .take(256)
+                            .take_while(|c| !matches!(c, '\r' | '\n'))
+                            .collect();
+                        div()
+                            .debug_selector(move || format!("source-exit-{row}"))
+                            .h(height)
+                            .flex_none()
+                            .text_sm()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .truncate()
+                            .child(line)
+                    }))),
+            )
+            .when_some(
+                self.body.as_ref().and_then(|body| match body {
+                    Body::Image(image) => Some(image),
+                    Body::Text { .. } => None,
+                }),
+                |view, image| view.child(image.read(cx).render_exit(cx)),
+            )
+    }
+
     pub(super) fn new(
         path: PathBuf,
         root: Option<PathBuf>,
@@ -775,6 +848,58 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(requests.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn closing_workspace_preserves_the_scrolled_source_in_the_sliding_panel(
+        cx: &mut TestAppContext,
+    ) {
+        let mut layout = gupi_settings::layout::LayoutState::default();
+        layout.workspace_pinned = true;
+        let (home, visual) =
+            crate::home::panes::tests::setup_initialized(cx, layout, false, |home, window, cx| {
+                cx.set_reduce_motion(false);
+                home.update(cx, |home, cx| {
+                    home.open_source("slide.rs".into(), false, window, cx);
+                    home.source().unwrap().update(cx, |preview, cx| {
+                        preview.task = None;
+                        preview.loading = false;
+                        preview.body = Some(super::Body::Text {
+                            markdown: None,
+                            reading: false,
+                        });
+                        preview.editor.update(cx, |editor, cx| {
+                            editor.set_value(
+                                (0..160)
+                                    .map(|i| format!("// 第{i}行\n"))
+                                    .collect::<String>(),
+                                window,
+                                cx,
+                            );
+                        });
+                    });
+                });
+            });
+        let editor = visual.update(|window, cx| {
+            let editor = home.read(cx).source().unwrap().read(cx).editor.clone();
+            editor.update(cx, |editor, cx| {
+                let offset = editor.line_height().unwrap() * -80.5;
+                editor.set_scroll_offset(gpui_kit::point(px(0.), offset), cx);
+            });
+            window.render_frame(cx);
+            editor
+        });
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(editor.read(cx).visible_row_range().unwrap().start, 80);
+            window.click("toggle-workspace", cx);
+        });
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(32));
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds("source-exit-80").is_some());
+        assert!(visual.debug_bounds("source-exit-0").is_none());
     }
 
     #[gpui_kit::test]

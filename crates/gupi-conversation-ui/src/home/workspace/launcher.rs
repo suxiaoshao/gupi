@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::base::RoleOverride;
 use gpui_kit::component::{Icon, kbd::Kbd};
 use std::time::Instant;
 const LAUNCHER_MAX_REM: f32 = 42.;
@@ -83,6 +84,7 @@ impl HomeView {
     }
     pub(super) fn render_launcher(
         &self,
+        active: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -126,6 +128,8 @@ impl HomeView {
                         .h_10()
                         .px_3()
                         .w_full()
+                        .disabled(!active)
+                        .when(!active, |button| button.role(RoleOverride::Presentational))
                         .child(files)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.select_workspace_tab(None, window, cx);
@@ -141,8 +145,9 @@ impl HomeView {
                         .h_10()
                         .px_3()
                         .w_full()
-                        .disabled(no_changes)
-                        .when(no_changes, |button| {
+                        .disabled(!active || no_changes)
+                        .when(!active, |button| button.role(RoleOverride::Presentational))
+                        .when(active && no_changes, |button| {
                             button.tooltip(t(cx, "workspace-no-changes"))
                         })
                         .child(tool(IconName::FileDiff, t(cx, "workspace-latest-changes")))
@@ -160,6 +165,8 @@ impl HomeView {
                     .h_10()
                     .px_3()
                     .w_full()
+                    .disabled(!active)
+                    .when(!active, |button| button.role(RoleOverride::Presentational))
                     .child(tool(IconName::FileDiff, t(cx, "workspace-git-changes")))
                     .on_click(cx.listener(|home, _, window, cx| home.open_git_changes(window, cx))),
             ),
@@ -263,7 +270,8 @@ impl HomeView {
                         .w_full()
                         .px_2()
                         .py_1p5()
-                        .disabled(!available)
+                        .disabled(!active || !available)
+                        .when(!active, |button| button.role(RoleOverride::Presentational))
                         .tooltip(if available {
                             entry.title.clone()
                         } else {
@@ -290,7 +298,7 @@ impl HomeView {
             .id("workspace-launcher")
             .size_full()
             .min_w_0()
-            .overflow_y_scroll()
+            .when(active, |view| view.overflow_y_scroll())
             .child(v_flex().px_5().py_5().child(page))
             .into_any_element()
     }

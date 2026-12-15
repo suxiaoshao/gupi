@@ -174,7 +174,9 @@ Local macOS packages default to development ad-hoc signing and are not notarized
 
 ### Projects and sessions
 
-Gupi remembers whether the sidebar is visible and which projects are expanded. Click a project name to expand or collapse it. Use **…** beside a project to start a conversation in that directory. Open a session to resume it, or press **Cmd/Ctrl+P** to search. Each session keeps its own draft. Use **Refresh conversation catalog** to discover sessions created or changed in terminal Pi.
+Gupi remembers whether the sidebar is visible and which projects are expanded. Click a project name to expand or collapse it. A collapsed project shows only the current session, if it belongs to that project. Switching sessions keeps your projects expanded or collapsed as you left them.
+
+Use **…** beside a project to start a conversation in that directory. Open a session to resume it, or press **Cmd/Ctrl+P** to search. Each session keeps its own draft. Use **Refresh conversation catalog** to discover sessions created or changed in terminal Pi.
 
 The folder selected when creating a session becomes Pi's working directory and cannot be changed later. The titlebar shows its Git branch, or a short commit ID for detached HEAD. Session menus provide rename, reveal paths, stop generation, end the running connection, and move to Trash.
 
@@ -188,9 +190,9 @@ Text previews support syntax highlighting, line numbers, selection, copying, sea
 
 Images open on a zoomable canvas in Files and attachment previews. Drag with the **left or middle mouse button**, or scroll, to pan. Pinch or hold **Cmd/Ctrl** while scrolling to zoom. Fit keeps small images at their original size and shrinks larger images to the available area.
 
-The workspace keeps Files, Git workspace changes and each reply's Changes in separate tabs. Drag tabs to reorder them, use the tab menu to close groups, or maximize the workspace. The file tree sits beside the preview when space permits; use the file-tree button to browse it in a narrower area. Conversation history has its own panel beside the conversation.
+The workspace keeps Files, Git workspace changes and each reply's Changes in separate tabs. Drag tabs to reorder them, use the tab menu to close groups, or maximize the workspace. The file tree sits beside the preview when space permits; use the file-tree button to browse it in a narrower area. Closing the only remaining blank tab closes the workspace.
 
-Gupi remembers when you open the workspace or dock history using the title bar controls. Opening a file or change from a message applies only to the current session. In a narrow window, press **Esc** to dismiss the history overlay and keep your docking preference. Click the active history button to unpin it.
+Gupi remembers when you open the workspace from the title bar. Opening a file or change from a message applies only to the current session.
 
 After an agent reply, choose **View changes** on its file-change card to open that reply's Changes tab. Keep several replies' tabs open to compare recorded edits. Repeated edits to the same file are composed where possible; unsupported chains fall back to individual operations. These cards describe recorded `edit`/`write` tool calls, not a Git diff or changes made through shell commands, and provide no rollback action. Temporary conversations retain inline diffs.
 
@@ -261,7 +263,8 @@ Open **Conversation history** in the title bar, or press **Cmd/Ctrl+Alt+B**.
 
 ![Conversation history and branch preview](docs/screenshots/history-en.jpg)
 
-- Use the history panel's **⋯** menu to switch between **tree** and **list**, then choose the amount of detail: Brief, Detailed, or All records. The panel docks beside the conversation or opens as an overlay when space is limited.
+- Use the history panel's **⋯** menu to switch between **tree** and **list**, then choose the amount of detail: Brief, Detailed, or All records. History floats over the messages above the composer. Opening it leaves the conversation, composer, and scrollbar in place.
+- In a wide window, Gupi remembers when you open history from the title bar. In a narrow window, open it as needed. Press **Esc** or click outside to dismiss it temporarily. Click the active history button to close it and clear the saved preference.
 - Select a node to preview that branch. Previewing keeps your draft and the real execution position; ordinary sending is paused while you view another branch.
 - Right-click a history node and choose **Continue from here** to change the execution position within the same session. User messages return to the composer for editing; other nodes become the point to continue from. The session must be idle.
 - Use **Fork** on a user message to open a new session from before that question. Pi puts the question back in the new composer so you can revise it.

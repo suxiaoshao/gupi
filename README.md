@@ -239,7 +239,7 @@ At the message editor's visual-row boundaries, use **Up / Down** to recall this 
 
 ### Models, responses, and tools
 
-Responses render as Markdown with code blocks, lists, and tables. Expand a process section to inspect thinking and tool calls. Click a tool row with a chevron to see its result inline. You can keep several rows open to compare results. For long output, patches, or images, choose **View full record**. The copy button in a preview copies all recorded text for that section. To copy just a snippet, select the text first.
+Responses render as Markdown with code blocks, lists, and tables. Expand a process section to inspect thinking and tool calls. Click a tool row with a chevron for an inline preview. You can keep several rows open. Use **View full record…**, when available, to inspect the recorded input and output. A preview’s copy button copies the full recorded text for that section. To copy a snippet, select the text first.
 
 In the main window, file, directory and skill-location references inside the session's project open in **Files**. External references and references in temporary conversations use the system's default application.
 
@@ -251,7 +251,7 @@ With Pi 1.3.0, recorded direct Shell commands appear as separate rows with outpu
 
 In Shell, **Enter** runs the command and **Shift+Enter** inserts a newline. Accepted commands clear the editor and leave it in Shell. Use **Back to message** (✕), idle **Esc**, or **Backspace** in an empty Shell to restore the original draft; Esc first closes editor overlays/search, then stops an active task. The command palette’s **Previous command / Next command** actions recall this conversation’s in-memory Shell inputs without executing them; arrow keys keep moving the caret.
 
-With focus in conversation messages, **Cmd/Ctrl+F** searches that conversation. In the composer or source editor, it searches that control’s own text. Token totals and the context indicator below the composer open usage details. The model control also lets you change the thinking level when the selected model supports it.
+With focus in conversation messages, **Cmd/Ctrl+F** searches the message text and direct Shell commands and output. Tool previews, tool records and thinking are outside that search. In the composer or source editor, the shortcut searches that control’s own text. Token totals and the context indicator below the composer open usage details. The model control also lets you change the thinking level when the selected model supports it.
 
 From four user messages onward, a navigator appears in the reading area's left margin when space permits. Hover or focus a tick to preview the question and an excerpt of its answer; click or drag across ticks to jump. **Alt+Up / Alt+Down** moves between user messages within the reading area. Previews use existing conversation text and do not request model summaries.
 
@@ -263,7 +263,7 @@ Open **Conversation history** in the title bar, or press **Cmd/Ctrl+Alt+B**.
 
 ![Conversation history and branch preview](docs/screenshots/history-en.jpg)
 
-- Use the history panel's **⋯** menu to switch between **tree** and **list**, then choose the amount of detail: Brief, Detailed, or All records. History floats over the messages above the composer. Opening it leaves the conversation, composer, and scrollbar in place.
+- Use the history panel's **⋯** menu to switch between **tree** and **list**, then choose the amount of detail: Brief, Detailed, or All records. History floats over the messages above the composer and scrolls independently. Opening it leaves the conversation, composer, and main scrollbar in place.
 - In a wide window, Gupi remembers when you open history from the title bar. In a narrow window, open it as needed. Press **Esc** or click outside to dismiss it temporarily. Click the active history button to close it and clear the saved preference.
 - Select a node to preview that branch. Previewing keeps your draft and the real execution position; ordinary sending is paused while you view another branch.
 - Right-click a history node and choose **Continue from here** to change the execution position within the same session. User messages return to the composer for editing; other nodes become the point to continue from. The session must be idle.

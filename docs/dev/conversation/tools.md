@@ -8,6 +8,12 @@
 
 耗时从 Pi 用户消息的时间起算，只有 agent_start 时用本地启动时间暂代，历史缺用户时间时用首条助手消息。展示贯穿工具和最终输出，结束冻结在记录的消息完成时间。普通重试和摘要重试各自保有截止时间，本地按秒更新所属提示。倒数到零等待 Pi 的实际阶段事件。计时器不参与消息投影、RPC 轮询或目录扫描。 [计时](../../../crates/gupi-conversation-ui/src/home/progress.rs) · [重试事件](../../../crates/gupi-conversation/src/conversation.rs)
 
+## 停止生成
+
+从输入区、会话菜单或快捷键发起停止后，输入区显示「正在停止…」，同一会话只发送一个在途的停止请求。模型轮次以 Pi 的 `agent_settled.aborted` 区分取消和正常结束。成功回包本身不代表轮次被中止。独立压缩可以由结束事件或成功回包确认，本地准备则直接取消。Pi 已生成的内容继续显示。 [会话状态](../../../crates/gupi-conversation/src/conversation.rs) · [Pi RPC 命令](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc-commands.md#abort)
+
+拒绝请求时显示停止失败和技术详情，运行仍在进行时可以重试。下一次成功确认会撤下停止失败，模型及其他运行错误仍按各自来源显示。正常结束和连接更换使旧回包失效。停止生成不清空排队内容，直接 Shell 仍使用自己的停止入口。
+
 ## 工具和摘要详情
 
 会话和历史记录用灯泡表示思考过程。检索项目时，`grep` 搜索内容，`find` 按模式查找文件，`ls` 列出目录。三者在工具行使用不同的图标和动作文案，在折叠的工具组中合并计数。查看完整记录时，内容搜索和文件查找均保留查询模式。 [工具分类](../../../crates/gupi-conversation/src/tool_presentation.rs) · [工具图标](../../../crates/gupi-conversation-ui/src/tool_icon.rs)

@@ -2,6 +2,7 @@ use super::actions::Kind;
 use super::actions::Run;
 use super::*;
 use crate::composer::Composer;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::DropdownButton;
 use gpui_kit::component::group_box::GroupBox;
 use gpui_kit::component::group_box::GroupBoxVariants as _;
@@ -222,12 +223,38 @@ impl HomeView {
                     .child(t(cx, "conversation-compacting")),
             );
         }
-        if session.interrupted() {
+        if let Some(error) = session.stop_error() {
             shell = shell.child(
                 div()
+                    .id("stop-generation-error")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(t(cx, "conversation-stop-failed"))
+                    .child(crate::diagnostic::message(
+                        "stop-generation-details",
+                        "conversation-stop-failed",
+                        error,
+                        cx,
+                    )),
+            );
+        } else if session.stopping() || session.interrupted() {
+            let label = t(
+                cx,
+                if session.stopping() {
+                    "conversation-stopping"
+                } else {
+                    "conversation-interrupted"
+                },
+            );
+            shell = shell.child(
+                div()
+                    .id("stop-generation-status")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(label.clone())
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(t(cx, "conversation-interrupted")),
+                    .child(label),
             );
         }
         if let Some(title) = &session.extension_title() {

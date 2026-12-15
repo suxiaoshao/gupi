@@ -31,6 +31,7 @@ impl HomeView {
         {
             self.interrupt_pane_drag(window, cx);
             self.end_workspace_tab_drag(window, cx);
+            self.pane_motion.transition();
             self.pane_layout.maximized = !self.pane_layout.maximized;
             self.pane_layout.foreground = panes::Foreground::Workspace;
             self.pane_layout.allocate();
@@ -289,28 +290,26 @@ impl HomeView {
         } else {
             "workspace-maximize"
         };
-        let row = row
-            .when(
-                self.pane_layout.workspace_docked || self.pane_layout.maximized,
-                |row| {
-                    row.child(chrome::control(
-                        "workspace-maximize-control",
-                        chrome::button("workspace-maximize")
-                            .debug_selector(|| "workspace-maximize".into())
-                            .icon(if self.pane_layout.maximized {
-                                IconName::Minimize2
-                            } else {
-                                IconName::Maximize2
-                            })
-                            .tooltip(t(cx, maximize))
-                            .accessibility_label(t(cx, maximize))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_workspace_maximized(window, cx)
-                            })),
-                    ))
-                },
-            )
-            .child(self.render_workspace_toggle(cx));
+        let row = row.when(
+            self.pane_layout.workspace_docked || self.pane_layout.maximized,
+            |row| {
+                row.child(chrome::control(
+                    "workspace-maximize-control",
+                    chrome::button("workspace-maximize")
+                        .debug_selector(|| "workspace-maximize".into())
+                        .icon(if self.pane_layout.maximized {
+                            IconName::Minimize2
+                        } else {
+                            IconName::Maximize2
+                        })
+                        .tooltip(t(cx, maximize))
+                        .accessibility_label(t(cx, maximize))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_workspace_maximized(window, cx)
+                        })),
+                ))
+            },
+        );
         div()
             .h(chrome::HEIGHT)
             .flex_none()

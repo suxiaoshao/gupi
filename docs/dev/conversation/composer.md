@@ -16,6 +16,8 @@
 
 `@` 选到的图片仍为路径引用。选择器、拖入或粘贴获取实际支持的图片文件时走附件通道，形如 `pictures.png` 的目录仍是路径。图片列表沿用 Attachment、预览及独立删除。预览等比适配、可缩放和滚动，提交使用独立 RPC `images` 字段和原始图片字节。含文件节点的参数模板在后台检查实际使用的位置参数、全参数及切片。模板文件不可读、参数引号未闭合或模板未采用该文件参数时保留草稿和图片。Gupi 不为普通输入展开模板。快捷任务已经准备好的普通正文沿用其独立路径。 [附件](../../../crates/gupi-conversation-ui/src/home/attachments.rs) · [预览](../../../crates/gupi-conversation-ui/src/home/image_preview.rs) · [模板检查](../../../crates/gupi-resources/src/composer_resources.rs)
 
+主窗和临时窗的附件栏在仍藏有内容的一侧显示 1.5rem 的渐隐，颜色与输入框底色一致。边缘提示默认在 200 ms 内显隐，减少动态时直接显示静态提示。滚动、调整宽度和移除附件后会重新判断还有哪一侧可滚动。 [附件栏](../../../crates/gupi-conversation-ui/src/home/attachments.rs)
+
 ## 引用捕获与评论
 
 对话正文单个 TextView、只读文件预览，以及 Pi Changes 或 Git Diff 的单侧行号选区可以引用。鼠标拖选松开后出现浮动工具条，锚在松开点并受来源视口约束，滚动、失焦、切会话或来源失效时消失。主入口添加卡片并打开评论，右键与命令面板为仅添加的备用入口。键盘选择可走备用入口。Diff 字符选区、跨侧选择或没有可靠路径和行号的 fallback 不产生引用。Shell、扩展问答占用及只读预览维持各自准入。 [捕获](../../../crates/gupi-conversation-ui/src/home/quote.rs) · [选区工具条](../../../crates/gupi-conversation-ui/src/home/quote/toolbar.rs)

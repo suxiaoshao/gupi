@@ -819,7 +819,7 @@ mod tests {
         }
     }
     #[gpui_kit::test]
-    fn history_keyboard_open_focuses_docked_content(cx: &mut TestAppContext) {
+    fn history_keyboard_open_focuses_the_overlay_in_a_wide_window(cx: &mut TestAppContext) {
         let (home, cx) = setup(cx);
         ready_history(&home, cx);
         cx.simulate_keystrokes("escape");
@@ -831,7 +831,7 @@ mod tests {
                     .pane_layout
                     .visible(super::panes::Panel::History)
             );
-            assert!(!home.read(cx).pane_layout.history_overlay);
+            assert!(home.read(cx).pane_layout.history_overlay);
             assert!(
                 home.read(cx)
                     .history_list

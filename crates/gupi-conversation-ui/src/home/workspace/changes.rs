@@ -31,7 +31,7 @@ pub(in crate::home) struct ChangesTab {
 pub(super) struct FileDiff {
     pub(super) combined: Option<DiffBlock>,
     pub(super) operations: HashMap<String, DiffBlock>,
-    page: usize,
+    pub(super) page: usize,
     limited: bool,
 }
 impl ChangesTab {
@@ -108,6 +108,25 @@ impl ChangesTab {
         tab.sync_list(window, cx);
         tab
     }
+    pub(super) fn render_list_exit(&self, cx: &App) -> Div {
+        let list = self.list.read(cx);
+        v_flex()
+            .size_full()
+            .px_3()
+            .child(div().h_10().child(self.title.clone()))
+            .child(exit_rows(
+                list.scroll_handle(),
+                &list.delegate().files,
+                |file| {
+                    div()
+                        .text_sm()
+                        .truncate()
+                        .child(file.label.clone())
+                        .into_any_element()
+                },
+            ))
+    }
+
     pub(super) fn visible_files(&self) -> Vec<&EditedFile> {
         self.files
             .iter()
@@ -414,7 +433,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_temporary_list(false);
+        self.leave_workspace_list();
         self.fit_workspace_layout(window, cx);
         if let Some(view) = self
             .shown_key

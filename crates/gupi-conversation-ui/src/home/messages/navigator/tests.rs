@@ -1,5 +1,5 @@
 use super::*;
-use crate::home::{TestLayoutDirectory, panes};
+use crate::home::TestLayoutDirectory;
 use core::prelude::v1::test;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
@@ -161,31 +161,28 @@ fn rail_click_drag_and_reading_shortcuts_follow_the_real_scroller(cx: &mut TestA
         assert!(!navigator.turns[8].answer.contains("https://"));
         assert!(!navigator.turns[8].answer.contains("##"));
     });
-    visual.update(|window, cx| {
-        home.update(cx, |home, cx| {
-            home.ensure_panel(panes::Panel::History, window, cx)
-        })
+    let before = visual.debug_bounds("conversation-reading-column").unwrap();
+    let duration = visual.update(|window, cx| {
+        window.click("toggle-history", cx);
+        cx.theme().motion_tokens().duration_normal
     });
-    visual.run_until_parked();
+    visual.executor().advance_clock(duration);
     visual.update(|window, cx| {
-        let home = home.read(cx);
-        let navigator = nav.read(cx);
-        assert!(home.pane_layout.history_docked);
-        // The rail is a sibling: it neither widens nor recenters the transcript.
-        assert!(
-            (f32::from(navigator.viewport.left() - navigator.host.left())
-                - home.pane_layout.body_origin)
-                .abs()
-                < 1.
-        );
-        assert!(
-            (f32::from(navigator.viewport.size.width) - home.pane_layout.body_width).abs() < 1.
-        );
-        assert!(
-            navigator.viewport.right()
-                <= navigator.host.right() - px(home.pane_layout.history_width)
-        );
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(home.read(cx).pane_layout.history_overlay);
+        assert!(window.try_find("conversation-navigator").is_none());
+    });
+    assert_eq!(
+        visual.debug_bounds("conversation-reading-column"),
+        Some(before)
+    );
+    visual.update(|window, cx| {
+        window.click("toggle-history", cx);
         window.draw(cx).clear(cx);
+        let navigator = nav.read(cx);
+        let rail = window.find("conversation-navigator").bounds();
+        assert!((rail.left() - navigator.host.left() - window.rem_size() * 0.75).abs() < px(1.));
         assert!(window.try_find("conversation-turn-a-a-user-8").is_some());
     });
 }

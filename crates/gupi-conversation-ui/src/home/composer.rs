@@ -75,6 +75,7 @@ impl HomeView {
     pub(super) fn render_composer(
         &self,
         max_width: Pixels,
+        available_width: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -679,11 +680,8 @@ impl HomeView {
                     }))
             });
             let rich = view.input.read(cx);
-            let available_width = if self.state.read(cx).is_temporary() {
-                window.viewport_size().width
-            } else {
-                px(self.pane_layout.body_width)
-            } - window.rem_size() * (2. * panes::geometry::BODY_GUTTER_REM);
+            let available_width =
+                available_width - window.rem_size() * (2. * panes::geometry::BODY_GUTTER_REM);
             let has_usage = session.stats().data().is_some()
                 && available_width.min(max_width) >= window.rem_size() * 30.;
             let context = if session.stats().running() || session.stats().error().is_some() {

@@ -50,6 +50,7 @@ pub struct LayoutState {
     pub navigator_width_rem: f32,
     #[serde(default, deserialize_with = "read_pin")]
     pub workspace_pinned: bool,
+    /// Remember history as an overlay in wide windows under the existing on-disk key.
     #[serde(default, deserialize_with = "read_pin")]
     pub history_pinned: bool,
     #[serde(

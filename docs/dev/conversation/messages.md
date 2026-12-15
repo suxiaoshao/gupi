@@ -10,6 +10,8 @@ Pi 插件的 `custom_message` 条目以稳定 entry ID 投影。仅 `display:tru
 
 压缩摘要及历史中的分支摘要保留独立条目。压缩摘要入口打开专用 Dialog，查看可选择的 Markdown、“复制全部”使用原始摘要，查看不会改动运行或折叠其它消息。历史定位打开必要的过程或分组并定位实际消息入口，详情由用户随后打开。 [摘要与详情](../../../crates/gupi-conversation-ui/src/home/messages/details.rs) · [历史定位](../../../crates/gupi-conversation-ui/src/home/history.rs)
 
+从历史列表或树主动定位时，已露出的目标左侧显示一条短线并在默认 280 ms 内淡出。唯一可展开的工具定位到标题，组内滚动完成后才显示短线。其他定位标示消息行的可见起点。短线随本次定位结束，滚动、切会话或返回当前分支后消失。被遮住的目标和减少动态模式直接沿用即时定位。 [落点提示](../../../crates/gupi-conversation-ui/src/home/messages/landing.rs)
+
 ## 事件与局部更新
 
 会话变更在同一个 GPUI 更新批次合并，区分来源会话、正文、控件、统计、导航和目录。正文的结构更新确实改变时才更新投影，折叠、图片加载和解析后的尺寸变化按稳定消息行标识重测。后台会话的正文变化留在其所属视图。正文高亮和运行计时走各自的局部通知，保留必要的布局与绘制。 [事件路由](../../../crates/gupi-conversation/src/conversation.rs) · [消息视口](../../../crates/gupi-conversation-ui/src/home/messages/viewport.rs)

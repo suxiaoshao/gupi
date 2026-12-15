@@ -83,6 +83,7 @@ struct SessionView {
     list_projection: Option<(u64, HistoryDetail, HistoryScope, Option<String>)>,
     preview: Option<String>,
     history_tool_reveal: Rc<RefCell<Option<String>>>,
+    history_landing: messages::landing::Landing,
     process_open: HashMap<String, bool>,
     queue_open: bool,
     notices_open: bool,
@@ -131,6 +132,7 @@ pub struct HomeView {
     resource_owner: WeakEntity<Self>,
     progress: Entity<progress::RetryView>,
     pane_layout: panes::PaneLayout,
+    pane_motion: panes::motion::PaneMotion,
     workspace_layout: workspace::layout::Layout,
     pane_drag: Option<panes::Drag>,
     palette: Option<Entity<palette::Palette>>,
@@ -228,6 +230,7 @@ impl HomeView {
         if stale_preview {
             view.preview = None;
             view.history_tool_reveal.borrow_mut().take();
+            view.history_landing.clear();
         }
         view.workspace.reconcile_records(session, window, cx);
         view.changes.sync_scope(session, view.preview.as_deref());
@@ -613,6 +616,7 @@ impl HomeView {
             resource_owner: cx.weak_entity(),
             progress: cx.new(progress::RetryView::new),
             pane_layout: panes::PaneLayout::default(),
+            pane_motion: panes::motion::PaneMotion::default(),
             workspace_layout: workspace::layout::Layout::default(),
             pane_drag: None,
             palette: None,
@@ -738,7 +742,13 @@ impl HomeView {
             self.close_find(false, window, cx);
             self.slash = Default::default();
         }
-        if changed && let Some(view) = self.shown_key.as_ref().and_then(|key| self.views.get(key)) {
+        if changed
+            && let Some(view) = self
+                .shown_key
+                .as_ref()
+                .and_then(|key| self.views.get_mut(key))
+        {
+            view.history_landing.clear();
             view.clock.update(cx, |clock, cx| clock.sync(None, cx));
             view.history_canvas
                 .update(cx, |canvas, cx| canvas.clear_pointer(cx));
@@ -973,6 +983,7 @@ impl HomeView {
                     list_projection: None,
                     preview: None,
                     history_tool_reveal: Rc::default(),
+                    history_landing: Default::default(),
                     process_open: HashMap::new(),
                     queue_open: false,
                     notices_open: false,
@@ -1304,6 +1315,7 @@ impl HomeView {
         if let Some(view) = self.views.get_mut(&key) {
             view.preview = Some(id.clone());
             view.history_tool_reveal.borrow_mut().take();
+            view.history_landing.clear();
             view.history_canvas
                 .update(cx, |canvas, cx| canvas.reveal(id.clone(), cx));
         }
@@ -1316,6 +1328,12 @@ impl HomeView {
                 &mut view.process_open,
             )
         {
+            view.history_landing.start(
+                id,
+                view.rows[target.row].id.clone(),
+                target.tool.clone(),
+                cx,
+            );
             view.history_tool_reveal.replace(target.tool);
             view.scroller.update(cx, |s, cx| {
                 s.remeasure_items(target.row..target.row + 1, cx);
@@ -1352,6 +1370,7 @@ impl HomeView {
         {
             view.preview = None;
             view.history_tool_reveal.borrow_mut().take();
+            view.history_landing.clear();
             view.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
         }
         self.sync(true, window, cx);
@@ -1472,6 +1491,7 @@ impl Render for HomeView {
                     .py_12()
                     .child(div().w_full().max_w(px(780.)).child(self.render_composer(
                         px(820.),
+                        window.viewport_size().width,
                         window,
                         cx,
                     )))
@@ -1480,8 +1500,8 @@ impl Render for HomeView {
                     .size_full()
                     .min_w_0()
                     .children(self.find.clone())
-                    .child(self.render_messages(px(820.), window, cx))
-                    .child(self.render_composer(px(820.), window, cx))
+                    .child(self.render_messages(px(820.), None, window, cx))
+                    .child(self.render_composer(px(820.), window.viewport_size().width, window, cx))
             };
             let content = v_flex()
                 .relative()
@@ -1500,9 +1520,10 @@ impl Render for HomeView {
             let content = crate::performance::measure("home", false, content);
             return content;
         }
-        let titlebar = self.render_titlebar(window, cx);
+        let frame = self.pane_frame(window, cx);
+        let titlebar = self.render_titlebar(frame, window, cx);
         let window_titlebar = crate::chrome::window_title_bar(window, cx);
-        let center = self.render_workspace(window, cx);
+        let center = self.render_workspace(frame, window, cx);
         let mut center_panel = div()
             .id("conversation-center")
             .debug_selector(|| "conversation-center".into())
@@ -1511,54 +1532,34 @@ impl Render for HomeView {
             .min_w_0()
             .h_full()
             .child(center);
-        if self.show_sidebar {
+        let left = frame.edges.left;
+        let left_handle =
+            self.show_sidebar && left >= panes::LEFT_MIN_REM * f32::from(window.rem_size());
+        if left > 0. && !left_handle {
+            center_panel = center_panel.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.))
+                    .bg(cx.theme().border),
+            );
+        }
+        if left_handle {
             center_panel = center_panel.child(self.pane_handle(panes::Side::Left, cx));
         }
         let columns = h_flex()
             .items_stretch()
             .size_full()
-            .child(self.render_sidebar(window, cx))
+            .child(self.render_sidebar(frame, cx))
             .child(center_panel);
-        let mut shell = div().relative().flex_1().min_h_0().w_full().child(columns);
-        if self.pane_layout.history_overlay && self.pane_layout.conversation > 0. {
-            let right = if self.pane_layout.workspace_docked {
-                self.pane_layout.workspace_width + panes::geometry::DIVIDER
-            } else {
-                0.
-            };
-            shell = shell.child(
-                div()
-                    .id("panel-overlay")
-                    .occlude()
-                    .absolute()
-                    .right(px(right))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(self.pane_layout.history_width))
-                    .key_context("GupiNavigatorOverlay")
-                    .on_action(
-                        cx.listener(|this, _: &actions::CloseNavigator, window, cx| {
-                            this.close_navigator(window, cx)
-                        }),
-                    )
-                    .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        if !this.panel_button_bounds.iter().any(|bounds| {
-                            bounds
-                                .get()
-                                .is_some_and(|bounds| bounds.contains(&event.position))
-                        }) {
-                            this.close_navigator(window, cx);
-                        }
-                    }))
-                    .child(
-                        div()
-                            .size_full()
-                            .track_focus(&self.history_region)
-                            .child(self.render_history_card(true, cx)),
-                    ),
-            );
-        }
-        shell = shell
+        let shell = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(columns)
             .child(panes::ResizeEvents(cx.weak_entity()))
             .child(workspace::strip_events(cx.weak_entity()));
         let content = v_flex()

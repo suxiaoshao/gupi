@@ -1,8 +1,9 @@
 use super::*;
 pub(super) mod geometry;
-use geometry::{History, Workspace, clamp};
+pub(super) mod motion;
+use geometry::{Workspace, clamp};
 
-const LEFT_MIN_REM: f32 = 10.;
+pub(super) const LEFT_MIN_REM: f32 = 10.;
 const LEFT_MAX_REM: f32 = 30.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,7 +22,6 @@ pub(super) enum Side {
     Left,
     Right,
     Source,
-    History,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Request {
@@ -29,7 +29,7 @@ pub(super) struct Request {
     pub sidebar: bool,
     pub rem: f32,
     pub workspace_requested: bool,
-    pub history_requested: bool,
+    pub history_remembered: bool,
 }
 
 #[derive(Default)]
@@ -41,18 +41,15 @@ pub(super) struct PaneLayout {
     pub conversation: f32,
     pub work: f32,
     pub workspace_width: f32,
-    pub history_width: f32,
-    pub body_width: f32,
-    pub body_origin: f32,
     pub workspace_docked: bool,
-    pub history_docked: bool,
     // Session-local requests never become layout preferences during resize or shutdown.
     pub temporary_workspace: bool,
-    pub temporary_history: bool,
     pub history_overlay: bool,
     pub foreground: Foreground,
     pub maximized: bool,
     history_preference: f32,
+    // An explicit session-local open or dismissal takes precedence over restoration.
+    history_override: Option<bool>,
 }
 impl PaneLayout {
     pub fn available(&self) -> f32 {
@@ -82,7 +79,8 @@ impl PaneLayout {
             (request.width - geometry::CONVERSATION_MIN_REM * request.rem)
                 .min(LEFT_MAX_REM * request.rem),
         );
-        self.history_preference = preferences.history_width_rem * request.rem;
+        self.history_preference =
+            preferences.history_width_rem.max(geometry::HISTORY_MIN_REM) * request.rem;
         self.ratio = preferences.source_split_ratio;
     }
     fn restore_preferences(&mut self, preferences: &layout::LayoutState) {
@@ -91,7 +89,7 @@ impl PaneLayout {
     }
     pub fn reset_session(&mut self) {
         self.temporary_workspace = false;
-        self.temporary_history = false;
+        self.history_override = None;
         self.history_overlay = false;
         self.foreground = Foreground::Conversation;
         self.workspace_docked = false;
@@ -127,36 +125,32 @@ impl PaneLayout {
         self.conversation = workspace.conversation;
         self.workspace_width = workspace.width;
         self.work = workspace.ratio_width;
-        let history = History::new(
-            self.conversation,
-            self.history_preference,
-            request.history_requested,
-            request.rem,
-        );
-        self.history_docked = request.history_requested && history.dockable;
-        if self.history_docked || self.conversation == 0. {
-            if self.history_overlay && self.conversation == 0. {
-                self.temporary_history = false;
-            }
-            self.history_overlay = false;
+        let can_restore_history = self.can_restore_history();
+        if (!can_restore_history && self.history_override == Some(false)) || self.conversation == 0.
+        {
+            self.history_override = None;
         }
-        self.history_width = history.width;
-        self.body_width = history.body;
-        self.body_origin = history.origin;
+        self.history_overlay = self.conversation > 0.
+            && self
+                .history_override
+                .unwrap_or(request.history_remembered && can_restore_history);
     }
-    pub fn dockable(&self, panel: Panel) -> bool {
-        self.container.is_some_and(|r| match panel {
-            Panel::Workspace => Workspace::dockable(self.available(), r.rem),
-            Panel::History => {
-                History::new(self.conversation, self.history_preference, true, r.rem).dockable
-            }
+    pub fn can_restore_history(&self) -> bool {
+        self.container.is_some_and(|r| {
+            self.conversation
+                >= self.history_preference + geometry::HISTORY_RESTORE_MARGIN_REM * r.rem
         })
+    }
+    pub fn history_width(&self, conversation: f32) -> f32 {
+        self.history_preference.min(conversation)
+    }
+    pub fn set_history_override(&mut self, open: Option<bool>) {
+        self.history_override = open;
+        self.allocate();
     }
     pub fn visible(&self, panel: Panel) -> bool {
         match panel {
-            Panel::History => {
-                self.conversation > 0. && (self.history_overlay || self.history_docked)
-            }
+            Panel::History => self.history_overlay,
             Panel::Workspace => self.workspace_width > 0.,
         }
     }
@@ -168,7 +162,6 @@ impl PaneLayout {
             Side::Left => self.left,
             Side::Right => unreachable!("navigator belongs to the workspace"),
             Side::Source => self.conversation,
-            Side::History => self.history_width,
         }
     }
     fn drag_to(&mut self, side: Side, x: f32) {
@@ -181,16 +174,6 @@ impl PaneLayout {
                 Side::Left => x,
                 Side::Right => r.width - x,
                 Side::Source => x - if r.sidebar { self.left } else { 0. },
-                Side::History => {
-                    r.width
-                        - self.workspace_width
-                        - if self.workspace_docked {
-                            geometry::DIVIDER
-                        } else {
-                            0.
-                        }
-                        - x
-                }
             },
         );
     }
@@ -222,14 +205,6 @@ impl PaneLayout {
                 );
             }
             Side::Right => unreachable!("navigator belongs to the workspace"),
-            Side::History => {
-                self.history_preference = clamp(
-                    requested,
-                    geometry::HISTORY_MIN_REM * r.rem,
-                    self.conversation
-                        - (geometry::BODY_MIN_REM + geometry::HISTORY_GAP_REM) * r.rem,
-                )
-            }
         }
         self.allocate();
     }
@@ -275,16 +250,6 @@ impl HomeView {
             self.sync_worktree(window, cx);
         }
     }
-    pub(super) fn resizing_sidebar(&self) -> bool {
-        matches!(
-            self.pane_drag,
-            Some(Drag {
-                side: Side::Left,
-                ..
-            })
-        )
-    }
-
     pub(super) fn pane_handle(&self, side: Side, cx: &Context<Self>) -> impl IntoElement + use<> {
         let owner = cx.weak_entity();
         gpui_kit::base::resize_handle(
@@ -292,25 +257,21 @@ impl HomeView {
                 Side::Left => "sidebar-resize",
                 Side::Right => "history-resize",
                 Side::Source => "source-resize",
-                Side::History => "history-panel-resize",
             },
             Axis::Horizontal,
         )
-        .when(
-            matches!(side, Side::History | Side::Right | Side::Source),
-            |handle| {
-                let appearance = gpui_kit::component::resizable::resize_handle_appearance();
-                handle.with_appearance(Rc::new(move |handle, window, cx| {
-                    // The card or column already paints its boundary. Preserve the kit's
-                    // hit band and engaged feedback without a second resting line.
-                    if handle.state() == gpui_kit::base::ResizeHandleState::Idle {
-                        Some(div().into_any_element())
-                    } else {
-                        appearance(handle, window, cx)
-                    }
-                }))
-            },
-        )
+        .when(matches!(side, Side::Right | Side::Source), |handle| {
+            let appearance = gpui_kit::component::resizable::resize_handle_appearance();
+            handle.with_appearance(Rc::new(move |handle, window, cx| {
+                // The card or column already paints its boundary. Preserve the kit's
+                // hit band and engaged feedback without a second resting line.
+                if handle.state() == gpui_kit::base::ResizeHandleState::Idle {
+                    Some(div().into_any_element())
+                } else {
+                    appearance(handle, window, cx)
+                }
+            }))
+        })
         .on_drag(side, move |_, _, window, cx| {
             let _ = owner.update(cx, |this, cx| {
                 this.pane_drag = Some(Drag {
@@ -362,11 +323,6 @@ impl HomeView {
             Side::Source => {
                 cx.global_mut::<layout::LayoutState>().source_split_ratio =
                     self.pane_layout.ratio();
-                self.save_layout(None, None, window, cx);
-            }
-            Side::History => {
-                cx.global_mut::<layout::LayoutState>().history_width_rem =
-                    width / f32::from(window.rem_size());
                 self.save_layout(None, None, window, cx);
             }
         }
@@ -537,6 +493,20 @@ pub(in crate::home) mod tests {
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         (home, visual)
+    }
+
+    mod motion;
+
+    pub(in crate::home) fn finish_panel_transition(visual: &mut VisualTestContext) {
+        let duration = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            cx.theme().motion_tokens().duration_normal
+        });
+        visual.executor().advance_clock(duration);
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
     }
 
     #[gpui_kit::test]
@@ -1128,14 +1098,13 @@ pub(in crate::home) mod tests {
         setup_initialized(cx, preferences, true, |home, window, cx| {
             let before = cx.global::<layout::LayoutState>().clone();
             home.update(cx, |home, cx| {
-                home.pane_layout.history_width = 360.;
                 home.pane_layout.ratio = 0.65;
                 home.pane_drag = Some(Drag {
-                    side: Side::History,
-                    start_width: 320.,
+                    side: Side::Source,
+                    start_width: 0.,
                 });
                 home.finish_pane_drag(window, cx);
-                assert_eq!(home.pane_layout.history_width, 360.);
+                assert_eq!(home.pane_layout.ratio(), 0.65);
                 assert!(home.layout_save.is_none());
                 home.pane_drag = Some(Drag {
                     side: Side::Source,
@@ -1145,10 +1114,6 @@ pub(in crate::home) mod tests {
                 assert_eq!(home.pane_layout.ratio(), 0.65);
                 assert!(home.layout_save.is_none());
             });
-            assert_eq!(
-                cx.global::<layout::LayoutState>().history_width_rem,
-                before.history_width_rem
-            );
             assert_eq!(
                 cx.global::<layout::LayoutState>().source_split_ratio,
                 before.source_split_ratio
@@ -1230,6 +1195,7 @@ pub(in crate::home) mod tests {
             })
         });
         visual.run_until_parked();
+        finish_panel_transition(visual);
         assert!(visual.debug_bounds("source-pane").is_some());
         visual.update(|window, cx| {
             home.update(cx, |home, cx| {
@@ -1251,7 +1217,7 @@ pub(in crate::home) mod tests {
                 let before = (
                     home.pane_layout.conversation,
                     home.pane_layout.workspace_width,
-                    home.pane_layout.history_docked,
+                    home.pane_layout.history_overlay,
                 );
                 home.select_workspace_tab(None, window, cx);
                 assert_eq!(
@@ -1259,7 +1225,7 @@ pub(in crate::home) mod tests {
                     (
                         home.pane_layout.conversation,
                         home.pane_layout.workspace_width,
-                        home.pane_layout.history_docked
+                        home.pane_layout.history_overlay
                     )
                 );
                 home.open_source("/missing-layout-fixture.rs".into(), false, window, cx);
@@ -1268,7 +1234,7 @@ pub(in crate::home) mod tests {
                     (
                         home.pane_layout.conversation,
                         home.pane_layout.workspace_width,
-                        home.pane_layout.history_docked
+                        home.pane_layout.history_overlay
                     )
                 );
                 home.toggle_workspace_navigator(window, cx);
@@ -1277,7 +1243,7 @@ pub(in crate::home) mod tests {
                     (
                         home.pane_layout.conversation,
                         home.pane_layout.workspace_width,
-                        home.pane_layout.history_docked,
+                        home.pane_layout.history_overlay,
                     )
                 );
                 home.open_git_changes(window, cx);
@@ -1286,7 +1252,7 @@ pub(in crate::home) mod tests {
                     (
                         home.pane_layout.conversation,
                         home.pane_layout.workspace_width,
-                        home.pane_layout.history_docked
+                        home.pane_layout.history_overlay
                     )
                 );
                 home.new_workspace_tab(window, cx);
@@ -1295,7 +1261,7 @@ pub(in crate::home) mod tests {
                     (
                         home.pane_layout.conversation,
                         home.pane_layout.workspace_width,
-                        home.pane_layout.history_docked
+                        home.pane_layout.history_overlay
                     )
                 );
             })
@@ -1358,17 +1324,19 @@ pub(in crate::home) mod tests {
                                 sidebar,
                                 rem,
                                 workspace_requested: true,
-                                history_requested: false,
+                                history_remembered: false,
                             },
                             &preferences,
                         );
+                        let (body_origin, body_width) =
+                            geometry::reading_column(panes.conversation, rem);
                         assert!(
                             [
                                 panes.left,
                                 panes.conversation,
                                 panes.workspace_width,
-                                panes.body_width,
-                                panes.body_origin
+                                body_width,
+                                body_origin
                             ]
                             .into_iter()
                             .all(|n| n.is_finite() && n >= 0.)
@@ -1411,7 +1379,7 @@ pub(in crate::home) mod tests {
         visual.update(|window, cx| {
             assert!(home.read(cx).pane_layout.visible(Panel::Workspace));
             window.click("toggle-workspace", cx);
-            assert!(home.read(cx).pane_layout.history_docked);
+            assert!(home.read(cx).pane_layout.history_overlay);
             assert!(!cx.global::<layout::LayoutState>().workspace_pinned);
         });
     }
@@ -1448,11 +1416,26 @@ pub(in crate::home) mod tests {
     }
 
     #[gpui_kit::test]
-    fn dismissing_history_preserves_docking_but_explicit_close_clears_it(cx: &mut TestAppContext) {
+    fn dismissing_history_preserves_restoration_but_explicit_close_clears_it(
+        cx: &mut TestAppContext,
+    ) {
         let (home, visual) = setup(cx);
         visual.update(|window, cx| {
             window.click("toggle-history", cx);
             assert!(cx.global::<layout::LayoutState>().history_pinned);
+        });
+        finish_panel_transition(visual);
+        visual.update(|window, cx| {
+            window.click("rich-composer", cx);
+            assert!(!home.read(cx).pane_layout.history_overlay);
+            assert!(cx.global::<layout::LayoutState>().history_pinned);
+            assert!(
+                home.read(cx)
+                    .input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
         });
         for explicit in [false, true] {
             visual.simulate_resize(size(px(700.), px(740.)));
@@ -1474,7 +1457,7 @@ pub(in crate::home) mod tests {
             });
             visual.simulate_resize(size(px(1728.), px(800.)));
             visual.run_until_parked();
-            visual.update(|_, cx| assert_eq!(home.read(cx).pane_layout.history_docked, !explicit));
+            visual.update(|_, cx| assert_eq!(home.read(cx).pane_layout.history_overlay, !explicit));
         }
     }
 
@@ -1511,7 +1494,7 @@ pub(in crate::home) mod tests {
         });
     }
     #[test]
-    fn resize_does_not_write_preferences_and_history_can_redock() {
+    fn history_restoration_uses_the_available_conversation_width() {
         let mut preferences = layout::LayoutState::default();
         preferences.workspace_pinned = true;
         preferences.history_pinned = true;
@@ -1522,14 +1505,15 @@ pub(in crate::home) mod tests {
             sidebar: false,
             rem: 16.,
             workspace_requested: true,
-            history_requested: true,
+            history_remembered: true,
         };
         panes.fit(request, &preferences);
         assert!(panes.workspace_docked);
+        assert!(!panes.history_overlay);
         request.width = 700.;
         panes.fit(request, &preferences);
         assert!(!panes.workspace_docked);
-        assert!(panes.history_docked);
+        assert!(panes.history_overlay);
         assert_eq!(preferences.source_split_ratio, 0.4);
     }
     fn start_drag(
@@ -1539,7 +1523,7 @@ pub(in crate::home) mod tests {
         delta: f32,
     ) -> gpui_kit::Point<gpui_kit::Pixels> {
         use gpui_kit::{Modifiers, MouseButton, point, px};
-        visual.update(|window, cx| window.draw(cx).clear(cx));
+        finish_panel_transition(visual);
         let x = visual.update(|window, cx| {
             let panes = &home.read(cx).pane_layout;
             match side {
@@ -1549,7 +1533,6 @@ pub(in crate::home) mod tests {
                         - home.read(cx).workspace_layout.navigator_width
                 }
                 Side::Source => panes.left + panes.conversation,
-                Side::History => panes.left + panes.conversation - panes.history_width,
             }
         });
         let start = point(px(x), px(300.));
@@ -1775,6 +1758,7 @@ pub(in crate::home) mod tests {
             });
         });
         visual.run_until_parked();
+        finish_panel_transition(visual);
         visual.update(|window, cx| {
             window.render_frame(cx);
             window.click("workspace-add", cx);

@@ -247,7 +247,12 @@ impl HomeView {
             self.history_list.focus_handle(cx)
         }
     }
-    pub(super) fn render_history_card(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_history_card(
+        &self,
+        active: bool,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .size_full()
             .p_2()
@@ -260,18 +265,76 @@ impl HomeView {
                     .border_color(cx.theme().border)
                     .bg(cx.theme().popover)
                     .text_color(cx.theme().popover_foreground)
-                    .when(overlay, |card| card.shadow_md())
+                    .shadow_md()
                     .child(
                         div()
                             .size_full()
                             .rounded(cx.theme().radius_lg)
                             .overflow_hidden()
-                            .child(self.render_history(cx)),
+                            .child(if active {
+                                self.render_history(width, cx)
+                            } else {
+                                self.render_history_exit(cx).into_any_element()
+                            }),
                     ),
             )
             .into_any_element()
     }
-    pub(super) fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
+
+    fn render_history_exit(&self, cx: &App) -> impl IntoElement {
+        let header = h_flex()
+            .h_10()
+            .px_3()
+            .flex_none()
+            .text_sm()
+            .font_medium()
+            .child(t(cx, "history-panel-title"));
+        if self.history_view == HistoryView::Tree
+            && let Some(view) = self.session_view()
+        {
+            return v_flex()
+                .size_full()
+                .child(header)
+                .child(canvas::HistoryCanvas::render_exit(&view.history_canvas, cx));
+        }
+        let list = self.history_list.read(cx);
+        let offset = -f32::from(list.scroll_handle().offset().y).min(0.);
+        let first = (offset / graph::ROW_HEIGHT) as usize;
+        let leading = offset % graph::ROW_HEIGHT;
+        v_flex().size_full().child(header).child(
+            v_flex().flex_1().min_h_0().overflow_hidden().child(
+                v_flex().mt(px(-leading)).children(
+                    list.delegate()
+                        .rows
+                        .iter()
+                        .skip(first)
+                        .take(
+                            (f32::from(list.scroll_handle().bounds().size.height)
+                                / graph::ROW_HEIGHT)
+                                .ceil() as usize
+                                + 2,
+                        )
+                        .map(|row| {
+                            let (icon, color, fallback) = presentation::role(row, cx);
+                            h_flex()
+                                .h(px(graph::ROW_HEIGHT))
+                                .flex_none()
+                                .px_3()
+                                .gap_2()
+                                .when(row.current, |line| line.bg(cx.theme().tokens.list_hover))
+                                .child(Icon::new(icon).size_4().text_color(color))
+                                .child(div().text_sm().truncate().child(if row.title.is_empty() {
+                                    fallback
+                                } else {
+                                    row.title.clone()
+                                }))
+                        }),
+                ),
+            ),
+        )
+    }
+
+    fn render_history(&self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
         #[cfg(feature = "performance")]
         let _span = tracing::debug_span!(target: "gupi::performance", "history.render").entered();
         let toolbar = h_flex().px_3().h_10().gap_2().child(
@@ -285,8 +348,6 @@ impl HomeView {
         let scope = self.history_scope;
         let list = self.history_view == HistoryView::List;
         let owner = cx.weak_entity();
-        let can_unpin =
-            self.pane_layout.history_overlay && cx.global::<layout::LayoutState>().history_pinned;
         let mut summary = format!(
             "{} · {}",
             t(
@@ -373,24 +434,6 @@ impl HomeView {
                         );
                     }
                 }
-                if can_unpin {
-                    let owner = owner.clone();
-                    menu =
-                        menu.separator()
-                            .item(PopupMenuItem::new(t(cx, "history-unpin")).on_click(
-                                move |_, window, cx| {
-                                    let _ = owner.update(cx, |this, cx| {
-                                        this.remember_panel(
-                                            panes::Panel::History,
-                                            false,
-                                            window,
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    });
-                                },
-                            ));
-                }
                 menu
             });
         let toolbar = toolbar.child(div().flex_1()).child(menu);
@@ -413,11 +456,7 @@ impl HomeView {
                 BodyState::Loading(stage) => {
                     return panel
                         .track_focus(&self.history_focus_handle(cx))
-                        .child(content::skeleton(
-                            stage,
-                            px(self.pane_layout.history_width),
-                            cx,
-                        ))
+                        .child(content::skeleton(stage, width, cx))
                         .into_any_element();
                 }
                 BodyState::Failed(error) => {

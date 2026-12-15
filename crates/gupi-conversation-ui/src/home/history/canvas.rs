@@ -8,6 +8,7 @@ use geometry::disclosure_bounds;
 use geometry::distance;
 use geometry::label_bounds;
 use geometry::path_distance;
+use gpui_kit::component::menu::PopupMenu;
 use gupi_conversation::history::canvas::Tree;
 use gupi_conversation::history::canvas::X_GAP;
 use gupi_settings::i18n::t_with_args;
@@ -69,6 +70,50 @@ impl Focusable for HistoryCanvas {
 }
 impl EventEmitter<CanvasEvent> for HistoryCanvas {}
 impl HistoryCanvas {
+    pub(super) fn render_exit(graph: &Entity<Self>, cx: &App) -> impl IntoElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Self::drawing(graph.clone(), false)),
+            )
+            .child(
+                h_flex()
+                    .h_10()
+                    .px_2()
+                    .justify_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Icon::new(IconName::ZoomOut).size_4())
+                    .child(format!("{:.0}%", graph.read(cx).camera.zoom * 100.))
+                    .child(Icon::new(IconName::ZoomIn).size_4())
+                    .child(Icon::new(IconName::Scan).size_4())
+                    .child(Icon::new(IconName::LocateFixed).size_4()),
+            )
+    }
+
+    fn drawing(draw: Entity<Self>, interactive: bool) -> impl IntoElement {
+        let paint = draw.clone();
+        canvas(
+            move |bounds, window, cx| {
+                draw.update(cx, |this, cx| this.prepare(bounds, interactive, window, cx))
+            },
+            move |_, mut frame: Frame, window, cx| {
+                window.with_content_mask(Some(frame.mask), |window| {
+                    paint.read(cx).paint_lines(&frame.lines, window);
+                    for element in &mut frame.elements {
+                        element.paint(window, cx);
+                    }
+                });
+            },
+        )
+        .size_full()
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             tree: Tree::default(),
@@ -477,8 +522,6 @@ impl HistoryCanvas {
 }
 impl Render for HistoryCanvas {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let draw = cx.entity();
-        let paint = draw.clone();
         let toolbar = gpui_kit::component::toolbar::Toolbar::new("history-canvas-toolbar")
             .xsmall()
             .px_1()
@@ -653,22 +696,7 @@ impl Render for HistoryCanvas {
                             cx.notify();
                         }
                     }))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                draw.update(cx, |this, cx| this.prepare(bounds, window, cx))
-                            },
-                            move |_, mut frame: Frame, window, cx| {
-                                window.with_content_mask(Some(frame.mask), |window| {
-                                    paint.read(cx).paint_lines(&frame.lines, window);
-                                    for element in &mut frame.elements {
-                                        element.paint(window, cx);
-                                    }
-                                });
-                            },
-                        )
-                        .size_full(),
-                    ),
+                    .child(Self::drawing(cx.entity(), true)),
             )
             .child(h_flex().w_full().justify_center().p_2().child(toolbar))
     }
@@ -684,6 +712,7 @@ impl HistoryCanvas {
     fn prepare(
         &mut self,
         bounds: Bounds<Pixels>,
+        interactive: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Frame {
@@ -767,17 +796,20 @@ impl HistoryCanvas {
                         cx.theme().muted_foreground
                     })
                     .text_size(px(11.))
-                    .role(Role::Button)
-                    .aria_label(count_text(cx, "history-canvas-expand", edge.hidden.len()))
-                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                        let _ = action_owner.update(cx, |this, cx| {
-                            if let Some(i) = this.tree.edges.iter().position(|e| {
-                                this.tree.rows[this.tree.nodes[e.to].row].id == action_id
-                                    && !e.hidden.is_empty()
-                            }) {
-                                this.expand(i, cx);
-                            }
-                        });
+                    .when(interactive, |label| {
+                        label
+                            .role(Role::Button)
+                            .aria_label(count_text(cx, "history-canvas-expand", edge.hidden.len()))
+                            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                                let _ = action_owner.update(cx, |this, cx| {
+                                    if let Some(i) = this.tree.edges.iter().position(|e| {
+                                        this.tree.rows[this.tree.nodes[e.to].row].id == action_id
+                                            && !e.hidden.is_empty()
+                                    }) {
+                                        this.expand(i, cx);
+                                    }
+                                });
+                            })
                     })
                     .child(Icon::new(IconName::ChevronDown).size_3())
                     .child(number)
@@ -878,10 +910,13 @@ impl HistoryCanvas {
                     cx.theme().muted_foreground
                 })
                 .text_size(px(11.))
-                .role(Role::Button)
-                .aria_label(count_text(cx, "history-canvas-collapse", count))
-                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                    let _ = owner.update(cx, |this, cx| this.collapse(&from, &to, cx));
+                .when(interactive, |action| {
+                    action
+                        .role(Role::Button)
+                        .aria_label(count_text(cx, "history-canvas-collapse", count))
+                        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| this.collapse(&from, &to, cx));
+                        })
                 })
                 .child(Icon::new(IconName::ChevronUp).size_3())
                 .child(count.to_string())
@@ -960,60 +995,61 @@ impl HistoryCanvas {
             let fork_id = id.clone();
             let forkable = self.can_fork && self.forkable.contains(&id);
             let can_navigate = self.can_navigate;
-            let mut item = v_flex()
+            let item = v_flex()
                 .id(format!("canvas-node-{id}"))
                 .w(px(hit_size))
                 .items_center()
-                .aria_label(format!("{role}: {}", row.title))
-                .role(Role::Button)
-                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                    let _ = action_owner.update(cx, |this, cx| {
-                        if let Some(i) = this.tree.node_for(&action_id) {
-                            this.choose(i, true, cx);
-                        }
-                    });
-                })
-                .context_menu(move |menu, _, cx| {
-                    let mut menu = menu;
-                    for (from, to, count) in &segments {
-                        let owner = menu_owner.clone();
-                        let from = from.clone();
-                        let to = to.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(count_text(cx, "history-canvas-collapse", *count))
-                                .on_click(move |_, _, cx| {
-                                    let _ =
-                                        owner.update(cx, |this, cx| this.collapse(&from, &to, cx));
-                                }),
-                        );
-                    }
-                    let owner = menu_owner.clone();
-                    let id = fork_id.clone();
-                    let navigate_owner = owner.clone();
-                    let navigate_id = id.clone();
-                    menu.item(
-                        PopupMenuItem::new(t(cx, "conversation-continue"))
-                            .disabled(!can_navigate)
-                            .on_click(move |_, _, cx| {
-                                let _ = navigate_owner.update(cx, |this, cx| {
-                                    if this.can_navigate {
-                                        cx.emit(CanvasEvent::Navigate(navigate_id.clone()));
-                                    }
-                                });
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new(t(cx, "conversation-fork"))
-                            .disabled(!forkable)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |this, cx| {
-                                    if this.can_fork && this.forkable.contains(&id) {
-                                        cx.emit(CanvasEvent::Fork(id.clone()));
-                                    }
-                                });
-                            }),
-                    )
+                .when(interactive, |item| {
+                    item.aria_label(format!("{role}: {}", row.title))
+                        .role(Role::Button)
+                        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                            let _ = action_owner.update(cx, |this, cx| {
+                                if let Some(i) = this.tree.node_for(&action_id) {
+                                    this.choose(i, true, cx);
+                                }
+                            });
+                        })
                 });
+            let menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                let mut menu = menu;
+                for (from, to, count) in &segments {
+                    let owner = menu_owner.clone();
+                    let from = from.clone();
+                    let to = to.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(count_text(cx, "history-canvas-collapse", *count))
+                            .on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |this, cx| this.collapse(&from, &to, cx));
+                            }),
+                    );
+                }
+                let owner = menu_owner.clone();
+                let id = fork_id.clone();
+                let navigate_owner = owner.clone();
+                let navigate_id = id.clone();
+                menu.item(
+                    PopupMenuItem::new(t(cx, "conversation-continue"))
+                        .disabled(!can_navigate)
+                        .on_click(move |_, _, cx| {
+                            let _ = navigate_owner.update(cx, |this, cx| {
+                                if this.can_navigate {
+                                    cx.emit(CanvasEvent::Navigate(navigate_id.clone()));
+                                }
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t(cx, "conversation-fork"))
+                        .disabled(!forkable)
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.can_fork && this.forkable.contains(&id) {
+                                    cx.emit(CanvasEvent::Fork(id.clone()));
+                                }
+                            });
+                        }),
+                )
+            };
             let mut glyph = div()
                 .flex()
                 .items_center()
@@ -1055,7 +1091,12 @@ impl HistoryCanvas {
                     Hsla::transparent_black()
                 })
                 .child(glyph);
-            item = item.child(marker);
+            let item = item.child(marker);
+            let item = if interactive {
+                item.context_menu(menu).into_any_element()
+            } else {
+                item.into_any_element()
+            };
             if let Some(caption) = caption {
                 let label = div()
                     .h(px(32.))
@@ -1080,7 +1121,7 @@ impl HistoryCanvas {
                 );
             }
             self.place(
-                item.into_any_element(),
+                item,
                 p - point(hit_size / 2., hit_size / 2.),
                 size(px(hit_size), px(hit_size)),
                 &mut elements,
@@ -1089,7 +1130,9 @@ impl HistoryCanvas {
                 cx,
             );
         }
-        self.prepare_tooltip(window, cx);
+        if interactive {
+            self.prepare_tooltip(window, cx);
+        }
         if self.tree.nodes.is_empty() {
             let element = div()
                 .text_sm()

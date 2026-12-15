@@ -659,6 +659,27 @@ pub(super) struct FileImage {
     _subscription: Subscription,
 }
 impl FileImage {
+    pub(super) fn render_exit(&self, cx: &App) -> impl IntoElement {
+        let canvas = self.canvas.read(cx);
+        let mut body = div().relative().flex_1().min_h_0().overflow_hidden();
+        if let CanvasImage::File { path, cache } = &canvas.image
+            && let Some(natural) = canvas.natural
+        {
+            let rendered = image_render_size(natural, canvas.camera.zoom * 100.);
+            body = body.child(
+                img(path.clone())
+                    .image_cache(cache)
+                    .absolute()
+                    .left(px(canvas.camera.pan.x))
+                    .top(px(canvas.camera.pan.y))
+                    .w(px(rendered.width))
+                    .h(px(rendered.height))
+                    .object_fit(ObjectFit::Contain),
+            );
+        }
+        body
+    }
+
     pub(super) fn new(path: std::path::PathBuf, cx: &mut Context<Self>) -> Self {
         let canvas = cx.new(|cx| {
             ImageCanvas::new(CanvasImage::File {

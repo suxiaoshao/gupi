@@ -3,8 +3,6 @@ use super::actions::Run;
 use super::*;
 use crate::chrome;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::base::animation::EffectTransition;
-use gpui_kit::base::animation::ease_in_out_cubic;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::DropdownMenu;
@@ -13,11 +11,11 @@ use gpui_kit::component::separator::Separator;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gupi_conversation::conversation::WorkspaceRecovery;
-use std::time::Duration;
 
 impl HomeView {
     pub(super) fn render_titlebar(
         &self,
+        frame: panes::motion::Frame,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -42,20 +40,6 @@ impl HomeView {
         });
         let leading = chrome::leading_space(window);
         let recovery = self.render_workspace_recovery(window, cx);
-        let target_width = if self.show_sidebar {
-            px(self.pane_layout.left)
-        } else {
-            leading + px(72.) + window.rem_size() * if recovery.is_some() { 1.75 } else { 0. }
-        };
-        let widths = window.use_keyed_state("titlebar-sidebar-width", cx, |_, _| {
-            (target_width, target_width)
-        });
-        if self.resizing_sidebar() {
-            widths.update(cx, |widths, _| *widths = (target_width, target_width));
-        } else if widths.read(cx).1 != target_width {
-            widths.update(cx, |widths, _| *widths = (widths.1, target_width));
-        }
-        let (from_width, to_width) = *widths.read(cx);
         let sidebar_label = t(
             cx,
             if self.show_sidebar {
@@ -69,6 +53,7 @@ impl HomeView {
             .debug_selector(|| "titlebar-sidebar".into())
             .h_full()
             .flex_none()
+            .w(px(frame.edges.title_left))
             .pl(leading)
             .pr_3()
             .gap_1()
@@ -114,17 +99,6 @@ impl HomeView {
             .when(!self.show_sidebar, |view| {
                 view.child(Separator::vertical().relative().w(px(1.)).h_5().ml_1())
             });
-        let left = EffectTransition::new(Duration::from_millis(200))
-            .ease(ease_in_out_cubic)
-            .width(from_width, to_width)
-            .apply(
-                left,
-                ElementId::NamedInteger(
-                    "titlebar-sidebar-width".into(),
-                    (from_width.as_f32().to_bits() as u64) << 32
-                        | to_width.as_f32().to_bits() as u64,
-                ),
-            );
         let mut main = h_flex()
             .h_full()
             .flex_1()
@@ -134,7 +108,7 @@ impl HomeView {
             .border_b_1()
             .border_color(cx.theme().border)
             // Match the resize divider below: both start at the content edge.
-            .when(self.show_sidebar, |view| view.border_l_1())
+            .when(frame.edges.left > 0., |view| view.border_l_1())
             .child(
                 div()
                     .id("session-title")
@@ -203,69 +177,83 @@ impl HomeView {
         if key.is_some() && !temporary {
             let history_label = t(
                 cx,
-                if self.pane_layout.history_overlay
-                    && cx.global::<layout::LayoutState>().history_pinned
-                {
-                    "history-close-unpin"
-                } else if self.pane_layout.visible(panes::Panel::History) {
+                if self.pane_layout.visible(panes::Panel::History) {
                     "history-close"
-                } else if self.pane_layout.dockable(panes::Panel::History) {
+                } else if self.pane_layout.can_restore_history() {
                     "history-open"
                 } else {
                     "history-peek"
                 },
             );
-            main = main
-                .child(
-                    div()
-                        .track_focus(&self.history_button_focus)
-                        .on_children_prepainted(move |bounds, _, _| {
-                            history_bounds.set(bounds.first().copied())
-                        })
-                        .child(chrome::control(
-                            "history-control",
-                            chrome::button("toggle-history")
-                                .icon(IconName::RotateCcwClock)
-                                .selected(self.pane_layout.visible(panes::Panel::History))
-                                .tooltip_with_action(
-                                    history_label.clone(),
-                                    &Run::new(Kind::History),
-                                    Some("Gupi"),
-                                )
-                                .accessibility_label(history_label)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_panel(panes::Panel::History, window, cx)
-                                })),
-                        )),
-                )
-                .when(!self.pane_layout.visible(panes::Panel::Workspace), |row| {
-                    row.child(self.render_workspace_toggle(cx))
-                });
+            main = main.child(
+                div()
+                    .track_focus(&self.history_button_focus)
+                    .on_children_prepainted(move |bounds, _, _| {
+                        history_bounds.set(bounds.first().copied())
+                    })
+                    .child(chrome::control(
+                        "history-control",
+                        chrome::button("toggle-history")
+                            .icon(IconName::RotateCcwClock)
+                            .selected(self.pane_layout.visible(panes::Panel::History))
+                            .tooltip_with_action(
+                                history_label.clone(),
+                                &Run::new(Kind::History),
+                                Some("Gupi"),
+                            )
+                            .accessibility_label(history_label)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_panel(panes::Panel::History, window, cx)
+                            })),
+                    )),
+            );
         }
+        let single_workspace = self.pane_layout.conversation == 0.;
+        let work_width = frame.workspace_width();
+        let show_toggle = key.is_some() && !temporary;
+        let show_strip = self.pane_layout.visible(panes::Panel::Workspace)
+            && (single_workspace || px(work_width) >= window.rem_size() * 8.);
+
         chrome::page_bar(cx).child(
             h_flex()
+                .relative()
                 .size_full()
                 .min_w_0()
                 .max_w(window.viewport_size().width)
                 .child(left)
-                .when(self.pane_layout.conversation > 0., |row| row.child(main))
-                .when(self.pane_layout.visible(panes::Panel::Workspace), |row| {
+                .when(!single_workspace, |row| {
+                    row.child(main.when(show_toggle && px(work_width) < px(40.), |main| {
+                        main.pr(px(44.) - px(work_width))
+                    }))
+                })
+                .when(single_workspace || work_width > 0., |row| {
                     row.child(
                         div()
                             .id("titlebar-workspace")
                             .debug_selector(|| "titlebar-workspace".into())
                             .h_full()
                             .min_w_0()
-                            .when(self.pane_layout.workspace_docked, |view| view.border_l_1())
+                            .overflow_hidden()
                             .border_b_1()
                             .border_color(cx.theme().border)
-                            .when(!self.pane_layout.workspace_docked, |view| view.flex_1())
-                            .when(self.pane_layout.workspace_docked, |view| {
-                                view.flex_none().w(px(
-                                    self.pane_layout.workspace_width + panes::geometry::DIVIDER
-                                ))
+                            .when(single_workspace, |view| view.flex_1())
+                            .when(!single_workspace, |view| {
+                                view.flex_none().w(px(work_width)).border_l_1()
                             })
-                            .child(self.render_workspace_strip(window, cx)),
+                            .when(show_strip, |view| {
+                                view.pr(px(38.))
+                                    .child(self.render_workspace_strip(window, cx))
+                            }),
+                    )
+                })
+                .when(show_toggle, |row| {
+                    row.child(
+                        h_flex()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_2()
+                            .child(self.render_workspace_toggle(cx)),
                     )
                 }),
         )

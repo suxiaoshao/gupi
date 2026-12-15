@@ -25,6 +25,7 @@ mod details;
 pub(super) mod diff;
 pub(super) mod edited_files;
 mod images;
+pub(super) mod landing;
 pub(super) mod markdown;
 pub(super) mod metadata;
 pub(super) mod navigator;
@@ -50,6 +51,15 @@ use presentation::Disclosure;
 use presentation::TraceHeading;
 
 type RowPositions = Rc<std::cell::RefCell<HashMap<String, usize>>>;
+
+#[derive(Clone, Copy)]
+pub(super) struct ReadingColumn {
+    pub left: Pixels,
+    pub width: Pixels,
+    pub list_measure_width: Pixels,
+    pub viewport_width: Pixels,
+    pub history_cover: Option<Pixels>,
+}
 
 fn remeasure_row(
     scroller: &WeakEntity<MessageScrollerState>,
@@ -481,13 +491,32 @@ impl HomeView {
     pub(super) fn render_messages(
         &self,
         max_width: Pixels,
-        _window: &mut Window,
+        column: Option<ReadingColumn>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         #[cfg(feature = "performance")]
         let _span = tracing::debug_span!(target: "gupi::performance", "messages.render").entered();
+        let section = |content: AnyElement| match column {
+            Some(column) => v_flex()
+                .ml(column.left)
+                .w(column.width)
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .into_any_element(),
+            None => content,
+        };
+        let notice = |content: AnyElement| match column {
+            Some(column) => div()
+                .ml(column.left)
+                .w(column.width)
+                .child(content)
+                .into_any_element(),
+            None => content,
+        };
         let Some(key) = self.shown_key.clone() else {
-            return self.render_welcome(None, cx);
+            return section(self.render_welcome(None, cx));
         };
         let Some(view) = self.views.get(&key) else {
             return div().flex_1().into_any_element();
@@ -504,21 +533,26 @@ impl HomeView {
         match session.body_state() {
             BodyState::New => {
                 return body
-                    .child(self.render_welcome(Some(session), cx))
+                    .child(section(self.render_welcome(Some(session), cx)))
                     .into_any_element();
             }
             BodyState::Loading(stage) => {
                 return body
-                    .child(content::skeleton(stage, max_width, cx))
+                    .child(section(
+                        content::skeleton(stage, max_width, cx).into_any_element(),
+                    ))
                     .into_any_element();
             }
             BodyState::Failed(error) => {
                 return body
-                    .child(self.render_content_error(
-                        "retry-messages",
-                        "conversation-load-failed",
-                        error,
-                        cx,
+                    .child(section(
+                        self.render_content_error(
+                            "retry-messages",
+                            "conversation-load-failed",
+                            error,
+                            cx,
+                        )
+                        .into_any_element(),
                     ))
                     .into_any_element();
             }
@@ -526,18 +560,23 @@ impl HomeView {
                 if session.empty_conversation() && session.info().path.as_os_str().is_empty() =>
             {
                 return body
-                    .child(self.render_welcome(Some(session), cx))
+                    .child(section(self.render_welcome(Some(session), cx)))
                     .into_any_element();
             }
             BodyState::Ready => {}
-            BodyState::Refreshing(stage) => body = body.child(content::refreshing(stage, cx)),
+            BodyState::Refreshing(stage) => {
+                body = body.child(notice(content::refreshing(stage, cx).into_any_element()));
+            }
             BodyState::RefreshFailed(error) => {
-                body = body.child(self.render_content_error(
-                    "retry-messages",
-                    "conversation-refresh-failed",
-                    error,
-                    cx,
-                ))
+                body = body.child(notice(
+                    self.render_content_error(
+                        "retry-messages",
+                        "conversation-refresh-failed",
+                        error,
+                        cx,
+                    )
+                    .into_any_element(),
+                ));
             }
         }
         let ring = cx.theme().ring;
@@ -574,7 +613,7 @@ impl HomeView {
                 .and_then(|id| session.history().preview_leaf(id));
             let can_continue = session.can_navigate() && target.is_some();
             let continue_key = key.clone();
-            body = body.child(
+            body = body.child(notice(
                 h_flex()
                     .px_4()
                     .py_2()
@@ -599,11 +638,12 @@ impl HomeView {
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.return_current(window, cx)),
                             ),
-                    ),
-            );
+                    )
+                    .into_any_element(),
+            ));
         }
         if rows.is_empty() {
-            body = body.child(
+            body = body.child(section(
                 v_flex()
                     .flex_1()
                     .justify_center()
@@ -614,14 +654,36 @@ impl HomeView {
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
                             .child(t(cx, "conversation-empty-history")),
-                    ),
-            );
+                    )
+                    .into_any_element(),
+            ));
         } else {
+            let rem = window.rem_size();
+            let mut list_style = StyleRefinement::default().pt_2().pb_4();
+            if let Some(column) = column {
+                // GPUI lays out visible rows on every draw. Keep the list's
+                // measuring constraint stable during motion so the estimates
+                // for offscreen rows are discarded only when the width settles.
+                list_style = list_style.w(window.viewport_size().width + column.list_measure_width);
+            }
             let viewport = view.changes.viewport.clone();
             let frame = self.message_frame.clone();
             let measurement = view.navigator.read(cx).frame.clone();
             let begin_measurement = measurement.clone();
             let row_measurement = measurement.clone();
+            let landing = view
+                .history_landing
+                .current(view.preview.as_deref())
+                .cloned();
+            let begin_landing = landing.clone();
+            let row_landing = landing.clone();
+            let landing_overlay = landing.map(|request| {
+                request.layer(
+                    measurement.clone(),
+                    column.and_then(|column| column.history_cover),
+                    view.scroller.clone(),
+                )
+            });
             let navigator = view.navigator.clone();
             let revision = navigator.read(cx).revision();
             let scroller = view.scroller.clone();
@@ -636,6 +698,9 @@ impl HomeView {
                         canvas(
                             move |_, _, _| {
                                 frame.set(frame.get().saturating_add(1));
+                                if let Some(request) = &begin_landing {
+                                    request.begin_frame();
+                                }
                                 let mut frame = begin_measurement.borrow_mut();
                                 frame.rows.clear();
                                 frame.serial += 1;
@@ -662,19 +727,37 @@ impl HomeView {
                                             content,
                                         );
                                         let measured = row_measurement.clone();
+                                        let landing = row_landing
+                                            .as_ref()
+                                            .filter(|request| request.matches(&row.id, None))
+                                            .cloned();
+                                        let gutter = rem * panes::geometry::BODY_GUTTER_REM;
+                                        let content = div()
+                                            .w_full()
+                                            .max_w(max_width)
+                                            .child(content)
+                                            .when_some(column, |content, column| {
+                                                content.w((column.width - gutter * 2.).max(px(0.)))
+                                            });
                                         div()
                                             .w_full()
                                             .flex()
                                             .justify_center()
+                                            .when_some(column, |row, column| {
+                                                row.justify_start().pl(column.left)
+                                            })
                                             .pt(row.spacing_before(
                                                 index
                                                     .checked_sub(1)
                                                     .and_then(|i| rows.get(i))
                                                     .map(Rc::as_ref),
                                             ))
-                                            .child(div().w_full().max_w(max_width).child(content))
-                                            .on_children_prepainted(move |bounds, _, _| {
+                                            .child(content)
+                                            .on_children_prepainted(move |bounds, window, _| {
                                                 if let Some(bounds) = bounds.first() {
+                                                    if let Some(request) = &landing {
+                                                        request.measure(*bounds, None, window);
+                                                    }
                                                     measured
                                                         .borrow_mut()
                                                         .rows
@@ -690,27 +773,42 @@ impl HomeView {
                         // bottom padding would separate compaction from its run.
                         .with_row_style(StyleRefinement::default().px_5().pb_0())
                         // Keep the breathing room on the last row so it scrolls away with it.
-                        .with_list_style(StyleRefinement::default().pt_2().pb_4())
+                        .with_list_style(list_style)
                         .with_bottom_fade(cx.theme().background)
                         .with_jump_button_label(t(cx, "conversation-bottom"))
+                        .when_some(column, |scroller, column| {
+                            scroller.with_jump_button_style(
+                                StyleRefinement::default().relative().left(
+                                    column.left + (column.width - column.viewport_width) / 2.,
+                                ),
+                            )
+                        })
                         .size_full(),
                     )
+                    .children(landing_overlay)
                     .when(temporary, |body| body.child(navigator.clone()))
                     .on_children_prepainted(move |bounds, window, cx| {
                         if let Some(bounds) = bounds.get(1) {
                             // List padding belongs to the boundary rows;
                             // autoscroll compares against the full list viewport.
-                            viewport.set(Some(*bounds));
+                            let track = *bounds;
+                            measurement.borrow_mut().track = Some(track);
+                            let bounds = column.map_or(track, |column| {
+                                Bounds::new(
+                                    point(track.left() + column.left, track.top()),
+                                    size(column.width, track.size.height),
+                                )
+                            });
+                            viewport.set(Some(bounds));
                             let rows = measurement.borrow().rows.clone();
                             let host = if temporary {
-                                *bounds
+                                bounds
                             } else {
-                                measurement.borrow().host.unwrap_or(*bounds)
+                                measurement.borrow().host.unwrap_or(track)
                             };
                             let serial = measurement.borrow().serial;
                             let guard = measurement.clone();
                             let column = rows.first().map_or(bounds.left(), |(_, row)| row.left());
-                            let bounds = *bounds;
                             let navigator = navigator.clone();
                             let top = scroller.read(cx).logical_scroll_top();
                             window.defer(cx, move |window, cx| {

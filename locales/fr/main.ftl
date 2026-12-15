@@ -95,7 +95,9 @@ conversation-sidebar-show-project = Afficher le dossier du projet
 conversation-sidebar-copy-project-path = Copier le chemin du dossier du projet
 conversation-sidebar-show-session = Afficher le fichier de session
 conversation-sidebar-copy-session-path = Copier le chemin du fichier de session
-conversation-sidebar-current-project = Projet actuel
+conversation-sidebar-expand-project = Développer les conversations du projet
+conversation-sidebar-collapse-project = Réduire les conversations du projet
+conversation-sidebar-collapse-keep-current = Réduire les autres conversations et garder la conversation en cours
 conversation-sidebar-project-unread =
     { $count ->
         [one] Une conversation non lue
@@ -1317,8 +1319,6 @@ workspace-open-change = Ouvrir { $path } dans l’espace de travail
 history-open = Ouvrir l’historique de la conversation
 history-peek = Afficher temporairement l’historique
 history-close = Fermer l’historique de la conversation
-history-close-unpin = Fermer l’historique et le détacher dans les fenêtres larges
-history-unpin = Détacher dans les fenêtres larges
 workspace-return = Revenir à l’espace de travail
 history-panel-title = Historique
 history-panel-options = Options de l’historique

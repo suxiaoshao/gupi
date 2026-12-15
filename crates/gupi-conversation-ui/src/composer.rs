@@ -4,6 +4,15 @@ use gpui_kit::component::{ActiveTheme, h_flex, separator::Separator, v_flex};
 use gpui_kit::*;
 use std::{cell::Cell, rc::Rc};
 
+pub(crate) fn composer_background(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        theme.input.opacity(0.3)
+    } else {
+        theme.transparent
+    }
+}
+
 pub(crate) struct Composer {
     pub input: AnyElement,
     pub picker: AnyElement,
@@ -42,11 +51,7 @@ impl Composer {
         } else {
             (theme.input, None)
         };
-        let background = if theme.is_dark() {
-            theme.input.opacity(0.3)
-        } else {
-            theme.transparent
-        };
+        let background = composer_background(cx);
         let ring_width = window.rem_size() * 0.1875;
         div()
             .w_full()

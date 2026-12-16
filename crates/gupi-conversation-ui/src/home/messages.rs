@@ -1060,13 +1060,14 @@ impl HomeView {
             } => {
                 let content =
                     RunContent::project_indexed(messages, *active, &self.views[key].tools);
+                let interrupted = content.outcome != RunOutcome::Complete;
                 let current = current_run_id(self.views[key].rows.iter().map(Rc::as_ref))
                     == Some(row.id.as_str());
                 let mut result = MessageGroup::new().w_full();
                 if !content.has_process()
                     && *active
                     && current
-                    && !content.interrupted
+                    && !interrupted
                     && !content.final_started
                     && content.answer_text.is_empty()
                 {
@@ -1111,17 +1112,14 @@ impl HomeView {
                             } else {
                                 t(cx, "conversation-process")
                             };
-                            let outcome = activity::run_outcome(messages);
-                            let locked = (*active && !content.final_started)
-                                || content.interrupted
-                                || outcome != RunOutcome::Complete;
+                            let locked = (*active && !content.final_started) || interrupted;
                             let failed_steps = content.activities[range.clone()].iter().filter(|item| {
                                 matches!(item, Activity::Tool(tool) if presentation::tool_failed(tool))
                             }).count();
                             let clock = *active && current && first;
                             let line = TraceLine::new()
                                 .status(
-                                    (!*active && outcome == RunOutcome::Failed)
+                                    (!*active && content.outcome == RunOutcome::Failed)
                                         .then_some(TraceStatus::Error),
                                 )
                                 .when(failed_steps > 0, |line| {
@@ -1154,10 +1152,7 @@ impl HomeView {
                                 (key, &row.id),
                                 &content.process_id(&row.id, range),
                                 heading,
-                                *active
-                                    || content.interrupted
-                                    || content.answer.is_none()
-                                    || keep_visible,
+                                *active || interrupted || content.answer.is_none() || keep_visible,
                                 || {
                                     let last = blocks.len().saturating_sub(1);
                                     MessageGroup::new()

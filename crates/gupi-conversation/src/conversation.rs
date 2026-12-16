@@ -169,6 +169,7 @@ enum Submission {
     Sending {
         _task: Task<()>,
         result: tokio::sync::oneshot::Sender<bool>,
+        sent_to_pi: bool,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,7 +278,7 @@ pub struct Session {
     history_dirty: bool,
     settings_event_revision: u64,
     usage_revision: u64,
-    stopping: bool,
+    stop: execution::StopState,
     interrupted: bool,
     draft_revision: u64,
     draft_rejection: Option<DraftRejection>,
@@ -476,7 +477,24 @@ impl Session {
         &self.summary_retry
     }
     pub fn stopping(&self) -> bool {
-        self.stopping
+        self.stop.pending()
+    }
+    pub fn stop_error(&self) -> Option<&str> {
+        self.stop.error()
+    }
+    fn settle_stop(&mut self, aborted: bool) {
+        self.stop.settle(aborted);
+        self.interrupted = aborted;
+    }
+    fn agent_started(&mut self) {
+        let initial = !self.running();
+        self.stop.agent_started(initial);
+        self.message_stream = None;
+        self.tools.clear();
+        self.tool_revision += 1;
+        self.run.start();
+        self.error = None;
+        self.interrupted = false;
     }
     pub fn interrupted(&self) -> bool {
         self.interrupted
@@ -585,7 +603,7 @@ impl Session {
             history_dirty: false,
             settings_event_revision: 0,
             usage_revision: 0,
-            stopping: false,
+            stop: execution::StopState::default(),
             interrupted: false,
             draft_revision: 0,
             draft_rejection: None,
@@ -682,7 +700,7 @@ impl Session {
             || self.compacting
             || self.command.compacting()
             || self.retrying
-            || self.stopping
+            || self.stopping()
             || self.pending_count > 0
             || self.submitting()
     }
@@ -1779,6 +1797,7 @@ impl ConversationState {
         match gupi_pi_runtime::global(cx).update(cx, |pi, cx| pi.start(options, cx)) {
             Ok(id) => {
                 s.reset_reads();
+                s.stop.reset();
                 s.instance = Some(id);
                 s.binding += 1;
                 s.error = None;
@@ -1845,7 +1864,7 @@ impl ConversationState {
                         s.run = RunState::Idle;
                         s.compacting = false;
                         s.retrying = false;
-                        s.stopping = false;
+                        s.stop.reset();
                         s.clear_extension_ui();
                         s.reset_reads();
                         s.command.finish();
@@ -1892,6 +1911,7 @@ impl ConversationState {
                     }
                     s.error = Some(SessionError::Runtime(error.to_string()));
                     s.disconnect_shell();
+                    s.stop.reset();
                     s.finish_submission(false);
                     s.instance = None;
                     s.reset_reads();
@@ -2105,7 +2125,6 @@ impl ConversationState {
             s.run.observe_streaming(snapshot.state.is_streaming);
             s.compacting = snapshot.state.is_compacting;
             if !s.running() && !s.compacting {
-                s.stopping = false;
                 s.retrying = false;
                 s.retry = None;
                 s.summary_retry = None;
@@ -2343,6 +2362,8 @@ impl ConversationState {
         let (reply, receiver) = tokio::sync::oneshot::channel();
         let s = self.sessions.get_mut(key)?;
         s.error = None;
+        s.stop.clear_error();
+        let stop_generation = s.stop.generation();
         let binding = s.binding;
         s.interrupted = false;
         let key = key.to_owned();
@@ -2441,10 +2462,13 @@ impl ConversationState {
                     }) else {
                         return false;
                     };
-                    if s.interrupted {
+                    if s.interrupted || s.stop.generation() != stop_generation {
                         s.finish_submission(false);
                         notify_session(&key, cx);
                         return false;
+                    }
+                    if let Submission::Sending { sent_to_pi, .. } = &mut s.submission {
+                        *sent_to_pi = prepared.is_ok();
                     }
                     true
                 })
@@ -2470,6 +2494,7 @@ impl ConversationState {
                     Ok(disposition) => {
                         // Queued and started inputs show up through Pi's queue and run events.
                         if disposition == pi_rpc::protocol::InputDisposition::Handled {
+                            s.stop.prompt_did_not_start();
                             cx.emit(ConversationEvent::Notify {
                                 message: crate::feedback::Feedback::InputHandled,
                                 error: false,
@@ -2483,6 +2508,7 @@ impl ConversationState {
                         );
                     }
                     Err((stage, category, error)) => {
+                        s.stop.prompt_did_not_start();
                         s.reject_submission(stage, category, error, cx);
                     }
                 }
@@ -2498,6 +2524,7 @@ impl ConversationState {
         s.submission = Submission::Sending {
             _task: task,
             result: reply,
+            sent_to_pi: false,
         };
         if revision.is_some() {
             let text = s.draft.markdown();
@@ -2510,30 +2537,67 @@ impl ConversationState {
             crate::host::cancel_preparation(key, cx);
             session.preparing = false;
             session.interrupted = true;
+            session.stop.reset();
             notify_session(key, cx);
             return;
         }
         let Some(client) = self.client(key, cx) else {
             return;
         };
-        let s = self.sessions.get_mut(key).unwrap();
+        self.request_stop(
+            key,
+            async move {
+                client
+                    .abort()
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            cx,
+        );
+    }
+
+    fn request_stop(
+        &mut self,
+        key: &str,
+        request: impl std::future::Future<Output = Result<(), String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.sessions.get_mut(key).filter(|s| s.busy()) else {
+            return;
+        };
         let binding = s.binding;
-        s.stopping = true;
-        s.interrupted = true;
+        let target = if s.running() {
+            execution::StopTarget::Run
+        } else if matches!(
+            s.submission,
+            Submission::Sending {
+                sent_to_pi: true,
+                ..
+            }
+        ) {
+            execution::StopTarget::SubmittedPrompt
+        } else {
+            execution::StopTarget::Operation
+        };
+        let Some(generation) = s.stop.begin(target) else {
+            return;
+        };
         s.retry = None;
         s.summary_retry = None;
         let key = key.to_owned();
         notify_session(&key, cx);
         cx.spawn(async move |owner, cx| {
-            let result = client.abort().await;
+            let result = request.await;
             let _ = owner.update(cx, |this, cx| {
-                if let Some(s) = this.sessions.get_mut(&key).filter(|s| s.binding == binding) {
-                    if let Err(error) = result {
-                        s.error = Some(SessionError::Runtime(error.to_string()));
-                        s.stopping = false;
-                    }
-                    this.read_session(&key, ReadScope::History, cx);
-                }
+                let Some(s) = this.sessions.get_mut(&key).filter(|s| s.binding == binding) else {
+                    return;
+                };
+                let Some(stopped) = s.stop.reply(generation, result) else {
+                    return;
+                };
+                s.interrupted |= stopped;
+                this.read_session(&key, ReadScope::History, cx);
                 notify_session(&key, cx);
             });
         })
@@ -2729,6 +2793,7 @@ impl ConversationState {
         let s = self.sessions.get_mut(&key).unwrap();
         let previous_activity = s.activity();
         let previous_unread = s.unread;
+        let was_stopping = s.stopping();
         let mut notice = None;
         let mut refresh = None;
         let mut content_changed = false;
@@ -2753,17 +2818,14 @@ impl ConversationState {
                         }
                     }
                     "agent_start" => {
-                        s.message_stream = None;
-                        s.tools.clear();
-                        s.tool_revision += 1;
-                        s.run.start();
-                        s.error = None;
-                        s.interrupted = false;
+                        s.agent_started();
                         content_changed = true;
                     }
                     "agent_end" => return,
                     "agent_settled" => {
                         let was_running = s.running();
+                        let aborted = raw["aborted"].as_bool().unwrap_or(s.interrupted);
+                        s.settle_stop(aborted);
                         // A turn with visible assistant output can become unread. Waiting,
                         // failure state, and plugin toasts alone never increment the badge.
                         let has_output = s.active_messages().is_some_and(|ids| {
@@ -2783,7 +2845,6 @@ impl ConversationState {
                         s.unread |= has_output && !s.interrupted;
                         s.message_stream = None;
                         s.run = RunState::Idle;
-                        s.stopping = false;
                         s.retrying = false;
                         s.retry = None;
                         content_changed = true;
@@ -2818,7 +2879,12 @@ impl ConversationState {
                     "compaction_end" => {
                         s.compacting = false;
                         s.summary_retry = None;
-                        if s.command.compacting() && raw["aborted"] == true {
+                        let aborted = raw["aborted"] == true;
+                        let stopping_compaction = !s.running()
+                            && (s.stop.stopping_operation() || aborted && s.stopping());
+                        if stopping_compaction {
+                            s.settle_stop(aborted);
+                        } else if aborted && s.command.compacting() {
                             s.interrupted = true;
                         }
                         if !s.command.compacting() {
@@ -3071,6 +3137,7 @@ impl ConversationState {
         }
         let navigation_changed =
             name_changed || s.activity() != previous_activity || s.unread != previous_unread;
+        let stopping_changed = was_stopping != s.stopping();
         if name_changed {
             let info = self.sessions[&key].info.clone();
             if !info.path.as_os_str().is_empty() {
@@ -3099,7 +3166,7 @@ impl ConversationState {
         }
         if navigation_changed {
             notify_session(&key, cx);
-        } else if content_changed {
+        } else if content_changed && !stopping_changed {
             notify_body(&key, cx);
         } else {
             notify_controls(&key, cx);

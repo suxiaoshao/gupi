@@ -17,7 +17,7 @@ pub(super) struct RunContent {
     pub answer: Option<usize>,
     pub answer_text: String,
     pub final_started: bool,
-    pub interrupted: bool,
+    pub outcome: RunOutcome,
     pub sections: Vec<RunSection>,
 }
 
@@ -172,7 +172,7 @@ impl RunContent {
             // Pending prose remains visible but must not unlock the outer disclosure.
             m.value["stopReason"] == "stop" || (!active && m.value.get("stopReason").is_none())
         });
-        let interrupted = run_outcome(messages) != RunOutcome::Complete;
+        let outcome = run_outcome(messages);
         let mut activities = vec![];
         let mut sections = vec![];
         let mut process_start = 0;
@@ -268,7 +268,7 @@ impl RunContent {
             answer,
             answer_text,
             final_started,
-            interrupted,
+            outcome,
             sections,
         }
     }
@@ -387,7 +387,7 @@ mod tests {
         );
         assert_eq!(content.answer_text, "Answer");
         assert!(content.final_started);
-        assert!(!content.interrupted);
+        assert_eq!(content.outcome, RunOutcome::Complete);
         assert_eq!(run_outcome(&messages), RunOutcome::Complete);
         // A pending retry is still inspectable, and a subsequent tool result
         // cannot replace the last assistant attempt's outcome.
@@ -400,7 +400,7 @@ mod tests {
             json!({"role":"custom", "content":"Notice"}),
         ));
         let content = RunContent::project(&final_failure, &[], false);
-        assert!(content.interrupted);
+        assert_eq!(content.outcome, RunOutcome::Failed);
         assert_eq!(run_outcome(&final_failure), RunOutcome::Failed);
         assert_eq!(
             &content.sections[5..],
@@ -428,7 +428,7 @@ mod tests {
             json!({"role":"assistant", "stopReason":"stop", "content":"Done"}),
         ));
         let content = RunContent::project(&messages, &[], false);
-        assert!(!content.interrupted);
+        assert_eq!(content.outcome, RunOutcome::Complete);
         assert_eq!(
             content.sections,
             [
@@ -729,7 +729,7 @@ mod tests {
             &[],
             false,
         );
-        assert!(stopped.interrupted);
+        assert_eq!(stopped.outcome, RunOutcome::Stopped);
         assert_eq!(stopped.answer, Some(1));
         assert_eq!(tools(&stopped)[0].status, ToolStatus::Unfinished);
     }
@@ -839,7 +839,7 @@ mod tests {
             answer: None,
             answer_text: String::new(),
             final_started: false,
-            interrupted: false,
+            outcome: RunOutcome::Complete,
         };
         let blocks = content.blocks_in(0..content.activities.len());
         assert_eq!(blocks.len(), 3);
@@ -888,7 +888,7 @@ mod tests {
         m.value_mut()["stopReason"] = json!("error");
         let failed = RunContent::project(&[m], &[], true);
         assert!(!failed.final_started);
-        assert!(failed.interrupted);
+        assert_eq!(failed.outcome, RunOutcome::Failed);
     }
 
     #[test]

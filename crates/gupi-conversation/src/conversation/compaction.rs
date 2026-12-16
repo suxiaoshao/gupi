@@ -6,7 +6,7 @@ impl ConversationState {
             && self.sessions.get(key).is_some_and(|s| {
                 s.state.is_some()
                     && !s.compacting
-                    && !s.stopping
+                    && !s.stopping()
                     && !s.submitting()
                     && !s.command.running()
                     && !s.model_change.running()
@@ -40,7 +40,7 @@ impl ConversationState {
                 session.command.finish();
                 if let Err(error) = result
                     && !session.interrupted
-                    && !session.stopping
+                    && !session.stopping()
                 {
                     session.error = Some(SessionError::Runtime(error.to_string()));
                     cx.emit(ConversationEvent::Attention(crate::notifications::Notice {

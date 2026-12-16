@@ -27,7 +27,7 @@
 | RPC 命令 | Gupi 当前接入 | 未覆盖内容／处理判断 |
 | --- | --- | --- |
 | `prompt` | 直接调用；文字、图片、streamingBehavior 与 typed disposition | 已区分 handled / queued / started，运行状态仍依据 Pi 事件 |
-| `abort` | 直接调用；停止当前会话 | Pi 的 `abort()` 同时取消重试、压缩和分支摘要；不能把缺专用停止按钮算作完全不能停止 |
+| `abort` | 直接调用，停止当前会话并等待 Pi 空闲 | Pi 的 `abort()` 同时取消重试、压缩和分支摘要。模型轮次使用 `agent_settled.aborted` 区分正常完成与停止，请求成功回包可能随后到达。见[停止生成](../conversation/tools.md#停止生成) |
 | `get_state` | 直接调用；握手、模型与会话状态、排队数量 | `steeringMode`、`followUpMode`、`messageCount` 留在 extra 中，未提供配置/统计展示；自动压缩状态已有上下文 tooltip |
 | `get_commands` | 直接调用；插件命令、模板、Skill 候选，含加载的内置扩展命令 | 参数补全和插件键位不在返回值内；`builtin:*` 来源不代表本地资源文件；不返回 TUI 内置命令表 |
 | `get_available_models`、`set_model` | 直接调用；模型选择器及模板任务覆盖 | 模型范围管理不等同于模型选择器 |

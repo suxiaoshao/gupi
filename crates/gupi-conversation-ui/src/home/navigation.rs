@@ -799,6 +799,7 @@ fn session_menu_with_focus(
                     "conversation-close-run"
                 },
             ))
+            .disabled(current.is_some_and(|session| session.stopping()))
             .on_click(move |_, _, cx| {
                 state.update(cx, |s, cx| {
                     if !s

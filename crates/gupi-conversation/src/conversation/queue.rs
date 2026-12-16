@@ -6,7 +6,7 @@ impl ConversationState {
             && self
                 .sessions
                 .get(key)
-                .is_some_and(|s| s.pending_count > 0 && !s.stopping)
+                .is_some_and(|s| s.pending_count > 0 && !s.stopping())
     }
 
     /// Pi returns text only. Existing draft attachments remain owned by the editor.

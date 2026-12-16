@@ -214,27 +214,31 @@ mod transport_tests {
     }
 }
 
+// Execute a checked-in read-only fixture. A different parallel child may
+// inherit a newly written script's fd before exec and hold it open on Linux.
+#[cfg(all(test, unix))]
+const CHECK_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/pi-auth-check.sh"
+);
+
 #[cfg(all(test, unix))]
 mod process_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
     #[tokio::test]
     async fn stdout_is_bounded_and_oversized_children_are_killed() {
         let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("fake-pi");
         let reply = dir.path().join("reply");
         let pid_file = dir.path().join("pid");
         let mut bytes = br#"{"provider":"p","status":"ready"}"#.to_vec();
         bytes.resize(OUTPUT_LIMIT as usize, b' ');
         std::fs::write(&reply, &bytes).unwrap();
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\n/bin/cat '{}'\n", reply.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut env = vec![(
+            "GUPI_TEST_AUTH_REPLY_FILE".into(),
+            reply.clone().into_os_string(),
+        )];
         assert_eq!(
-            check(script.as_os_str(), "p", std::future::ready(vec![]))
+            check(CHECK_FIXTURE.as_ref(), "p", std::future::ready(env.clone()))
                 .await
                 .unwrap()
                 .status(),
@@ -245,18 +249,13 @@ mod process_tests {
         // Keep the pipe open after writing so rejection cannot wait for EOF/exit.
         bytes.push(b' ');
         std::fs::write(&reply, &bytes).unwrap();
-        std::fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\nprintf '%s' \"$$\" > '{}'\n/bin/cat '{}'\nexec /bin/sleep 30\n",
-                pid_file.display(),
-                reply.display()
-            ),
-        )
-        .unwrap();
+        env.push((
+            "GUPI_TEST_AUTH_PID".into(),
+            pid_file.clone().into_os_string(),
+        ));
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            check(script.as_os_str(), "p", std::future::ready(vec![])),
+            check(CHECK_FIXTURE.as_ref(), "p", std::future::ready(env)),
         )
         .await
         .expect("oversized output must fail before the process exits");
@@ -280,16 +279,23 @@ mod process_tests {
     #[tokio::test]
     async fn structured_nonzero_replies_and_unicode_arguments_are_supported() {
         let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("fake-pi");
+        let record = dir.path().join("argv");
         for (code, status) in [(0, "ready"), (1, "not_ready"), (2, "invalid")] {
             for provider in ["中文供应商", "provider with spaces"] {
                 let reply=serde_json::json!({"provider":provider,"status":status,"authType":"api_key","extra":"fixture-secret"}).to_string();
-                let record = dir.path().join("argv");
-                std::fs::write(&script,format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '%s' '{}'\nprintf '%s' 'fixture-stderr-secret' >&2\nexit {code}\n",record.display(),reply)).unwrap();
-                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-                let result = check(script.as_os_str(), provider, std::future::ready(vec![]))
+                let env = vec![
+                    (
+                        "GUPI_TEST_AUTH_ARGV".into(),
+                        record.clone().into_os_string(),
+                    ),
+                    ("GUPI_TEST_AUTH_REPLY".into(), reply.into()),
+                    ("GUPI_TEST_AUTH_EXIT".into(), code.to_string().into()),
+                ];
+                let result = check(CHECK_FIXTURE.as_ref(), provider, std::future::ready(env))
                     .await
-                    .unwrap();
+                    .unwrap_or_else(|| {
+                        panic!("missing structured auth reply for {provider:?} with exit {code}")
+                    });
                 assert_eq!(
                     result.status(),
                     match code {
@@ -300,7 +306,7 @@ mod process_tests {
                 );
                 assert!(!format!("{result:?}").contains("secret"));
                 assert_eq!(
-                    std::fs::read_to_string(record)
+                    std::fs::read_to_string(&record)
                         .unwrap()
                         .lines()
                         .collect::<Vec<_>>(),
@@ -315,13 +321,9 @@ mod process_tests {
                 );
             }
         }
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nprintf '%s' 'fixture-stderr-secret' >&2\nexit 2\n",
-        )
-        .unwrap();
+        let env = vec![("GUPI_TEST_AUTH_EXIT".into(), "2".into())];
         assert!(
-            check(script.as_os_str(), "p", std::future::ready(vec![]))
+            check(CHECK_FIXTURE.as_ref(), "p", std::future::ready(env))
                 .await
                 .is_none()
         );
@@ -331,18 +333,18 @@ mod process_tests {
 #[cfg(all(test, unix))]
 mod resolution_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
     #[tokio::test]
     async fn command_lookup_uses_snapshot_path_and_missing_commands_do_not_spawn() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("pi-auth-snapshot-fixture");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nprintf '%s' '{\"provider\":\"p\",\"status\":\"ready\"}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let env = vec![(OsString::from("PATH"), dir.path().as_os_str().to_owned())];
+        std::os::unix::fs::symlink(CHECK_FIXTURE, script).unwrap();
+        let env = vec![
+            (OsString::from("PATH"), dir.path().as_os_str().to_owned()),
+            (
+                "GUPI_TEST_AUTH_REPLY".into(),
+                r#"{"provider":"p","status":"ready"}"#.into(),
+            ),
+        ];
         assert_eq!(
             check(
                 "pi-auth-snapshot-fixture".as_ref(),

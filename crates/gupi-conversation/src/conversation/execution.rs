@@ -59,6 +59,7 @@ pub(super) enum StopTarget {
 struct StopAttempt {
     target: StopTarget,
     error: Option<String>,
+    acknowledged_before_start: bool,
 }
 
 impl StopState {
@@ -94,6 +95,7 @@ impl StopState {
         self.attempt = Some(StopAttempt {
             target,
             error: None,
+            acknowledged_before_start: false,
         });
         Some(self.generation)
     }
@@ -108,6 +110,8 @@ impl StopState {
         } else if attempt.target == StopTarget::Operation {
             self.attempt = None;
             return Some(true);
+        } else if attempt.target == StopTarget::SubmittedPrompt {
+            attempt.acknowledged_before_start = true;
         }
         // A successful reply does not distinguish a stopped run from normal
         // completion. This applies even before its first agent_start.
@@ -116,7 +120,11 @@ impl StopState {
 
     pub(super) fn agent_started(&mut self, initial: bool) {
         if let Some(attempt) = &mut self.attempt {
-            if attempt.error.is_none() || attempt.target == StopTarget::SubmittedPrompt {
+            if attempt.acknowledged_before_start {
+                // Pi can return from abort while prompt preflight is still
+                // idle. The new run needs its own explicit stop.
+                self.attempt = None;
+            } else if attempt.error.is_none() || attempt.target == StopTarget::SubmittedPrompt {
                 attempt.target = StopTarget::Run;
             } else if initial {
                 self.attempt = None;
@@ -305,7 +313,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn first_agent_start_preserves_a_stop_sent_while_submitting(cx: &mut TestAppContext) {
+    fn first_agent_start_reopens_stop_only_if_the_request_already_returned(
+        cx: &mut TestAppContext,
+    ) {
         cx.update(gupi_pi_runtime::init);
         cx.update(crate::host::install_headless);
         for ack_before_start in [false, true] {
@@ -337,11 +347,17 @@ mod tests {
                     complete.take().unwrap().send(result()).unwrap();
                     cx.run_until_parked();
                 }
+                let acknowledged_before_start = ack_before_start && !rejected;
                 state.update(cx, |state, cx| {
                     let session = state.sessions.get_mut("fixture").unwrap();
+                    assert_eq!(session.stopping(), !ack_before_start || !rejected);
                     session.agent_started();
                     assert!(!session.interrupted());
-                    assert_eq!(session.stopping(), !ack_before_start || !rejected);
+                    assert_eq!(
+                        session.stopping(),
+                        !ack_before_start,
+                        "a stop acknowledged before the run started must become available again",
+                    );
                     if session.stopping() {
                         state.request_stop("fixture", async { panic!("duplicate abort") }, cx);
                     }
@@ -350,14 +366,24 @@ mod tests {
                     complete.send(result()).unwrap();
                     cx.run_until_parked();
                 }
-                state.update(cx, |state, _| {
+                state.update(cx, |state, cx| {
                     let session = state.sessions.get_mut("fixture").unwrap();
                     assert!(!session.interrupted());
-                    assert_eq!(session.stopping(), !rejected);
+                    assert_eq!(session.stopping(), !rejected && !acknowledged_before_start);
                     assert_eq!(session.stop_error(), rejected.then_some("abort rejected"));
-                    session.settle_stop(false);
-                    assert!(!session.stopping());
+                    if acknowledged_before_start {
+                        state.request_stop("fixture", async { Ok(()) }, cx);
+                        assert!(state.sessions["fixture"].stopping());
+                    }
+                });
+                cx.run_until_parked();
+                state.update(cx, |state, _| {
+                    let session = state.sessions.get_mut("fixture").unwrap();
+                    assert_eq!(session.stopping(), !rejected);
                     assert!(!session.interrupted());
+                    session.settle_stop(acknowledged_before_start);
+                    assert!(!session.stopping());
+                    assert_eq!(session.interrupted(), acknowledged_before_start);
                 });
             }
         }

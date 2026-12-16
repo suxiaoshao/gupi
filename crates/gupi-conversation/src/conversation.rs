@@ -2793,6 +2793,7 @@ impl ConversationState {
         let s = self.sessions.get_mut(&key).unwrap();
         let previous_activity = s.activity();
         let previous_unread = s.unread;
+        let was_stopping = s.stopping();
         let mut notice = None;
         let mut refresh = None;
         let mut content_changed = false;
@@ -3136,6 +3137,7 @@ impl ConversationState {
         }
         let navigation_changed =
             name_changed || s.activity() != previous_activity || s.unread != previous_unread;
+        let stopping_changed = was_stopping != s.stopping();
         if name_changed {
             let info = self.sessions[&key].info.clone();
             if !info.path.as_os_str().is_empty() {
@@ -3164,7 +3166,7 @@ impl ConversationState {
         }
         if navigation_changed {
             notify_session(&key, cx);
-        } else if content_changed {
+        } else if content_changed && !stopping_changed {
             notify_body(&key, cx);
         } else {
             notify_controls(&key, cx);

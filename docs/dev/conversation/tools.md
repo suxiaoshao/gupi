@@ -12,6 +12,8 @@
 
 从输入区、会话菜单或快捷键发起停止后，输入区显示「正在停止…」，同一会话只发送一个在途的停止请求。模型轮次以 Pi 的 `agent_settled.aborted` 区分取消和正常结束。成功回包本身不代表轮次被中止。独立压缩可以由结束事件或成功回包确认，本地准备则直接取消。Pi 已生成的内容继续显示。 [会话状态](../../../crates/gupi-conversation/src/conversation.rs) · [Pi RPC 命令](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc-commands.md#abort)
 
+提示已发往 Pi 后，即使用户在第一次 `agent_start` 前按下停止，等待状态也会保留到这一轮确认结束或请求被拒绝。Pi 明确返回此提示未启动轮次时，撤下等待状态。
+
 拒绝请求时显示停止失败和技术详情，运行仍在进行时可以重试。下一次成功确认会撤下停止失败，模型及其他运行错误仍按各自来源显示。正常结束和连接更换使旧回包失效。停止生成不清空排队内容，直接 Shell 仍使用自己的停止入口。
 
 ## 工具和摘要详情

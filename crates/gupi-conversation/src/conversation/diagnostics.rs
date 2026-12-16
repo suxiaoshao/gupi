@@ -109,6 +109,7 @@ mod tests {
                 session.submission = Submission::Sending {
                     _task: Task::ready(()),
                     result: reply,
+                    sent_to_pi: true,
                 };
                 session.reject_submission("input_submit", category, display.clone(), cx);
                 assert!(matches!(session.error,

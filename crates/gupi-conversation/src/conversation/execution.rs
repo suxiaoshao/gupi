@@ -46,61 +46,102 @@ impl RunState {
 #[derive(Default)]
 pub(super) struct StopState {
     generation: u64,
-    pending: Option<StopAttempt>,
-    pub(super) error: Option<String>,
+    attempt: Option<StopAttempt>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopTarget {
+    Operation,
+    SubmittedPrompt,
+    Run,
 }
 
 struct StopAttempt {
-    generation: u64,
-    waits_for_run: bool,
+    target: StopTarget,
+    error: Option<String>,
 }
 
 impl StopState {
     pub(super) fn pending(&self) -> bool {
-        self.pending.is_some()
+        self.attempt.as_ref().is_some_and(|a| a.error.is_none())
+    }
+
+    pub(super) fn stopping_operation(&self) -> bool {
+        self.attempt
+            .as_ref()
+            .is_some_and(|a| a.target == StopTarget::Operation && a.error.is_none())
+    }
+
+    pub(super) fn error(&self) -> Option<&str> {
+        self.attempt.as_ref()?.error.as_deref()
+    }
+
+    pub(super) fn clear_error(&mut self) {
+        if self.error().is_some() {
+            self.attempt = None;
+        }
     }
 
     pub(super) fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub(super) fn begin(&mut self, waits_for_run: bool) -> Option<u64> {
+    pub(super) fn begin(&mut self, target: StopTarget) -> Option<u64> {
         if self.pending() {
             return None;
         }
         self.generation = self.generation.wrapping_add(1);
-        self.pending = Some(StopAttempt {
-            generation: self.generation,
-            waits_for_run,
+        self.attempt = Some(StopAttempt {
+            target,
+            error: None,
         });
-        self.error = None;
         Some(self.generation)
     }
 
     pub(super) fn reply(&mut self, generation: u64, result: Result<(), String>) -> Option<bool> {
         let attempt = self
-            .pending
-            .as_ref()
-            .filter(|a| a.generation == generation)?;
-        // Even a successful abort response can refer to a run that finished
-        // normally just before Pi handled the command.
-        if result.is_ok() && attempt.waits_for_run {
-            return Some(false);
+            .attempt
+            .as_mut()
+            .filter(|a| self.generation == generation && a.error.is_none())?;
+        if let Err(error) = result {
+            attempt.error = Some(error);
+        } else if attempt.target == StopTarget::Operation {
+            self.attempt = None;
+            return Some(true);
         }
-        self.pending = None;
-        self.error = result.err();
-        Some(self.error.is_none())
+        // A successful reply does not distinguish a stopped run from normal
+        // completion. This applies even before its first agent_start.
+        Some(false)
+    }
+
+    pub(super) fn agent_started(&mut self, initial: bool) {
+        if let Some(attempt) = &mut self.attempt {
+            if attempt.error.is_none() || attempt.target == StopTarget::SubmittedPrompt {
+                attempt.target = StopTarget::Run;
+            } else if initial {
+                self.attempt = None;
+            }
+        }
+    }
+
+    pub(super) fn prompt_did_not_start(&mut self) {
+        if self
+            .attempt
+            .as_ref()
+            .is_some_and(|a| a.target == StopTarget::SubmittedPrompt)
+        {
+            self.attempt = None;
+        }
     }
 
     pub(super) fn settle(&mut self, aborted: bool) {
-        self.pending = None;
-        if aborted {
-            self.error = None;
+        if aborted || self.pending() {
+            self.attempt = None;
         }
     }
 
     pub(super) fn reset(&mut self) {
-        self.settle(true);
+        self.attempt = None;
     }
 }
 
@@ -187,8 +228,8 @@ impl super::Session {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ConversationState, Session, SessionError};
-    use gpui_kit::{AppContext, TestAppContext};
+    use super::super::{ConversationState, Session, SessionError, Submission};
+    use gpui_kit::{AppContext, Task, TestAppContext};
     use std::prelude::v1::test;
     use tokio::sync::oneshot;
 
@@ -244,29 +285,98 @@ mod tests {
 
     #[test]
     fn late_reply_cannot_change_a_settled_run_or_another_attempt() {
-        use super::StopState;
+        use super::{StopState, StopTarget};
 
         for aborted in [false, true] {
             let mut stop = StopState::default();
-            let old = stop.begin(true).unwrap();
+            let old = stop.begin(StopTarget::Run).unwrap();
             stop.settle(aborted);
-            let current = stop.begin(true).unwrap();
+            let current = stop.begin(StopTarget::Run).unwrap();
             assert_eq!(stop.reply(old, Ok(())), None);
             assert_eq!(stop.reply(old, Err("late failure".into())), None);
             assert!(stop.pending());
-            assert!(stop.error.is_none());
+            assert!(stop.error().is_none());
             assert_eq!(
                 stop.reply(current, Err("current failure".into())),
                 Some(false)
             );
-            assert_eq!(stop.error.as_deref(), Some("current failure"));
+            assert_eq!(stop.error(), Some("current failure"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn first_agent_start_preserves_a_stop_sent_while_submitting(cx: &mut TestAppContext) {
+        cx.update(gupi_pi_runtime::init);
+        cx.update(crate::host::install_headless);
+        for ack_before_start in [false, true] {
+            for rejected in [false, true] {
+                let state = cx.new(|cx| ConversationState::new("unused-pi".into(), cx));
+                let (complete, response) = oneshot::channel();
+                let mut complete = Some(complete);
+                let result = || {
+                    if rejected {
+                        Err("abort rejected".into())
+                    } else {
+                        Ok(())
+                    }
+                };
+                state.update(cx, |state, cx| {
+                    let mut session = Session::from_rpc_messages(&[]);
+                    session.run = super::RunState::Idle;
+                    let (result, _) = oneshot::channel();
+                    session.submission = Submission::Sending {
+                        _task: Task::ready(()),
+                        result,
+                        sent_to_pi: true,
+                    };
+                    state.sessions.insert("fixture".into(), session);
+                    state.request_stop("fixture", async { response.await.unwrap() }, cx);
+                    assert!(state.sessions["fixture"].stopping());
+                });
+                if ack_before_start {
+                    complete.take().unwrap().send(result()).unwrap();
+                    cx.run_until_parked();
+                }
+                state.update(cx, |state, cx| {
+                    let session = state.sessions.get_mut("fixture").unwrap();
+                    session.agent_started();
+                    assert!(!session.interrupted());
+                    assert_eq!(session.stopping(), !ack_before_start || !rejected);
+                    if session.stopping() {
+                        state.request_stop("fixture", async { panic!("duplicate abort") }, cx);
+                    }
+                });
+                if let Some(complete) = complete {
+                    complete.send(result()).unwrap();
+                    cx.run_until_parked();
+                }
+                state.update(cx, |state, _| {
+                    let session = state.sessions.get_mut("fixture").unwrap();
+                    assert!(!session.interrupted());
+                    assert_eq!(session.stopping(), !rejected);
+                    assert_eq!(session.stop_error(), rejected.then_some("abort rejected"));
+                    session.settle_stop(false);
+                    assert!(!session.stopping());
+                    assert!(!session.interrupted());
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_prompt_that_never_starts_releases_its_pending_stop() {
+        let mut stop = super::StopState::default();
+        let generation = stop.begin(super::StopTarget::SubmittedPrompt).unwrap();
+        assert_eq!(stop.reply(generation, Ok(())), Some(false));
+        stop.prompt_did_not_start();
+        assert!(!stop.pending());
+        assert_eq!(stop.reply(generation, Ok(())), None);
     }
 
     #[test]
     fn standalone_operation_can_finish_on_its_abort_reply() {
         let mut stop = super::StopState::default();
-        let generation = stop.begin(false).unwrap();
+        let generation = stop.begin(super::StopTarget::Operation).unwrap();
         assert_eq!(stop.reply(generation, Ok(())), Some(true));
         assert!(!stop.pending());
     }

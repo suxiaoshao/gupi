@@ -169,6 +169,7 @@ enum Submission {
     Sending {
         _task: Task<()>,
         result: tokio::sync::oneshot::Sender<bool>,
+        sent_to_pi: bool,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -479,11 +480,21 @@ impl Session {
         self.stop.pending()
     }
     pub fn stop_error(&self) -> Option<&str> {
-        self.stop.error.as_deref()
+        self.stop.error()
     }
     fn settle_stop(&mut self, aborted: bool) {
         self.stop.settle(aborted);
         self.interrupted = aborted;
+    }
+    fn agent_started(&mut self) {
+        let initial = !self.running();
+        self.stop.agent_started(initial);
+        self.message_stream = None;
+        self.tools.clear();
+        self.tool_revision += 1;
+        self.run.start();
+        self.error = None;
+        self.interrupted = false;
     }
     pub fn interrupted(&self) -> bool {
         self.interrupted
@@ -2351,7 +2362,7 @@ impl ConversationState {
         let (reply, receiver) = tokio::sync::oneshot::channel();
         let s = self.sessions.get_mut(key)?;
         s.error = None;
-        s.stop.error = None;
+        s.stop.clear_error();
         let stop_generation = s.stop.generation();
         let binding = s.binding;
         s.interrupted = false;
@@ -2456,6 +2467,9 @@ impl ConversationState {
                         notify_session(&key, cx);
                         return false;
                     }
+                    if let Submission::Sending { sent_to_pi, .. } = &mut s.submission {
+                        *sent_to_pi = prepared.is_ok();
+                    }
                     true
                 })
                 .unwrap_or(false);
@@ -2480,6 +2494,7 @@ impl ConversationState {
                     Ok(disposition) => {
                         // Queued and started inputs show up through Pi's queue and run events.
                         if disposition == pi_rpc::protocol::InputDisposition::Handled {
+                            s.stop.prompt_did_not_start();
                             cx.emit(ConversationEvent::Notify {
                                 message: crate::feedback::Feedback::InputHandled,
                                 error: false,
@@ -2493,6 +2508,7 @@ impl ConversationState {
                         );
                     }
                     Err((stage, category, error)) => {
+                        s.stop.prompt_did_not_start();
                         s.reject_submission(stage, category, error, cx);
                     }
                 }
@@ -2508,6 +2524,7 @@ impl ConversationState {
         s.submission = Submission::Sending {
             _task: task,
             result: reply,
+            sent_to_pi: false,
         };
         if revision.is_some() {
             let text = s.draft.markdown();
@@ -2550,7 +2567,20 @@ impl ConversationState {
             return;
         };
         let binding = s.binding;
-        let Some(generation) = s.stop.begin(s.run.active_messages().is_some()) else {
+        let target = if s.running() {
+            execution::StopTarget::Run
+        } else if matches!(
+            s.submission,
+            Submission::Sending {
+                sent_to_pi: true,
+                ..
+            }
+        ) {
+            execution::StopTarget::SubmittedPrompt
+        } else {
+            execution::StopTarget::Operation
+        };
+        let Some(generation) = s.stop.begin(target) else {
             return;
         };
         s.retry = None;
@@ -2787,15 +2817,7 @@ impl ConversationState {
                         }
                     }
                     "agent_start" => {
-                        if !s.running() {
-                            s.stop.reset();
-                        }
-                        s.message_stream = None;
-                        s.tools.clear();
-                        s.tool_revision += 1;
-                        s.run.start();
-                        s.error = None;
-                        s.interrupted = false;
+                        s.agent_started();
                         content_changed = true;
                     }
                     "agent_end" => return,
@@ -2857,7 +2879,8 @@ impl ConversationState {
                         s.compacting = false;
                         s.summary_retry = None;
                         let aborted = raw["aborted"] == true;
-                        let stopping_compaction = !s.running() && s.stopping();
+                        let stopping_compaction = !s.running()
+                            && (s.stop.stopping_operation() || aborted && s.stopping());
                         if stopping_compaction {
                             s.settle_stop(aborted);
                         } else if aborted && s.command.compacting() {

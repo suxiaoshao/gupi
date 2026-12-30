@@ -13,9 +13,10 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gupi_conversation::conversation::Session;
-pub use models::ModelKey;
+use models::ModelConfirmed;
 use models::ModelList;
 use models::ModelOption;
+pub use models::{MatchQuality, ModelKey, ModelSearch};
 
 #[derive(Clone)]
 pub enum PickerEvent {
@@ -168,28 +169,30 @@ impl Picker {
         let slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(1.));
         let subscriptions = vec![
             cx.observe(&list, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&list, window, |this, list, event, window, cx| {
-                let data = this.query(cx);
-                match event {
-                    ListEvent::Confirm(ix) if data.can_select_model() => {
-                        let key = list.read(cx).delegate().item(*ix).map(|m| m.key.clone());
-                        if let Some(key) = key {
-                            this.models_page = false;
-                            this.focus.focus(window, cx);
-                            if data.selected.as_ref() != Some(&key)
-                                || data.overrides.is_some_and(|(model, _)| !model)
-                            {
-                                cx.emit(PickerEvent::Model(key));
-                            }
-                            cx.notify();
-                        }
-                    }
-                    ListEvent::Cancel => {
+            cx.subscribe_in(
+                &list,
+                window,
+                |this, _, event: &ModelConfirmed, window, cx| {
+                    let data = this.query(cx);
+                    let ModelConfirmed(key) = event;
+                    if data.can_select_model() && data.models.iter().any(|model| &model.key == key)
+                    {
                         this.models_page = false;
                         this.focus.focus(window, cx);
+                        if data.selected.as_ref() != Some(key)
+                            || data.overrides.is_some_and(|(model, _)| !model)
+                        {
+                            cx.emit(PickerEvent::Model(key.clone()));
+                        }
                         cx.notify();
                     }
-                    _ => {}
+                },
+            ),
+            cx.subscribe_in(&list, window, |this, _, event: &ListEvent, window, cx| {
+                if matches!(event, ListEvent::Cancel) {
+                    this.models_page = false;
+                    this.focus.focus(window, cx);
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&slider, window, |this, slider, event, window, cx| {
@@ -231,8 +234,13 @@ impl Picker {
             }
             let index = cursor
                 .as_ref()
-                .or(data.selected.as_ref())
-                .and_then(|key| delegate.position(key));
+                .and_then(|key| delegate.position(key))
+                .or_else(|| {
+                    data.selected
+                        .as_ref()
+                        .and_then(|key| delegate.position(key))
+                })
+                .or_else(|| delegate.first());
             list.set_selected_index(index, window, cx);
             cx.notify();
             true
@@ -329,7 +337,8 @@ impl Picker {
             let selected = data
                 .selected
                 .as_ref()
-                .and_then(|key| list.delegate().position(key));
+                .and_then(|key| list.delegate().position(key))
+                .or_else(|| list.delegate().first());
             list.set_selected_index(selected, window, cx);
             list.focus(window, cx);
         });

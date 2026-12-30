@@ -1146,7 +1146,7 @@ fn model_map_picker_rejects_duplicate_keys_and_keeps_unavailable_records(cx: &mu
         for _ in 0..2 {
             picker.update(window, |_, cx| {
                 cx.emit(gpui_kit::component::select::SelectEvent::<
-                    gpui_kit::component::searchable_list::SearchableVec<super::ModelItem>,
+                    super::ModelChoices,
                 >::Confirm(Some(("p".into(), "new".into()))))
             });
             window.run_until_parked();
@@ -1165,6 +1165,74 @@ fn model_map_picker_rejects_duplicate_keys_and_keeps_unavailable_records(cx: &mu
     assert_eq!(read(&path)["modelThinkingLevels"]["missing/model"], false);
     assert!(read(&path).get("compaction").is_none());
     assert_eq!(read(&path)["unknown"], true);
+}
+
+#[gpui_kit::test]
+fn default_model_search_confirms_the_original_qualified_key(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    struct DefaultModelHost(Entity<PiConfig>);
+    impl Render for DefaultModelHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |config, cx| {
+                let values = config.resolved(Field::Model, cx).values;
+                config.render_model(&values, false, window, cx)
+            })
+        }
+    }
+
+    let agent = tempfile::tempdir().unwrap();
+    fs::write(
+        agent.path().join("settings.json"),
+        r#"{"defaultProvider":"llama.cpp","defaultModel":"hf/cache-id"}"#,
+    )
+    .unwrap();
+    let models: Vec<pi_rpc::protocol::Model> = serde_json::from_value(json!([
+        {"provider":"llama.cpp","id":"preset","name":"Same","label":"local preset","rank":0},
+        {"provider":"llama.cpp","id":"hf/cache-id","name":"Same","label":"hf cache","rank":1},
+        {"provider":"llama.cpp","id":"preset-fast","name":"Same","label":"local preset","rank":-2},
+        {"provider":"elsewhere","id":"hf/cache-id","name":"Same","label":"remote","rank":-3}
+    ]))
+    .unwrap();
+    let (config, window) = setup(cx, agent.path());
+    window.update(|window, cx| {
+        config.update(cx, |config, cx| {
+            let items = models.iter().map(super::ModelItem::from).collect();
+            config.model_picker.update(cx, |picker, cx| {
+                picker.set_items(super::ModelChoices::new(items), window, cx);
+            });
+            config.models = super::Models::Ready(models);
+        });
+        window.replace_root(cx, |_, _| DefaultModelHost(config.clone()));
+        window.render_frame(cx);
+        window.within("pi-default-model").click("input", cx);
+    });
+    window.simulate_input("local preset");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    assert_eq!(
+        config.read_with(window, |config, cx| config
+            .resolved(Field::Model, cx)
+            .values),
+        [Some(json!("llama.cpp")), Some(json!("hf/cache-id"))],
+    );
+    window.update(|window, cx| window.within("pi-default-model").click("input", cx));
+    window.simulate_input("llama.cpp/preset");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(
+        config.read_with(window, |config, cx| config
+            .resolved(Field::Model, cx)
+            .values),
+        [Some(json!("llama.cpp")), Some(json!("preset"))],
+    );
 }
 
 #[gpui_kit::test]

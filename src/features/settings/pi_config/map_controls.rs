@@ -637,23 +637,20 @@ impl PiConfig {
             .as_ref()
             .map(|v| v.keys().cloned().collect::<BTreeSet<_>>())
             .unwrap_or_default();
-        let items = match &self.models {
-            Models::Ready(models) => models
-                .iter()
-                .filter(|m| !keys.contains(&format!("{}/{}", m.provider, m.id)))
-                .map(|m| ModelItem {
-                    key: (m.provider.clone(), m.id.clone()),
-                    title: format!("{} · {}", m.name, m.provider).into(),
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
         let picker = self.map_pickers[&field].clone();
-        if self.map_picker_items.get(&field) != Some(&items) {
+        if self.map_picker_keys.get(&field) != Some(&keys) {
+            let items = match &self.models {
+                Models::Ready(models) => models
+                    .iter()
+                    .filter(|m| !keys.contains(&format!("{}/{}", m.provider, m.id)))
+                    .map(ModelItem::from)
+                    .collect(),
+                _ => Vec::new(),
+            };
             picker.update(cx, |picker, cx| {
-                picker.set_items(SearchableVec::new(items.clone()), window, cx)
+                picker.set_items(super::ModelChoices::new(items), window, cx)
             });
-            self.map_picker_items.insert(field, items);
+            self.map_picker_keys.insert(field, keys);
         }
         let header = h_flex()
             .flex_wrap()
@@ -677,6 +674,8 @@ impl PiConfig {
                 div().w_40().h_6().flex_shrink_0().child(
                     Select::new(&picker)
                         .small()
+                        .menu_width(super::model_choices::model_menu_width(window))
+                        .variable_item_height(true)
                         .w_full()
                         .placeholder(t(cx, "pi-map-add-model"))
                         .search_placeholder(t(cx, "conversation-model-search"))

@@ -241,6 +241,95 @@ fn model_search_survives_refresh_and_cancel_does_not_change_model(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn same_named_models_keep_a_keyed_cursor_across_rank_changes(cx: &mut TestAppContext) {
+    use gpui_kit::component::list::ListDelegate as _;
+    use gpui_kit::test::TestWindowExt as _;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::host::install_headless(cx);
+        gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
+    });
+    let models: Vec<Model> = serde_json::from_value(serde_json::json!([
+        {"provider":"llama.cpp","id":"qwen-local","name":"Qwen 3.8","label":"preset","rank":0},
+        {"provider":"llama.cpp","id":"hf/qwen-3.8","name":"Qwen 3.8","label":" hf cache ","rank":1},
+        {"provider":"llama.cpp","id":"qwen-local-fast","name":"Qwen 3.8 Fast","label":"preset","rank":-1},
+        {"provider":"z","id":"qwen-local","name":"Other","rank":2}
+    ])).unwrap();
+    let (source, new_picker) = source();
+    let (picker, cx) = cx.add_window_view(new_picker);
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let output = keys.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&picker, move |_, event: &PickerEvent, _| {
+            if let PickerEvent::Model(key) = event {
+                output.borrow_mut().push(key.clone());
+            }
+        })
+    });
+    cx.update(|window, cx| {
+        picker.update(cx, |p, cx| {
+            sync(
+                &source,
+                p,
+                Projection::for_settings(
+                    &models,
+                    Some(&models[1]),
+                    models[1].name.clone(),
+                    Vec::new(),
+                    String::new(),
+                    false,
+                    (true, false),
+                ),
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        window.click("model-thinking", cx);
+        window.click("choose-model", cx);
+    });
+    let assert_cursor = |context: &mut gpui_kit::VisualTestContext, provider: &str, id: &str| {
+        context.update(|_, cx| {
+            let list = picker.read(cx).list.read(cx);
+            let key = &list
+                .delegate()
+                .item(list.selected_index().unwrap())
+                .unwrap()
+                .key;
+            assert_eq!((&*key.provider, &*key.id), (provider, id));
+        });
+    };
+    assert_cursor(cx, "llama.cpp", "hf/qwen-3.8");
+    cx.update(|window, cx| window.input("qwen", cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_cursor(cx, "llama.cpp", "qwen-local-fast");
+    cx.simulate_keystrokes("down");
+    assert_cursor(cx, "llama.cpp", "qwen-local");
+    cx.update(|window, cx| {
+        let mut reordered = models.clone();
+        reordered[0]
+            .extra
+            .insert("rank".into(), serde_json::json!(9));
+        picker.update(cx, |p, cx| {
+            let mut current = p.query(cx);
+            current.models = reordered.iter().map(ModelOption::from).collect();
+            sync(&source, p, current, window, cx);
+        });
+        let list = picker.read(cx).list.read(cx);
+        assert_eq!(list.delegate().items_count(0, cx), 3);
+        assert_eq!(source.borrow().selected.as_ref().unwrap().id, "hf/qwen-3.8");
+    });
+    assert_cursor(cx, "llama.cpp", "qwen-local");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(*keys.borrow(), [ModelKey::from(&models[0])]);
+}
+
+#[gpui_kit::test]
 fn rendered_slider_drag_sends_one_final_level(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

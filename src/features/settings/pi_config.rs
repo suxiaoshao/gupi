@@ -10,6 +10,7 @@ mod forms;
 mod inputs;
 mod lists;
 mod map_controls;
+mod model_choices;
 mod model_maps;
 mod model_scope;
 mod page;
@@ -36,10 +37,11 @@ use gupi_resources::pi_settings;
 use gupi_resources::pi_settings::Scope;
 use gupi_resources::pi_settings::trust;
 use gupi_settings::i18n::t;
+use model_choices::{ModelChoices, ModelItem};
 use pi_rpc::LaunchOptions;
 use pi_rpc::protocol::Model;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
@@ -70,27 +72,6 @@ enum Models {
     Loading,
     Ready(Vec<Model>),
     Failed(String),
-}
-
-#[derive(Clone, PartialEq)]
-pub(super) struct ModelItem {
-    key: (String, String),
-    title: SharedString,
-}
-impl SearchableListItem for ModelItem {
-    type Value = (String, String);
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-    fn value(&self) -> &(String, String) {
-        &self.key
-    }
-    fn matches(&self, query: &str) -> bool {
-        let query = query.to_lowercase();
-        self.title.to_lowercase().contains(&query)
-            || self.key.0.to_lowercase().contains(&query)
-            || self.key.1.to_lowercase().contains(&query)
-    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -149,10 +130,10 @@ pub(super) struct PiConfig {
     leave_after_save: Option<AfterSave>,
     trusting: Option<Task<()>>,
     models: Models,
-    model_picker: Entity<SelectState<SearchableVec<ModelItem>>>,
-    scope_picker: Entity<SelectState<SearchableVec<ModelItem>>>,
-    map_pickers: BTreeMap<Field, Entity<SelectState<SearchableVec<ModelItem>>>>,
-    map_picker_items: BTreeMap<Field, Vec<ModelItem>>,
+    model_picker: Entity<SelectState<ModelChoices>>,
+    scope_picker: Entity<SelectState<ModelChoices>>,
+    map_pickers: BTreeMap<Field, Entity<SelectState<ModelChoices>>>,
+    map_picker_keys: BTreeMap<Field, BTreeSet<String>>,
     rows: std::collections::HashMap<model_scope::RowKey, model_scope::Adapter>,
     /// The model key last projected into `model_picker`.
     synced_model: Option<Option<(String, String)>>,
@@ -225,12 +206,10 @@ impl PiConfig {
                     });
                 }
             });
-        let model_picker = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(vec![]), None, window, cx).searchable(true)
-        });
+        let model_picker = cx
+            .new(|cx| SelectState::new(ModelChoices::default(), None, window, cx).searchable(true));
         let picker_sub = cx.subscribe(&model_picker, |this, _, event, cx| {
-            let SelectEvent::<SearchableVec<ModelItem>>::Confirm(Some((provider, model))) = event
-            else {
+            let SelectEvent::<ModelChoices>::Confirm(Some((provider, model))) = event else {
                 return;
             };
             let value = vec![
@@ -239,14 +218,11 @@ impl PiConfig {
             ];
             this.set_values(Field::Model, value.into_iter().map(Slot::Set).collect(), cx);
         });
-        let scope_picker = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(vec![]), None, window, cx).searchable(true)
-        });
+        let scope_picker = cx
+            .new(|cx| SelectState::new(ModelChoices::default(), None, window, cx).searchable(true));
         let scope_sub =
             cx.subscribe_in(&scope_picker, window, |this, picker, event, window, cx| {
-                if let SelectEvent::<SearchableVec<ModelItem>>::Confirm(Some((provider, model))) =
-                    event
-                {
+                if let SelectEvent::<ModelChoices>::Confirm(Some((provider, model))) = event {
                     this.append_pattern(format!("{provider}/{model}"), window, cx);
                     picker.update(cx, |picker, cx| picker.set_selected_index(None, window, cx));
                 }
@@ -272,15 +248,13 @@ impl PiConfig {
         let mut map_subscriptions = Vec::new();
         for field in [Field::ModelThinking, Field::ModelOverrides] {
             let picker = cx.new(|cx| {
-                SelectState::new(SearchableVec::new(vec![]), None, window, cx).searchable(true)
+                SelectState::new(ModelChoices::default(), None, window, cx).searchable(true)
             });
             map_subscriptions.push(cx.subscribe_in(
                 &picker,
                 window,
                 move |this, picker, event, window, cx| {
-                    if let SelectEvent::<SearchableVec<ModelItem>>::Confirm(Some((provider, id))) =
-                        event
-                    {
+                    if let SelectEvent::<ModelChoices>::Confirm(Some((provider, id))) = event {
                         this.add_map_model(field, &format!("{provider}/{id}"), cx);
                         picker.update(cx, |picker, cx| picker.set_selected_index(None, window, cx));
                     }
@@ -350,7 +324,7 @@ impl PiConfig {
             model_picker,
             scope_picker,
             map_pickers,
-            map_picker_items: BTreeMap::new(),
+            map_picker_keys: BTreeMap::new(),
             rows: std::collections::HashMap::new(),
             synced_model: None,
             file_task: None,
@@ -501,7 +475,7 @@ impl PiConfig {
         self.rows.clear();
         self.map_inputs.clear();
         self.models = Models::Idle;
-        self.map_picker_items.clear();
+        self.map_picker_keys.clear();
         self.reload(cx);
     }
 
@@ -1240,20 +1214,15 @@ impl PiConfig {
                     return;
                 }
                 this.model_instance = None;
+                this.map_picker_keys.clear();
                 this.models = match result {
                     Ok(models) => {
-                        let items: Vec<ModelItem> = models
-                            .iter()
-                            .map(|model| ModelItem {
-                                key: (model.provider.clone(), model.id.clone()),
-                                title: format!("{} · {}", model.name, model.provider).into(),
-                            })
-                            .collect();
+                        let items: Vec<ModelItem> = models.iter().map(ModelItem::from).collect();
                         this.model_picker.update(cx, |picker, cx| {
-                            picker.set_items(SearchableVec::new(items.clone()), window, cx)
+                            picker.set_items(ModelChoices::new(items.clone()), window, cx)
                         });
                         this.scope_picker.update(cx, |picker, cx| {
-                            picker.set_items(SearchableVec::new(items), window, cx)
+                            picker.set_items(ModelChoices::new(items), window, cx)
                         });
                         Models::Ready(models)
                     }

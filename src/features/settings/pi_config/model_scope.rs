@@ -351,6 +351,8 @@ impl PiConfig {
                 div().w_40().h_6().flex_shrink_0().child(
                     Select::new(&self.scope_picker)
                         .small()
+                        .menu_width(super::model_choices::model_menu_width(window))
+                        .variable_item_height(true)
                         .w_full()
                         .placeholder(t(cx, "pi-model-scope-add-model"))
                         .search_placeholder(t(cx, "conversation-model-search"))

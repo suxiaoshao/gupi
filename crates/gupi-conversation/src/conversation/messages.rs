@@ -55,9 +55,12 @@ impl Session {
                     .then(|| raw["assistantMessageEvent"]["contentIndex"].as_u64())
                     .flatten()
                     .map(|i| i as usize),
-                completed_at: (kind == "message_end").then(|| {
-                    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
-                }),
+                completed_at: if kind == "message_end" {
+                    let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+                    Some((nanos / 1_000_000) as i64)
+                } else {
+                    None
+                },
             };
             // A final snapshot (notably faux abort) can change the timestamp.
             // It still ends the assistant message opened by message_start.

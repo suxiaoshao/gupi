@@ -151,6 +151,7 @@ tool-detail-match-limit = 일치 항목 한도에 도달했습니다:
 tool-detail-results-limited = 결과 한도에 도달했습니다:
 tool-detail-entries-limited = 디렉터리 항목 한도에 도달했습니다:
 tool-detail-full-output = 전체 출력 파일:
+tool-detail-full-output-error = 전체 출력을 저장하지 못했습니다.
 tool-detail-image-unavailable = 이 이미지를 표시할 수 없습니다.
 conversation-role-user = 사용자 메시지
 conversation-role-assistant = 어시스턴트 메시지

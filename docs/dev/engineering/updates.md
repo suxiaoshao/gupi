@@ -1,6 +1,6 @@
 # 应用更新
 
-Gupi 统一负责检查新版和提醒；macOS 使用 Sparkle 2.10.1，Windows 使用 WinSparkle 0.9.4 下载并验证更新包，再经过 Gupi 的退出流程安装和重启。Linux 保留新版提示与发行页入口，安装使用包管理器。密钥、产物和发布操作见[发行指南](../../releasing.md#application-update-signing)。
+Gupi 统一负责检查新版和提醒；macOS 使用 Sparkle 2.11.1，Windows 使用 WinSparkle 0.9.4 下载并验证更新包，再经过 Gupi 的退出流程安装和重启。Linux 保留新版提示与发行页入口，安装使用包管理器。密钥、产物和发布操作见[发行指南](../../releasing.md#application-update-signing)。
 
 ## 产品行为
 

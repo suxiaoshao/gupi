@@ -10,6 +10,7 @@ use crate::components::code_block::{
 use fluent_bundle::FluentArgs;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::label::Label;
 use gupi_settings::i18n::t_with_args;
 
 const PREVIEW_LINES: usize = 80;
@@ -337,7 +338,10 @@ impl HomeView {
                     .child(t(cx, "tool-detail-truncated")),
             );
         }
-        if let Some(path) = value["fullOutputPath"].as_str() {
+        if let Some(path) = value["fullOutputPath"]
+            .as_str()
+            .filter(|path| !path.trim().is_empty())
+        {
             let path = PathBuf::from(path);
             let owner = self.history_list.read(cx).delegate().owner.clone();
             footer = footer.child(
@@ -359,6 +363,18 @@ impl HomeView {
                             }
                         });
                     }),
+            );
+        } else if let Some(reason) = value["fullOutputError"]
+            .as_str()
+            .filter(|reason| !reason.trim().is_empty())
+        {
+            let label = t(cx, "tool-detail-full-output-error");
+            footer = footer.child(
+                Label::new(format!("{label} {reason}"))
+                    .id(format!("shell-full-output-error-{}", message.id))
+                    .min_w_0()
+                    .text_xs()
+                    .whitespace_normal(),
             );
         }
         let block = CodeBlock::new(format!("shell-{key}-{}", message.id))
@@ -419,7 +435,7 @@ mod tests {
             crate::host::install_headless(cx);
             app_theme::init(cx);
             gupi_settings::theme::init(cx);
-            gupi_settings::i18n::apply(Default::default(), cx);
+            gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
             gpui_tokio::init(cx);
             gupi_pi_runtime::init(cx);
             cx.set_global(gupi_settings::layout::LayoutState::default());
@@ -431,7 +447,8 @@ mod tests {
         state.update(cx, |state, _| {
             let session = Session::from_rpc_messages(&[json!({"type":"message_end","message":{
                 "role":"bashExecution","command":"printf fixture","output":output,"timestamp":1,
-                "exitCode":7,"cancelled":false,"truncated":true,"excludeFromContext":true
+                "exitCode":0,"cancelled":false,"truncated":true,"excludeFromContext":true,
+                "fullOutputError":"No space left on device"
             }})]);
             state.sessions_for_test().insert("a".into(), session);
             *state.selected_for_test() = Some("a".into());
@@ -479,6 +496,13 @@ mod tests {
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
+            let error = window.find(format!("shell-full-output-error-{id}"));
+            assert!(error.visible());
+            assert_eq!(
+                error.value(),
+                Some("Could not save the full output. No space left on device")
+            );
+            assert!(window.try_find(format!("shell-full-output-{id}")).is_none());
             window.click(format!("copy-shell-copy-a-{id}"), cx);
             assert_eq!(
                 cx.read_from_clipboard().and_then(|item| item.text()),

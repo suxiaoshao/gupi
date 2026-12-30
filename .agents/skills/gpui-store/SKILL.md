@@ -5,7 +5,7 @@ description: Implement or modify gpui-store and its deliberate application integ
 
 # GPUI Store
 
-Use the [README](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-store/README.md) and [guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-store/docs/guide.md) for current APIs, then inspect the affected code and consumers.
+Use the [README](https://github.com/suxiaoshao/gpui/blob/14753da087720c20086cda244f89657b79e1328c/crates/gpui-store/README.md) and [guide](https://github.com/suxiaoshao/gpui/blob/14753da087720c20086cda244f89657b79e1328c/crates/gpui-store/docs/guide.md) for current APIs, then inspect the affected code and consumers.
 
 - Keep authoritative state in a GPUI entity. Applications own I/O, persistence and recovery. Form owns editable sessions.
 - Use `ObserveExt` on the observing owner's context when initial delivery is needed. Retain subscriptions in that owner and use window variants for window-bound effects.

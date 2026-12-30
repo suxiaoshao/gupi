@@ -291,11 +291,12 @@ fn argument_fields(kind: ToolKind) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-const RESULT_FIELDS: [(&str, &str); 4] = [
+const RESULT_FIELDS: [(&str, &str); 5] = [
     ("matchLimitReached", "tool-detail-match-limit"),
     ("resultLimitReached", "tool-detail-results-limited"),
     ("entryLimitReached", "tool-detail-entries-limited"),
     ("fullOutputPath", "tool-detail-full-output"),
+    ("fullOutputError", "tool-detail-full-output-error"),
 ];
 
 fn pretty(value: &Value) -> String {
@@ -563,6 +564,32 @@ mod tests {
             "tool-detail-full-output",
             Some("/tmp/output.txt".into())
         )));
+    }
+
+    #[test]
+    fn bash_save_failure_appears_in_preview_and_record_without_replacing_the_output() {
+        let shell = tool(
+            "bash",
+            json!({"command":"run-report"}),
+            json!({
+                "content":[{"type":"text","text":"last captured lines"}],
+                "details":{
+                    "truncation":{"truncated":true},
+                    "fullOutputError":"No space left on device"
+                }
+            }),
+        );
+        let document = super::document(&shell);
+        let preview = super::preview(&shell, &document, true);
+        let output = preview.output.unwrap().section;
+        let notice = Detail::Status(
+            "tool-detail-full-output-error",
+            Some("No space left on device".into()),
+        );
+        assert!(preview.notices.contains(&&notice));
+        assert!(output.parts.contains(&notice));
+        assert!(!output.parts.contains(&Detail::Notice("tool-detail-error")));
+        assert_eq!(output.copy_text(), "last captured lines");
     }
 
     #[test]

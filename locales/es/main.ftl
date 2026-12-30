@@ -155,6 +155,7 @@ tool-detail-match-limit = Se alcanzó el límite de coincidencias:
 tool-detail-results-limited = Se alcanzó el límite de resultados:
 tool-detail-entries-limited = Se alcanzó el límite de entradas del directorio:
 tool-detail-full-output = Archivo con la salida completa:
+tool-detail-full-output-error = No se pudo guardar la salida completa.
 tool-detail-image-unavailable = No se puede mostrar esta imagen.
 conversation-role-user = Mensaje del usuario
 conversation-role-assistant = Mensaje del asistente

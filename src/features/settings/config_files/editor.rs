@@ -536,7 +536,8 @@ mod tests {
     #[gpui_kit::test]
     fn stdio_inline_list_confirm_and_cancel_do_not_expose_http_fields(cx: &mut TestAppContext) {
         use gpui_kit::component::WindowExt as _;
-        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+        use gpui_kit::{EntityInputHandler as _, Focusable as _};
         cx.update(|cx| {
             gpui_kit::init(cx);
             gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
@@ -607,8 +608,28 @@ mod tests {
         cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
-        cx.simulate_input("two");
-        cx.simulate_keystrokes("enter");
+        let input = editor.read_with(cx, |editor, _| {
+            editor.additions[&vec!["args".into()]].input.clone()
+        });
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "two", Some(3..3), window, cx);
+            });
+            window.press("enter", cx);
+        });
+        cx.run_until_parked();
+        assert!(editor.read_with(cx, |this, _| this.entry.same(&this.original)));
+        cx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            assert!(input.read(cx).focus_handle(cx).is_focused(window));
+            assert!(input.read(cx).is_composing());
+            window.press("escape", cx);
+            assert!(!input.read(cx).is_composing());
+            assert!(input.read(cx).focus_handle(cx).is_focused(window));
+            assert!(window.has_active_dialog(cx));
+            window.key_down("enter", false, cx);
+            window.key_up("enter", cx);
+        });
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.render_frame(cx);

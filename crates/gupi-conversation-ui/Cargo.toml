@@ -11,7 +11,7 @@ performance = []
 [dependencies]
 unicode-segmentation = "1.14.0"
 regex = "1.13.2"
-similar = "3.2.1"
+similar = "3.3.0"
 # UI and workspace services.
 app-theme = { workspace = true, features = ["system-accent"] }
 gpui-kit = { workspace = true, features = ["syntect"] }
@@ -32,7 +32,7 @@ url = "2.5.9"
 
 # Localization and diagnostics.
 fluent-bundle = "0.16.0"
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 gupi-resources.workspace = true
 gupi-settings.workspace = true

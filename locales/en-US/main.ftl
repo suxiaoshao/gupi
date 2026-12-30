@@ -155,6 +155,7 @@ tool-detail-match-limit = Match limit reached:
 tool-detail-results-limited = Result limit reached:
 tool-detail-entries-limited = Directory entry limit reached:
 tool-detail-full-output = Full output file:
+tool-detail-full-output-error = Could not save the full output.
 tool-detail-image-unavailable = Unable to display this image.
 conversation-role-user = User message
 conversation-role-assistant = Assistant message

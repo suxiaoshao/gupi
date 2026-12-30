@@ -5,7 +5,7 @@ description: Implement or modify gpui-operation and its deliberate application i
 
 # GPUI Operation
 
-Use the [README](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-operation/README.md) and [guide](https://github.com/suxiaoshao/gpui/blob/25a40989af5ea814d5ef33e80e1c75765f154ead/crates/gpui-operation/docs/guide.md) for the current contract. Ordinary async code need not adopt this crate.
+Use the [README](https://github.com/suxiaoshao/gpui/blob/14753da087720c20086cda244f89657b79e1328c/crates/gpui-operation/README.md) and [guide](https://github.com/suxiaoshao/gpui/blob/14753da087720c20086cda244f89657b79e1328c/crates/gpui-operation/docs/guide.md) for the current contract. Ordinary async code need not adopt this crate.
 
 - `Operation` keeps data, problem and the running attempt as independent fields; phase is derived. Do not mirror phase, data or task state in the owner.
 - Create the task in the `start`, `start_repair` or `restart` closure. Route completion through a weak owner with the issued `RunId`. The id is scoped to one operation instance. If a producer can outlive replacement of that instance, check instance identity in the owner before delivering its result or progress.

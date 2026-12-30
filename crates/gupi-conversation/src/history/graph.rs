@@ -25,6 +25,90 @@ impl Edge {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct HistoryGraph {
+    pub nodes: Vec<usize>,
+    pub lanes: Vec<Vec<Edge>>,
+    junctions: Vec<Vec<(usize, usize)>>,
+}
+
+impl HistoryGraph {
+    pub fn new(rows: &[HistoryRow]) -> Self {
+        let mut graph = Self {
+            nodes: vec![0; rows.len()],
+            junctions: vec![vec![]; rows.len()],
+            ..Self::default()
+        };
+        let mut pending: HashMap<&str, Vec<(usize, usize, bool)>> = HashMap::new();
+        let mut free = BTreeSet::new();
+        // Allocate from leaves toward roots to reuse completed lanes. Store row
+        // coordinates in chronological display order, with each parent on top.
+        for (row, entry) in rows.iter().enumerate().rev() {
+            let incoming = pending.remove(entry.id.as_str()).unwrap_or_default();
+            let lane = incoming
+                .iter()
+                .map(|(lane, _, _)| *lane)
+                .min()
+                .unwrap_or_else(|| {
+                    free.pop_first().unwrap_or_else(|| {
+                        graph.lanes.push(vec![]);
+                        graph.lanes.len() - 1
+                    })
+                });
+            for (source_lane, child, indirect) in incoming {
+                let edges = &mut graph.lanes[source_lane];
+                edges.push(Edge {
+                    from: row,
+                    to: child,
+                    lane: source_lane,
+                    parent_lane: lane,
+                    indirect,
+                });
+                free.insert(source_lane);
+            }
+            free.remove(&lane);
+            graph.nodes[row] = lane;
+            if let Some(parent) = entry.parent.as_deref() {
+                pending
+                    .entry(parent)
+                    .or_default()
+                    .push((lane, row, entry.indirect_parent));
+            } else {
+                free.insert(lane);
+            }
+        }
+        // Reverse each lane's edge index for ascending viewport queries.
+        for (lane, edges) in graph.lanes.iter_mut().enumerate() {
+            edges.reverse();
+            for (index, edge) in edges.iter().enumerate() {
+                graph.junctions[edge.from].push((lane, index));
+            }
+        }
+        graph
+    }
+
+    /// A clipped row needs only edges in visible lanes and branches leaving a
+    /// visible parent. Binary search avoids scanning the full history while scrolling.
+    pub fn row_edges(&self, row: usize, start: usize, count: usize) -> Vec<&Edge> {
+        let end = (start + count).min(self.lanes.len());
+        let mut result = Vec::new();
+        for edges in &self.lanes[start.min(end)..end] {
+            let first = edges.partition_point(|edge| edge.to < row);
+            result.extend(edges[first..].iter().take_while(|edge| edge.from <= row));
+        }
+        if let Some(junctions) = self.junctions.get(row) {
+            for &(lane, edge) in junctions {
+                let edge = &self.lanes[lane][edge];
+                if !(start..end).contains(&lane) && (start..end).contains(&edge.parent_lane) {
+                    result.push(edge);
+                }
+            }
+        }
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,89 +193,5 @@ mod tests {
                 }
             }
         }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct HistoryGraph {
-    pub nodes: Vec<usize>,
-    pub lanes: Vec<Vec<Edge>>,
-    junctions: Vec<Vec<(usize, usize)>>,
-}
-
-impl HistoryGraph {
-    pub fn new(rows: &[HistoryRow]) -> Self {
-        let mut graph = Self {
-            nodes: vec![0; rows.len()],
-            junctions: vec![vec![]; rows.len()],
-            ..Self::default()
-        };
-        let mut pending: HashMap<&str, Vec<(usize, usize, bool)>> = HashMap::new();
-        let mut free = BTreeSet::new();
-        // Allocate from leaves toward roots to reuse completed lanes. Store row
-        // coordinates in chronological display order, with each parent on top.
-        for (row, entry) in rows.iter().enumerate().rev() {
-            let incoming = pending.remove(entry.id.as_str()).unwrap_or_default();
-            let lane = incoming
-                .iter()
-                .map(|(lane, _, _)| *lane)
-                .min()
-                .unwrap_or_else(|| {
-                    free.pop_first().unwrap_or_else(|| {
-                        graph.lanes.push(vec![]);
-                        graph.lanes.len() - 1
-                    })
-                });
-            for (source_lane, child, indirect) in incoming {
-                let edges = &mut graph.lanes[source_lane];
-                edges.push(Edge {
-                    from: row,
-                    to: child,
-                    lane: source_lane,
-                    parent_lane: lane,
-                    indirect,
-                });
-                free.insert(source_lane);
-            }
-            free.remove(&lane);
-            graph.nodes[row] = lane;
-            if let Some(parent) = entry.parent.as_deref() {
-                pending
-                    .entry(parent)
-                    .or_default()
-                    .push((lane, row, entry.indirect_parent));
-            } else {
-                free.insert(lane);
-            }
-        }
-        // Reverse each lane's edge index for ascending viewport queries.
-        for (lane, edges) in graph.lanes.iter_mut().enumerate() {
-            edges.reverse();
-            for (index, edge) in edges.iter().enumerate() {
-                graph.junctions[edge.from].push((lane, index));
-            }
-        }
-        graph
-    }
-
-    /// A clipped row needs only edges in visible lanes and branches leaving a
-    /// visible parent. Binary search avoids scanning the full history while scrolling.
-    pub fn row_edges(&self, row: usize, start: usize, count: usize) -> Vec<&Edge> {
-        let end = (start + count).min(self.lanes.len());
-        let mut result = Vec::new();
-        for edges in &self.lanes[start.min(end)..end] {
-            let first = edges.partition_point(|edge| edge.to < row);
-            result.extend(edges[first..].iter().take_while(|edge| edge.from <= row));
-        }
-        if let Some(junctions) = self.junctions.get(row) {
-            for &(lane, edge) in junctions {
-                let edge = &self.lanes[lane][edge];
-                if !(start..end).contains(&lane) && (start..end).contains(&edge.parent_lane) {
-                    result.push(edge);
-                }
-            }
-        }
-        result
     }
 }

@@ -151,6 +151,7 @@ tool-detail-match-limit = 已達到匹配數量上限：
 tool-detail-results-limited = 已達到結果數量上限：
 tool-detail-entries-limited = 已達到目錄條目數量上限：
 tool-detail-full-output = 完整輸出檔案：
+tool-detail-full-output-error = 無法儲存完整輸出。
 tool-detail-image-unavailable = 無法顯示此圖片。
 conversation-role-user = 使用者消息
 conversation-role-assistant = 助手消息

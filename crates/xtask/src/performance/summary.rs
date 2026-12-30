@@ -184,7 +184,11 @@ impl Window {
 type Metrics = BTreeMap<&'static str, Option<f64>>;
 
 fn ratio(top: f64, bottom: f64) -> Option<f64> {
-    (bottom > 0.).then(|| top * 100. / bottom)
+    if bottom > 0. {
+        Some(top * 100. / bottom)
+    } else {
+        None
+    }
 }
 
 fn median(sorted: &[f64]) -> Option<f64> {

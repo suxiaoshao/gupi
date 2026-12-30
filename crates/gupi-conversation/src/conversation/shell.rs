@@ -96,6 +96,7 @@ impl Shell {
                 message.value_mut()["cancelled"] = result.cancelled.into();
                 message.value_mut()["truncated"] = result.truncated.into();
                 message.value_mut()["fullOutputPath"] = result.full_output_path.into();
+                message.value_mut()["fullOutputError"] = result.full_output_error.into();
             }
             Err(failure) => {
                 message.value_mut()["shellError"] = failure.to_string().into();
@@ -362,7 +363,19 @@ mod tests {
         );
         assert_eq!(message.value["shellDisplayTruncated"], true);
         let mut error = None;
-        shell.finish("1", Ok(result(false)), &mut error);
+        let reply = serde_json::from_value(json!({
+            "output":"final output", "exitCode":0, "cancelled":false, "truncated":true,
+            "fullOutputError":"No space left on device"
+        }))
+        .unwrap();
+        assert!(shell.finish("1", Ok(reply), &mut error));
+        assert!(error.is_none());
+        assert!(shell.completed[0].value["shellError"].is_null());
+        assert_eq!(shell.completed[0].value["exitCode"], 0);
+        assert_eq!(
+            shell.completed[0].value["fullOutputError"],
+            "No space left on device"
+        );
         assert_eq!(shell.completed[0].value["output"], "final output");
         assert_eq!(shell.completed[0].value["shellDisplayTruncated"], false);
     }

@@ -326,18 +326,15 @@ impl KeysView {
                     .debug_selector(|| "key-reset-all".into())
                     .on_click(move |_, window, cx| {
                         let owner = weak.clone();
-                        window.open_dialog(cx, move |dialog, _, cx| {
+                        window.open_alert_dialog(cx, move |dialog, _, cx| {
                             let owner = owner.clone();
                             dialog
                                 .title(t(cx, "settings-key-reset-all"))
-                                .child(t(cx, "settings-key-reset-all-confirm"))
-                                .footer(dialog_buttons(
-                                    "settings-key-reset-all",
-                                    false,
-                                    false,
-                                    DialogCommit::Primary,
-                                    cx,
-                                ))
+                                .description(t(cx, "settings-key-reset-all-confirm"))
+                                .confirm()
+                                .cancel_text(t(cx, "action-cancel"))
+                                .ok_text(t(cx, "settings-key-reset-all"))
+                                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
                                 .on_ok(move |_, window, cx| {
                                     owner
                                         .update(cx, |this, cx| this.reset_all(window, cx))
@@ -1130,6 +1127,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn reset_all_requires_confirmation_and_restores_every_input(cx: &mut TestAppContext) {
+        use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+
         let (keys, _, cx) = setup(cx);
         click(cx, "key-reset-all");
         cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
@@ -1173,7 +1172,36 @@ mod tests {
         });
         assert_eq!(draft(cx, &keys, command_index("palette")), "ctrl-alt-8");
         click(cx, "key-reset-all");
-        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("cancel").focused(), Some(true));
+            window.key_down("enter", false, cx);
+            window.key_up("enter", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            assert_eq!(
+                keys.read(cx)
+                    .controller
+                    .read(cx)
+                    .preferences(cx)
+                    .keybindings
+                    .len(),
+                2
+            );
+        });
+        assert_eq!(draft(cx, &keys, command_index("palette")), "ctrl-alt-8");
+
+        click(cx, "key-reset-all");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.press("tab", cx);
+            assert_eq!(window.find("ok").focused(), Some(true));
+            window.key_down("enter", false, cx);
+            window.key_up("enter", cx);
+        });
         cx.run_until_parked();
         cx.update(|window, cx| {
             assert!(!window.has_active_dialog(cx));

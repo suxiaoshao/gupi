@@ -8,7 +8,7 @@ publish = false
 gpui.workspace = true
 
 raw-window-handle = "0.6.2"
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 
 [target.'cfg(target_os="macos")'.dependencies]
 objc2-app-kit = "0.3.2"

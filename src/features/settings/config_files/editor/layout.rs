@@ -639,6 +639,9 @@ impl Render for EntryEditor {
             .id("file-editor-body")
             .track_focus(&self.focus)
             .key_context("PiConfigFileEditor")
+            // Input emits PressEnter for local subscribers before this action
+            // reaches the enclosing dialog's implicit confirmation handler.
+            .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
             .w_full()
             .min_h_0()
             .max_h(rems(32.))

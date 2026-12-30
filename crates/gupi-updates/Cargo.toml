@@ -10,7 +10,7 @@ bundled = []
 test-support = []
 
 [dependencies]
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls"] }
 semver = "1.0.28"
 # UI and workspace services.
 gpui-kit.workspace = true
@@ -18,7 +18,7 @@ gpui-tokio.workspace = true
 
 # Background tasks and Pi subprocess I/O.
 smol = "2.0.2"
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.55.1", features = [
   "process",
   "io-util",
   "time",
@@ -31,10 +31,10 @@ tokio = { version = "1.54.1", features = [
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["v4", "v5"] }
+uuid = { version = "1.30.0", features = ["v4", "v5"] }
 
 # Localization and diagnostics.
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 
 
 [dev-dependencies]
@@ -42,17 +42,17 @@ base64 = "0.23.1"
 ed25519-dalek = "3.0.0"
 gpui-kit = { workspace = true, features = ["test-support"] }
 http = "1.6.0"
-roxmltree = "0.21.2"
+roxmltree = "0.21.3"
 tempfile = "3.27.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 base64 = "0.23.1"
 ed25519-dalek = "3.0.0"
 libloading = "0.9.1"
-roxmltree = "0.21.2"
+roxmltree = "0.21.3"
 tempfile = "3.27.0"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 
 [build-dependencies]
-cc = "1.13.0"
+cc = "1.16.0"

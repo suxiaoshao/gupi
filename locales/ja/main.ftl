@@ -151,6 +151,7 @@ tool-detail-match-limit = 一致数の上限に達しました：
 tool-detail-results-limited = 結果数の上限に達しました：
 tool-detail-entries-limited = ディレクトリエントリ数の上限に達しました：
 tool-detail-full-output = 出力ファイル全体：
+tool-detail-full-output-error = 出力全体を保存できませんでした。
 tool-detail-image-unavailable = この画像を表示できません。
 conversation-role-user = ユーザーメッセージ
 conversation-role-assistant = アシスタントのメッセージ

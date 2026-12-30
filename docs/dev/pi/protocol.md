@@ -2,7 +2,7 @@
 
 [连接与就绪](lifecycle.md) · [会话目录](catalog.md) · [后续安排](../../roadmap.md) · [历史比对](../../history/pi.md)
 
-下表记录 Gupi 消费的接口和已知边界。上游能力调查以 2026-10-04 的 Pi 1.0.2 为基线。后来对 Pi 1.8 的握手、恢复和 MCP 抽查不代表全量复核了所有命令。判断新版本新增能力时，先比对其正式 RPC 类型和实现。
+下表记录 Gupi 消费的接口和已知边界。上游能力调查以 2026-10-04 的 Pi 1.0.2 为基线。Pi 1.8.0 与 1.12.0 的 RPC 实现、类型和两份 RPC 文档逐字节一致，会话格式仍为 v3。该比对限于正式 stdio 接口和会话版本。判断新版本新增能力时，仍需检查相关实现。 [Pi 1.8.0 RPC](https://github.com/earendil-works/pi/tree/v1.8.0/packages/coding-agent/src/modes/rpc) · [Pi 1.12.0 RPC](https://github.com/earendil-works/pi/tree/v1.12.0/packages/coding-agent/src/modes/rpc)
 
 只统计产品实际使用的命令和事件。文件、CLI 和扩展实现的同类功能单独说明。传输层的 `request_raw`、测试夹具以及实验 Harness 不计入产品入口。
 
@@ -50,7 +50,7 @@
 | `set_steering_mode`、`set_follow_up_mode` | 队列模式已有设置入口，通过 Pi 设置文件管理 | 保留设置的保存与手动重连规则，不冒充纯临时会话字段 |
 | `set_auto_compaction` | 自动压缩已有设置入口，通过 Pi 设置文件管理 | Pi 拥有执行和配置解释 |
 | `set_auto_retry` | 自动重试已有设置入口，通过 Pi 设置文件管理 | Pi 拥有执行和配置解释 |
-| `bash`、`abort_bash` | 已由 Bash Shell 接入用户命令执行、中止与输出流 | 与模型工具 bash 卡片分开，保留 ! / !!、excludeFromContext 和取消语义 |
+| `bash`、`abort_bash` | 已由 Bash Shell 接入用户命令执行、中止与输出流 | 独立 Shell 回包与 `bashExecution` 历史中的可选 `fullOutputPath` 和 `fullOutputError` 分别表示保存路径和失败原因。工具 Bash 从 `details` 读取对应字段。保留 ! / !!、excludeFromContext 和取消语义 |
 
 ## 实时事件接入
 

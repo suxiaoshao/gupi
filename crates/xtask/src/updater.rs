@@ -49,9 +49,9 @@ pub fn public_key() -> Result<Option<String>> {
 pub fn sdk(root: &Path, platform: &str) -> Result<PathBuf> {
     let (name, url, hash) = match platform {
         "macos" => (
-            "Sparkle-2.10.1",
-            "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz",
-            "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27",
+            "Sparkle-2.11.1",
+            "https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz",
+            "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98",
         ),
         "windows" => (
             "WinSparkle-0.9.4",

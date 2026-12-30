@@ -439,7 +439,8 @@ mod tests {
     use gpui_kit::component::message_scroller::MessageScrollerState;
     use std::cell::Cell;
     use std::rc::Rc;
-    // A hit must re-open the row and place the actual glyphs in the output viewport.
+    // With accessibility active, a hit must re-open the row and place the
+    // actual glyphs in the output viewport without duplicating nodes on layout retries.
     #[gpui_kit::test]
     fn shell_find_reveals_matches_in_collapsed_and_scrolled_output(cx: &mut TestAppContext) {
         use super::{ConversationState, HomeView};
@@ -495,8 +496,11 @@ mod tests {
         });
         let home = home.unwrap();
         visual.simulate_resize(size(px(900.), px(760.)));
+        visual.simulate_accessibility_activation();
         visual.run_until_parked();
         let (id, scroller) = visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.is_a11y_active());
             let session = &home.read(cx).views["a"];
             let shell = session
                 .rows

@@ -20,7 +20,7 @@ pi-rpc.workspace = true
 
 # Background tasks and Pi subprocess I/O.
 smol = "2.0.2"
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.55.1", features = [
   "process",
   "io-util",
   "time",
@@ -34,13 +34,13 @@ ignore = "0.4.35"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_yaml_ng = "0.10.0"
 tempfile = "3.27.0"
-trash = "5.4.0"
+trash = "5.4.2"
 url = "2.5.9"
 # Read-only package catalog requests.
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls"] }
 
 # Localization and diagnostics.
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 
 gupi-pi-runtime.workspace = true
 
@@ -49,7 +49,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 gupi-pi-runtime = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 [target.'cfg(windows)'.dependencies]
 pi-rpc.workspace = true

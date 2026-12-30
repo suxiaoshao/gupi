@@ -155,6 +155,7 @@ tool-detail-match-limit = Trefferlimit erreicht:
 tool-detail-results-limited = Ergebnislimit erreicht:
 tool-detail-entries-limited = Limit für Verzeichniseinträge erreicht:
 tool-detail-full-output = Vollständige Ausgabedatei:
+tool-detail-full-output-error = Die vollständige Ausgabe konnte nicht gespeichert werden.
 tool-detail-image-unavailable = Dieses Bild kann nicht angezeigt werden.
 conversation-role-user = Nachricht des Nutzers
 conversation-role-assistant = Nachricht des Assistenten

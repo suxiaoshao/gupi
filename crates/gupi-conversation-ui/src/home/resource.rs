@@ -277,8 +277,8 @@ mod tests {
     use core::prelude::v1::test;
     use gpui_kit::InputEvent as _;
 
-    // Opening a transcript or its compaction summary must not contact image
-    // servers, and embedded content should continue to render without a client.
+    // Transcript and summary images must stay local, including when malformed
+    // embedded images cannot be decoded.
     #[gpui_kit::test]
     fn message_images_never_request_remote_addresses(cx: &mut TestAppContext) {
         use super::super::panes::tests::setup_initialized;
@@ -307,6 +307,8 @@ mod tests {
         let linked = "https://example.invalid/linked.png";
         let user = "https://example.invalid/user.png";
         let summary = "https://example.invalid/summary.png";
+        let malformed = "data:image/png;base64,A";
+        let unsupported = "data:text/plain;base64,dGVzdA==";
         let mut requests = None;
         let (_, visual) = setup_initialized(
             cx,
@@ -336,6 +338,8 @@ mod tests {
                             format!("[![linked]({linked})](https://example.invalid/)"),
                             "![existing local file](message-local.png)".into(),
                             format!("![embedded](data:image/png;base64,{embedded})"),
+                            format!("![malformed]({malformed})"),
+                            format!("![unsupported]({unsupported})"),
                             format!("[picture]: {reference}"),
                         ]
                         .join("\n\n");
@@ -377,6 +381,8 @@ mod tests {
             window.render_frame(cx);
             assert!(image.get_render_image(window, cx).is_some());
             assert!(!ImageSource::from(local).is_asset_cached(cx));
+            assert!(!ImageSource::from(SharedUri::from(malformed)).is_asset_cached(cx));
+            assert!(!ImageSource::from(SharedUri::from(unsupported)).is_asset_cached(cx));
             window.click("summary-details-image-summary", cx);
         });
         visual.run_until_parked();

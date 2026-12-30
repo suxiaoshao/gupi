@@ -12,7 +12,7 @@ pub(super) enum Collection {
 }
 pub(super) struct Addition {
     pub(super) focus: FocusHandle,
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     open: bool,
     epoch: u64,
     _subscription: Subscription,
@@ -61,8 +61,8 @@ impl EntryEditor {
         );
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let p = path.to_vec();
-        let sub = cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+        let sub = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
                 let p = p.clone();
                 let epoch = this.additions.get(&p).map(|a| a.epoch);
                 cx.defer_in(window, move |this, window, cx| {
@@ -196,13 +196,18 @@ impl EntryEditor {
                     }
                 },
             ))
-            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
-                if event.keystroke.key == "escape" && focus.read(cx).focus_handle(cx).is_focused(w)
-                {
-                    this.finish_add(&escape, kind, false, w, cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .capture_action(cx.listener(
+                move |this, _: &gpui_kit::component::input::Escape, w, cx| {
+                    if focus.read(cx).focus_handle(cx).is_focused(w) {
+                        if focus.read(cx).is_composing() {
+                            focus.update(cx, |input, cx| input.unmark_text(w, cx));
+                        } else {
+                            this.finish_add(&escape, kind, false, w, cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                },
+            ))
             .when(open, |line| {
                 line.child(
                     div()

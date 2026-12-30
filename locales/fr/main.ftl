@@ -155,6 +155,7 @@ tool-detail-match-limit = Limite de correspondances atteinte :
 tool-detail-results-limited = Limite de résultats atteinte :
 tool-detail-entries-limited = Limite d’entrées du répertoire atteinte :
 tool-detail-full-output = Fichier de sortie complet :
+tool-detail-full-output-error = Impossible d’enregistrer la sortie complète.
 tool-detail-image-unavailable = Impossible d’afficher cette image.
 conversation-role-user = Message de l’utilisateur
 conversation-role-assistant = Message de l’assistant

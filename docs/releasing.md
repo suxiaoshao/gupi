@@ -351,7 +351,7 @@ Both xtask commands accept `--macos-signing developer-id` for formal packages. `
 
 ## Application update signing
 
-Gupi uses Sparkle 2.10.1 on macOS (macOS 12 Monterey or later) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. xtask prepares the SDKs. The separate `gupi-appcast` binary signs the feeds.
+Gupi uses Sparkle 2.11.1 on macOS (macOS 12 Monterey or later) and WinSparkle 0.9.4 on Windows. The build downloads the official SDK archive into `target/updater/`, verifies its pinned SHA256, and bundles its framework or DLL and license. Windows also includes `gupi-update-helper.exe` for waiting until Gupi exits, running MSI, and relaunching the application. xtask prepares the SDKs. The separate `gupi-appcast` binary signs the feeds.
 
 Generate one long-lived Ed25519 seed **outside the repository**, with a private backup:
 

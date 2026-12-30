@@ -27,20 +27,21 @@ members = [
   "crates/gupi-appcast",
   "crates/xtask",
 ]
+exclude = ["vendor/gpui"]
 resolver = "2"
 
 [workspace.dependencies]
 # GPUI runtime and component versions are kept together.
-gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui-kit = { version = "=0.13.0", features = ["x11"] }
+gpui = "=0.3.0"
+gpui-kit = { version = "=1.2.0", features = ["x11"] }
 
 # These services and their transitive workspace crates share one Git source.
-app-theme = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead", default-features = false }
-gpui-form = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead", features = ["garde-adapter"] }
-gpui-form-gpui-component = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
-gpui-operation = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
-gpui-store = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
-platform-ext = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
+app-theme = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c", default-features = false }
+gpui-form = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c", features = ["garde-adapter"] }
+gpui-form-gpui-component = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
+gpui-operation = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
+gpui-store = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
+platform-ext = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
 
 # Internal crates are released with Gupi.
 gupi-conversation-ui = { version = "0.1.18", path = "crates/gupi-conversation-ui" }
@@ -50,11 +51,15 @@ gupi-settings = { version = "0.1.18", path = "crates/gupi-settings" }
 gupi-updates = { version = "0.1.18", path = "crates/gupi-updates" }
 gupi-resources = { version = "0.1.18", path = "crates/gupi-resources" }
 gupi-pi-runtime = { version = "0.1.0", path = "crates/gupi-pi-runtime" }
-gpui-lucide = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
-gpui-tokio = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "25a40989af5ea814d5ef33e80e1c75765f154ead" }
+gpui-lucide = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
+gpui-tokio = { version = "0.1.0", git = "https://github.com/suxiaoshao/gpui", rev = "14753da087720c20086cda244f89657b79e1328c" }
 pi-rpc = { version = "0.1.0", path = "crates/pi-rpc" }
 window-ext = { version = "0.1.0", path = "crates/window-ext" }
 gupi-appcast = { version = "0.1.0", path = "crates/gupi-appcast" }
+
+[patch.crates-io]
+# GPUI 0.3.0 with the accessibility fix from upstream PR #423. See vendor/gpui/GUPI.md.
+gpui = { path = "vendor/gpui" }
 
 [package.metadata.bundle]
 name = "Gupi"
@@ -107,13 +112,13 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 shell-words = "=1.1.1"
 tempfile = "3.27.0"
-uuid = { version = "1.29.3", features = ["v4", "v5"] }
+uuid = { version = "1.30.0", features = ["v4", "v5"] }
 
 # Localization and diagnostics.
 fluent-bundle = "0.16.0"
 sys-locale = "0.3.2"
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
 tracing-chrome = { version = "0.7.2", optional = true }
 profiling = { version = "1.0.18", optional = true }
 
@@ -128,7 +133,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 global-hotkey = { version = "0.11.0", features = ["serde", "tracing"] }
 get-selected-text = "0.1.6"
-tray-icon = { version = "0.28.0", default-features = false }
+tray-icon = { version = "0.29.0", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Com"] }
@@ -149,7 +154,7 @@ quote = { opt-level = 3 }
 syn = { opt-level = 3 }
 taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
-gpui-pre = { opt-level = 3 }
+gpui = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 
 [profile.release]

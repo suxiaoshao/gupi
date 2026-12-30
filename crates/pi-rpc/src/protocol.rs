@@ -79,6 +79,7 @@ pub struct BashResult {
     pub cancelled: bool,
     pub truncated: bool,
     pub full_output_path: Option<String>,
+    pub full_output_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

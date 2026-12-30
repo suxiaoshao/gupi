@@ -4,6 +4,7 @@ mod editor;
 mod mcp;
 use editor::EntryEditor;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{Cancel, DialogFooter};
 use gpui_kit::component::group_box::GroupBoxVariants as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{
@@ -1205,35 +1206,41 @@ impl FilePages {
                 .width(window.rem_size() * 42.)
                 .overlay_closable(false)
                 .content(move |content, _, _| content.min_h_0().child(editor.clone()))
-                .footer(super::dialog_buttons(
-                    "pi-files-stage",
-                    false,
-                    false,
-                    crate::features::settings::DialogCommit::Primary,
-                    cx,
-                ))
-                .on_ok(move |_, window, cx| {
-                    let result = save.1.update(cx, |editor, cx| editor.prepare(cx));
-                    let Ok((name, entry)) = result else {
-                        return false;
-                    };
-                    let check = save.0.read(cx);
-                    let result = if editing {
-                        Ok(())
-                    } else {
-                        check.check_new(kind, &name, &entry)
-                    };
-                    if let Err(e) = result {
-                        save.1.update(cx, |editor, cx| editor.show_error(e, cx));
-                        return false;
-                    }
-                    save.0.update(cx, |this, cx| {
-                        this.draft_mut(kind).edit(name, Some(entry));
-                        cx.notify()
-                    });
-                    let _ = window;
-                    true
-                })
+                .on_ok(|_, _, _| false)
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("cancel")
+                                .label(t(cx, "action-cancel"))
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(Cancel), cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("confirm")
+                                .primary()
+                                .label(t(cx, "pi-files-stage"))
+                                .on_click(move |_, window, cx| {
+                                    let result = save.1.update(cx, |editor, cx| editor.prepare(cx));
+                                    let Ok((name, entry)) = result else {
+                                        return;
+                                    };
+                                    if !editing
+                                        && let Err(error) =
+                                            save.0.read(cx).check_new(kind, &name, &entry)
+                                    {
+                                        save.1
+                                            .update(cx, |editor, cx| editor.show_error(error, cx));
+                                        return;
+                                    }
+                                    save.0.update(cx, |this, cx| {
+                                        this.draft_mut(kind).edit(name, Some(entry));
+                                        cx.notify();
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
         });
     }
     fn check_new(&self, kind: Kind, name: &str, entry: &Entry) -> Result<(), Error> {
@@ -1383,6 +1390,63 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
     }
+    #[gpui_kit::test]
+    fn mcp_arguments_require_explicit_staging(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gupi_settings::i18n::apply(gupi_settings::config::AppLanguage::English, cx);
+        });
+        let agent = tempfile::tempdir().unwrap();
+        let path = agent.path().join("mcp.json");
+        let original = r#"{"mcpServers":{"s":{"command":"never-run","args":["one"]}}}"#;
+        std::fs::write(&path, original).unwrap();
+        let mut owner = None;
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            let files = cx.new(|cx| {
+                let mut files = super::FilePages::new(cx);
+                files.agent = Ok(agent.path().to_owned());
+                files.mcp.file = Some(File::load(Kind::Mcp, &path).unwrap());
+                files
+            });
+            owner = Some(files.clone());
+            let mounted = cx.new(|_| Mounted {
+                files,
+                kind: Kind::Mcp,
+            });
+            gpui_kit::component::Root::new(mounted, window, cx)
+        });
+        let owner = owner.unwrap();
+        visual.update(|window, cx| {
+            super::FilePages::open_editor(&owner, Kind::Mcp, Some("s".into()), window, cx);
+        });
+        visual.run_until_parked();
+        let add = gpui_kit::SharedString::from("add-[\"args\"]");
+        visual.update(|window, cx| {
+            window.press("enter", cx);
+            assert!(window.has_active_dialog(cx));
+            window.click(add.clone(), cx);
+            window.input("two", cx);
+            window.press("tab", cx);
+            assert_eq!(window.find(add.clone()).focused(), Some(true));
+            window.key_down("enter", false, cx);
+            window.key_up("enter", cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            assert!(!owner.read(cx).mcp.dirty());
+            window.click("confirm", cx);
+            assert!(!window.has_active_dialog(cx));
+            let entry = owner.read(cx).mcp.entry("s").unwrap();
+            assert_eq!(entry.visible(&["args".into()]), Some(json!(["one", "two"])));
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
     #[gpui_kit::test]
     fn add_entry_button_opens_both_editors_without_reentering_owner(
         cx: &mut gpui_kit::TestAppContext,

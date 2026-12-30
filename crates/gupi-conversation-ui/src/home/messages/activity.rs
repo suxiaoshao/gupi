@@ -74,6 +74,7 @@ pub(in crate::home) struct Tool {
     pub args: Option<Value>,
     pub result: Arc<Value>,
     pub status: ToolStatus,
+    pub duration_ms: Option<u64>,
     pub nested: Box<super::nested_calls::NestedCalls>,
 }
 
@@ -814,6 +815,7 @@ mod tests {
                 args: None,
                 result: Value::Null.into(),
                 status: ToolStatus::Complete,
+                duration_ms: None,
                 nested: Default::default(),
             })
         };

@@ -207,13 +207,19 @@ impl super::Session {
         if let Some(parent) = raw["parentToolCallId"].as_str() {
             tool.parent = Some(parent.into());
         }
-        if let Some(duration) = raw["durationMs"].as_u64() {
-            tool.duration_ms = Some(duration);
+        match kind {
+            "tool_execution_start" => tool.duration_ms = None,
+            "tool_execution_end" => tool.duration_ms = raw["durationMs"].as_u64(),
+            _ => {}
         }
-        let previous = match &tool.execution {
-            ToolExecution::Running(value)
-            | ToolExecution::Complete(value)
-            | ToolExecution::Failed(value) => value,
+        let previous = match (kind, &tool.execution) {
+            ("tool_execution_start", _) => &Value::Null,
+            (
+                _,
+                ToolExecution::Running(value)
+                | ToolExecution::Complete(value)
+                | ToolExecution::Failed(value),
+            ) => value,
         };
         let output = raw
             .get("partialResult")
@@ -221,6 +227,7 @@ impl super::Session {
             .unwrap_or(previous)
             .clone();
         tool.execution = match kind {
+            "tool_execution_start" => ToolExecution::Running(output),
             "tool_execution_end" if raw["isError"].as_bool().unwrap_or(false) => {
                 ToolExecution::Failed(output)
             }

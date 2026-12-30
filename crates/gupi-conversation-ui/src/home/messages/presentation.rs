@@ -7,7 +7,7 @@ use crate::components::trace::{
 };
 use crate::tool_icon::ToolIcon as _;
 use fluent_bundle::FluentArgs;
-use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::{A11yDisabledExt as _, LogicalStyledExt as _};
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::collapsible::Collapsible;
@@ -130,9 +130,12 @@ impl TraceHeading {
     pub fn note(mut self, text: String) -> Self {
         self.label.push_str(" · ");
         self.label.push_str(&text);
-        self.line = self
-            .line
-            .child(TraceDescription::new(text).max_w(relative(0.4)).truncate());
+        self.line = self.line.child(
+            TraceDescription::new(text)
+                .max_w(relative(0.4))
+                .flex_shrink_1()
+                .truncate(),
+        );
         self
     }
 }
@@ -172,12 +175,14 @@ struct ToolTitle {
     text: String,
     preview: Option<String>,
     status: ToolStatus,
+    duration_ms: Option<u64>,
 }
 
 struct ToolTitleLayout {
     title: ToolTitle,
     generation: Rc<()>,
     fits: bool,
+    stack_duration: bool,
 }
 
 impl ToolTitleLayout {
@@ -186,8 +191,14 @@ impl ToolTitleLayout {
             title,
             generation: Rc::new(()),
             fits: false,
+            stack_duration: false,
         }
     }
+}
+
+enum ToolTitleChange {
+    Fits(bool),
+    StackDuration(bool),
 }
 
 #[derive(IntoElement)]
@@ -211,64 +222,145 @@ impl RenderOnce for MeasuredToolStep {
                 *layout = ToolTitleLayout::new(self.title.clone())
             });
         }
-        let fits = layout.read(cx).fits;
-        let generation = layout.read(cx).generation.clone();
+        let state = layout.read(cx);
+        let fits = state.fits;
+        let stacked = state.stack_duration;
+        let generation = state.generation.clone();
         let layout = layout.downgrade();
         let owner = self.owner.clone();
         let key = self.key.clone();
         let row = self.row.clone();
         let tool_id = self.tool.id.clone();
         let expected = self.title.clone();
-        let title_id = format!("{id}-{:?}-{:?}", self.title.status, self.title.preview);
-        let title = TraceTitle::new(self.title.text.clone())
-            .id(title_id)
-            .on_truncation_change(move |truncated, _, cx| {
-                let Ok(Some((scroller, positions))) = owner.read_with(cx, |home, cx| {
-                    let view = home.views.get(&key)?;
-                    if home.shown_key.as_deref() != Some(key.as_str())
-                        || view.preview != expected.preview
-                        || view.tools.owner(&tool_id) != Some(row.as_str())
-                    {
-                        return None;
-                    }
-                    let current = view.tools.shared_tool(&tool_id)?;
-                    if current.status != expected.status || tool_title(current, cx) != expected.text
-                    {
-                        return None;
-                    }
-                    Some((view.scroller.downgrade(), view.row_positions.clone()))
-                }) else {
-                    return;
-                };
-                let fits = !truncated;
-                let changed = layout
-                    .update(cx, |layout, cx| {
-                        if !Rc::ptr_eq(&layout.generation, &generation) || layout.fits == fits {
-                            return false;
-                        }
-                        layout.fits = fits;
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if changed {
-                    super::remeasure_row(&scroller, &positions, &row, cx);
+        let title_id = format!(
+            "{id}-{:?}-{:?}-{:?}",
+            self.title.status, self.title.preview, self.title.duration_ms
+        );
+        let update = Rc::new(move |change, cx: &mut App| {
+            let Ok(Some((scroller, positions))) = owner.read_with(cx, |home, cx| {
+                let view = home.views.get(&key)?;
+                if home.shown_key.as_deref() != Some(key.as_str())
+                    || view.preview != expected.preview
+                    || view.tools.owner(&tool_id) != Some(row.as_str())
+                {
+                    return None;
                 }
-            });
+                let current = view.tools.shared_tool(&tool_id)?;
+                if current.status != expected.status
+                    || current.duration_ms != expected.duration_ms
+                    || tool_title(current, cx) != expected.text
+                {
+                    return None;
+                }
+                Some((view.scroller.downgrade(), view.row_positions.clone()))
+            }) else {
+                return;
+            };
+            let changed = layout
+                .update(cx, |layout, cx| {
+                    if !Rc::ptr_eq(&layout.generation, &generation) {
+                        return false;
+                    }
+                    let (current, next) = match change {
+                        ToolTitleChange::Fits(fits) => (&mut layout.fits, fits),
+                        ToolTitleChange::StackDuration(stacked) => {
+                            (&mut layout.stack_duration, stacked)
+                        }
+                    };
+                    if *current == next {
+                        return false;
+                    }
+                    *current = next;
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if changed {
+                super::remeasure_row(&scroller, &positions, &row, cx);
+            }
+        });
+        let recovers_input = tool_details::can_repeat_title_input(&self.tool);
+        let title =
+            TraceTitle::new(self.title.text.clone())
+                .id(title_id)
+                .when(recovers_input, |title| {
+                    let update = update.clone();
+                    title.on_truncation_change(move |truncated, _, cx| {
+                        update(ToolTitleChange::Fits(!truncated), cx);
+                    })
+                });
 
-        self.owner
+        let step = self
+            .owner
             .read_with(cx, |home, cx| {
                 home.render_tool_step(
                     (&self.key, &self.row),
                     &self.tool,
                     self.group,
                     (title, self.title.text),
-                    Some(fits),
+                    (recovers_input.then_some(fits), stacked),
                     cx,
                 )
             })
-            .unwrap_or_else(|_| div().into_any_element())
+            .unwrap_or_else(|_| div().into_any_element());
+
+        let Some(duration) = elapsed_tool_ms(&self.tool) else {
+            return step;
+        };
+        let rem = window.rem_size();
+        let style = window.text_style();
+        let width = |text: String, size: Pixels| {
+            let run = style.to_run(text.len());
+            window
+                .text_system()
+                .shape_line(text.into(), size, &[run], None)
+                .width
+        };
+        let action = width(tool_action(&self.tool, cx), rem * 0.875);
+        let timing = width(super::metadata::tool_duration_label(duration), rem * 0.75);
+        let nested = nested_failure_count(&self.tool, cx)
+            .map_or(px(0.), |label| width(label, rem * 0.875) + rem * 0.5);
+        // Reserve the icon, disclosure, and gaps before deciding that the
+        // shortest useful title can share a line with the elapsed time.
+        let minimum_inline = action + timing + nested + rem * 3.5;
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(step)
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let next = bounds.size.width < minimum_inline;
+                        if next != stacked {
+                            let update = update.clone();
+                            window.defer(cx, move |_, cx| {
+                                update(ToolTitleChange::StackDuration(next), cx);
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .into_any_element()
     }
+}
+
+fn elapsed_tool_ms(tool: &Tool) -> Option<u64> {
+    tool.duration_ms
+        .filter(|_| matches!(tool.status, ToolStatus::Complete | ToolStatus::Failed))
+}
+
+fn nested_failure_count(tool: &Tool, cx: &App) -> Option<String> {
+    let failed = tool
+        .nested
+        .calls
+        .iter()
+        .filter(|call| call.status == ToolStatus::Failed)
+        .count();
+    (failed > 0).then(|| super::tool_preview::count(cx, "tool-preview-nested-failed", failed))
 }
 
 fn reveal_group_step(
@@ -725,7 +817,7 @@ impl HomeView {
         cx: &App,
     ) -> AnyElement {
         let title = tool_title(tool, cx);
-        if tool_details::can_repeat_title_input(tool)
+        if (tool_details::can_repeat_title_input(tool) || elapsed_tool_ms(tool).is_some())
             && let Some(tool) = self.views[key].tools.shared_tool(&tool.id)
         {
             return MeasuredToolStep {
@@ -736,6 +828,7 @@ impl HomeView {
                     text: title,
                     preview: self.views[key].preview.clone(),
                     status: tool.status,
+                    duration_ms: tool.duration_ms,
                 },
                 group,
                 owner: self.history_list.read(cx).delegate().owner.clone(),
@@ -747,7 +840,7 @@ impl HomeView {
             tool,
             group,
             (TraceTitle::new(title.clone()), title),
-            None,
+            (None, false),
             cx,
         )
     }
@@ -758,7 +851,7 @@ impl HomeView {
         tool: &Tool,
         group: Option<GroupScroll>,
         (title, label): (TraceTitle, String),
-        title_fits: Option<bool>,
+        (title_fits, stack_duration): (Option<bool>, bool),
         cx: &App,
     ) -> AnyElement {
         let status = match tool.status {
@@ -766,27 +859,52 @@ impl HomeView {
             ToolStatus::Failed => Some(TraceStatus::Error),
             ToolStatus::Complete | ToolStatus::Unfinished => None,
         };
-        let failed_nested = tool
-            .nested
-            .calls
-            .iter()
-            .filter(|call| call.status == ToolStatus::Failed)
-            .count();
-        let icon = if failed_nested > 0 && tool.status != ToolStatus::Failed {
+        let nested = nested_failure_count(tool, cx);
+        let icon = if nested.is_some() && tool.status != ToolStatus::Failed {
             IconName::CircleAlert
         } else {
             tool.kind().icon()
         };
         let mut heading = TraceHeading::with_title(title, label, Some(icon), status);
-        let nested = (failed_nested > 0)
-            .then(|| super::tool_preview::count(cx, "tool-preview-nested-failed", failed_nested));
-        match (nested, tool_details::failure_excerpt(tool)) {
-            (Some(nested), Some(diagnostic)) => {
-                heading = heading.note(format!("{nested} · {diagnostic}"))
-            }
-            (Some(note), None) => heading = heading.note(note),
-            (None, Some(note)) => heading = heading.note(note.to_owned()),
-            (None, None) => {}
+        if let Some(nested) = nested {
+            heading = heading.note(nested);
+        }
+        if let Some(diagnostic) = tool_details::failure_excerpt(tool) {
+            heading = heading.note(diagnostic.to_owned());
+        }
+        if let Some(duration) = elapsed_tool_ms(tool) {
+            let mut args = FluentArgs::new();
+            args.set("milliseconds", duration.to_string());
+            let description = t_with_args(cx, "tool-trace-duration", &args);
+            heading.label.push_str(" · ");
+            heading.label.push_str(&description);
+            let timing = div()
+                .id(format!("tool-duration-{}", tool.id))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(description)
+                .flex_none()
+                .max_w_full()
+                .child(
+                    div()
+                        .id("formatted")
+                        .child(
+                            TraceDescription::new(super::metadata::tool_duration_label(duration))
+                                .text_xs(),
+                        )
+                        .a11y_disabled(true),
+                );
+            heading.line = if stack_duration {
+                TraceLine::new()
+                    .status(status)
+                    .flex_col()
+                    .items_start()
+                    .gap_0()
+                    .child(heading.line)
+                    .child(timing)
+            } else {
+                heading.line.child(timing)
+            };
         }
         let fits = title_fits.unwrap_or(false);
         if !tool_details::has_detail(tool, fits) {
@@ -992,6 +1110,7 @@ mod tests {
             args: None,
             result: serde_json::Value::Null.into(),
             status,
+            duration_ms: None,
             nested: Default::default(),
         };
         let complete = tool("complete", ToolStatus::Complete);
@@ -1014,6 +1133,7 @@ mod tests {
             args: None,
             result: serde_json::Value::Null.into(),
             status: ToolStatus::Complete,
+            duration_ms: None,
             nested: Default::default(),
         });
         cx.update(|cx| {

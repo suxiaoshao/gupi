@@ -1013,7 +1013,7 @@ impl PiConfig {
             .into_any_element()
     }
 
-    fn render_model(
+    pub(super) fn render_model(
         &mut self,
         values: &[Option<Value>],
         saving: bool,
@@ -1061,7 +1061,10 @@ impl PiConfig {
             .items_end()
             .child(
                 Select::new(&self.model_picker)
+                    .id("pi-default-model")
                     .small()
+                    .menu_width(super::model_choices::model_menu_width(window))
+                    .variable_item_height(true)
                     .w_full()
                     .placeholder(raw)
                     .search_placeholder(t(cx, "conversation-model-search"))

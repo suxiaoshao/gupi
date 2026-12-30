@@ -253,6 +253,9 @@ conversation-copied = 복사됨
 conversation-copy-failed = 복사하지 못했습니다. 다시 시도하세요.
 conversation-usage-title = 요청 사용량
 conversation-usage-model = 모델
+conversation-usage-request-model = 요청 모델
+conversation-usage-response-model = 응답 모델
+conversation-usage-response-indicator = 응답 { $model }
 conversation-usage-provider = 제공자
 conversation-usage-input = 입력 토큰
 conversation-usage-output = 출력 토큰
@@ -1501,6 +1504,7 @@ tool-nested-recent = 최근 8개만 표시
 tool-nested-incomplete = Pi 기록이 불완전합니다. 호출이나 인수가 생략되었거나 완료되지 않은 호출이 있을 수 있습니다.
 tool-nested-arguments-omitted = Pi가 이 인수를 생략했습니다.
 tool-nested-duration = { $milliseconds }밀리초
+tool-trace-duration = 소요 시간 { $milliseconds }밀리초
 
 pi-settings-newer-edits = 설정은 저장되었지만 이후 편집 내용이 남아 있습니다. 다시 저장하기 전에 저장된 페이지의 새 편집 내용을 버리세요.
 pi-settings-refresh-conflict = 파일이 외부에서 변경되었습니다. 로컬 편집 내용은 유지됩니다. 저장하여 적용하거나 편집 내용을 버리세요.

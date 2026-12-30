@@ -253,6 +253,9 @@ conversation-copied = コピーしました
 conversation-copy-failed = コピーできませんでした。もう一度お試しください。
 conversation-usage-title = リクエストの使用量
 conversation-usage-model = モデル
+conversation-usage-request-model = リクエストモデル
+conversation-usage-response-model = 応答モデル
+conversation-usage-response-indicator = 応答 { $model }
 conversation-usage-provider = プロバイダー
 conversation-usage-input = 入力トークン
 conversation-usage-output = 出力トークン
@@ -1501,6 +1504,7 @@ tool-nested-recent = 直近 8 件のみ表示
 tool-nested-incomplete = Pi の記録は不完全です。呼び出しや引数の省略、または未完了の呼び出しがあります。
 tool-nested-arguments-omitted = Pi がこれらの引数を省略しました。
 tool-nested-duration = { $milliseconds } ミリ秒
+tool-trace-duration = 所要時間 { $milliseconds } ミリ秒
 
 pi-settings-newer-edits = 設定は保存されましたが、その後の編集が残っています。再保存する前に、保存済みページの新しい編集を破棄してください。
 pi-settings-refresh-conflict = ファイルが外部で変更されました。ローカルの編集は保持されています。保存して採用するか、編集を破棄してください。

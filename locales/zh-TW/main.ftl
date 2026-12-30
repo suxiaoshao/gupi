@@ -261,6 +261,9 @@ conversation-copied = 已複製
 conversation-copy-failed = 複製失敗，請重試
 conversation-usage-title = 本次請求用量
 conversation-usage-model = 模型
+conversation-usage-request-model = 請求模型
+conversation-usage-response-model = 回應模型
+conversation-usage-response-indicator = 回應 { $model }
 conversation-usage-provider = 服務商
 conversation-usage-input = 輸入 Token
 conversation-usage-output = 輸出 Token
@@ -1510,6 +1513,7 @@ tool-nested-recent = 僅顯示最近 8 筆
 tool-nested-incomplete = Pi 的記錄不完整：可能省略了呼叫或參數，或仍有未完成的呼叫。
 tool-nested-arguments-omitted = Pi 已省略這些參數。
 tool-nested-duration = { $milliseconds } 毫秒
+tool-trace-duration = 耗時 { $milliseconds } 毫秒
 
 pi-settings-newer-edits = 設定已寫入檔案，但仍有較新的編輯。請先放棄已儲存頁面的新編輯，再次儲存。
 pi-settings-refresh-conflict = 檔案在外部發生了變更，本機編輯已保留。可儲存以採用本機值，或放棄這些編輯。

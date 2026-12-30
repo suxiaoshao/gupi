@@ -265,6 +265,9 @@ conversation-copied = Copied
 conversation-copy-failed = Copy failed. Please try again.
 conversation-usage-title = Request usage
 conversation-usage-model = Model
+conversation-usage-request-model = Request model
+conversation-usage-response-model = Response model
+conversation-usage-response-indicator = Response { $model }
 conversation-usage-provider = Provider
 conversation-usage-input = Input tokens
 conversation-usage-output = Output tokens
@@ -1534,6 +1537,7 @@ tool-nested-recent = Show recent 8 only
 tool-nested-incomplete = Pi’s record is incomplete: calls or arguments may be omitted, or calls may be unfinished.
 tool-nested-arguments-omitted = Pi omitted these arguments.
 tool-nested-duration = { $milliseconds } ms
+tool-trace-duration = Duration { $milliseconds } milliseconds
 
 pi-settings-newer-edits = Settings were saved, but newer edits remain. Discard the saved page’s newer edits before saving again.
 pi-settings-refresh-conflict = The file changed externally. Your local edits were kept. Save to use them, or discard them.

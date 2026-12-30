@@ -265,6 +265,9 @@ conversation-copied = Kopiert
 conversation-copy-failed = Kopieren fehlgeschlagen. Bitte versuche es erneut.
 conversation-usage-title = Nutzung dieser Anfrage
 conversation-usage-model = Modell
+conversation-usage-request-model = Angefragtes Modell
+conversation-usage-response-model = Antwortmodell
+conversation-usage-response-indicator = Antwort { $model }
 conversation-usage-provider = Anbieter
 conversation-usage-input = Eingabetokens
 conversation-usage-output = Ausgabetokens
@@ -1534,6 +1537,7 @@ tool-nested-recent = Nur die letzten 8 anzeigen
 tool-nested-incomplete = Die Pi-Aufzeichnung ist unvollständig: Aufrufe oder Argumente können fehlen oder Aufrufe noch nicht abgeschlossen sein.
 tool-nested-arguments-omitted = Pi hat diese Argumente ausgelassen.
 tool-nested-duration = { $milliseconds } ms
+tool-trace-duration = Dauer { $milliseconds } Millisekunden
 
 pi-settings-newer-edits = Die Einstellungen wurden gespeichert, es gibt aber neuere Änderungen. Verwerfen Sie die neueren Änderungen der gespeicherten Seite, bevor Sie erneut speichern.
 pi-settings-refresh-conflict = Die Datei wurde extern geändert. Ihre lokalen Änderungen bleiben erhalten. Speichern Sie sie oder verwerfen Sie sie.

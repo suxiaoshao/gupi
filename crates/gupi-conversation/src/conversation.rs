@@ -789,6 +789,9 @@ impl Session {
                 if let Some(existing) = messages.iter_mut().find(|m| m.signature() == signature) {
                     existing.value = message.value.clone();
                     existing.live_revision = message.live_revision;
+                    existing.completed_at = message
+                        .completed_at
+                        .map(|live_end| existing.completed_at.unwrap_or(live_end));
                     existing.final_answer_part =
                         message.final_answer_part.or(existing.final_answer_part);
                 } else {

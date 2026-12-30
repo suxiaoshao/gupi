@@ -62,6 +62,53 @@ fn mount(
 }
 
 #[gpui_kit::test]
+fn routed_answer_keeps_its_own_label_and_copy_at_narrow_width(cx: &mut TestAppContext) {
+    use gupi_settings::config::{AppConfig, ThemeMode};
+    use std::time::Duration;
+
+    let long_id = "目录".repeat(30) + "/" + &"longmodel".repeat(25);
+    let (visual, _dir) = mount(
+        cx,
+        [
+            json!({"role":"user","timestamp":1,"content":"First"}),
+            json!({"role":"assistant","timestamp":2,"stopReason":"stop","content":"Routed answer",
+            "provider":"fixture","model":"fixture/auto","responseModel":long_id}),
+            json!({"role":"user","timestamp":3,"content":"Second"}),
+            json!({"role":"assistant","timestamp":4,"stopReason":"stop","content":"Same model",
+            "provider":"fixture","model":"ordinary","responseModel":"ordinary","usage":{"totalTokens":25}}),
+        ],
+    );
+    visual.simulate_resize(size(px(420.), px(800.)));
+    for theme in [ThemeMode::Light, ThemeMode::Dark] {
+        visual.update(|window, cx| {
+            let mut config = AppConfig::default();
+            config.theme = theme;
+            gupi_settings::theme::apply(&config, window, cx);
+            window.render_frame(cx);
+            assert!(window.find("response-model-a-entry-1").visible());
+            assert!(window.try_find("response-model-a-entry-3").is_none());
+            assert!(window.find("copy-a-entry-1").visible());
+            window.hover("usage-trigger-a-entry-1", cx);
+        });
+        visual.executor().advance_clock(Duration::from_millis(700));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("usage-details-a-entry-1").visible());
+        });
+    }
+    visual.update(|window, cx| {
+        window.click("copy-a-entry-3", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Same model"),
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn tool_time_wraps_within_its_trigger_when_they_cannot_fit_on_one_line(cx: &mut TestAppContext) {
     let (visual, _dir) = mount(
         cx,

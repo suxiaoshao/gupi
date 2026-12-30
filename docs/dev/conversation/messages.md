@@ -31,6 +31,8 @@ Pi 插件的 `custom_message` 条目以稳定 entry ID 投影。仅 `display:tru
 
 会话菜单与命令面板可打开信息 Dialog，按来源会话读取已缓存的名称、Pi ID、cwd、文件位置、模型、思考、上下文和累计统计。路径可复制并按可用性提供定位。缺失数值显示未知或加载状态，临时及未落盘会话表达实际保存状态。Pi 累计统计涵盖该会话文件的分支历史与 usage，当前上下文使用量对应当前执行上下文。打开弹窗复用已有读取和事件，仅检查可用路径，不增加常驻轮询。 [会话信息](../../../crates/gupi-conversation-ui/src/home/session_info.rs)
 
+某条有正文的成功回答确认结束后，若本条 `responseModel` 与 `model` 不同，页脚显示供应商报告的响应 ID，用量卡分别显示请求模型、响应模型及本条服务商。不同的 ID 即使用量缺失也可查阅。相同、空白或缺字段时沿用原模型信息。中止、失败和仅调用工具的快照不显示响应标记。切换会话模型、重试或看其他分支时，每个页脚只使用该条消息自己的最终快照。供应商报告值保留原来的 ID 结构，无法据此推断当时选中的虚拟模型或实际部署。 [回复元信息](../../../crates/gupi-conversation-ui/src/home/messages/metadata.rs) · [回复页脚](../../../crates/gupi-conversation-ui/src/home/messages/actions.rs)
+
 启动、会话准备、异常退出、读取、提交拒绝与最终模型失败使用现有本地结构化日志。记录固定阶段、错误类别、进程实例和 binding，Pi session ID 已知时才记录，退出状态按已有值保留。内部路径型 key、RPC payload、命令、原始错误、stderr、提示正文、工具参数与凭据均在该诊断边界以外。主动停止、过期响应以及中间自动重试按其真实语义处理。界面错误和 Pi 会话文件继续使用各自原有路径。 [会话诊断与回归](../../../crates/gupi-conversation/src/conversation/diagnostics.rs) · [安全错误分类](../../../crates/pi-rpc/src/error.rs) · [本地日志](../../../src/app/logging.rs)
 
 既有回归覆盖流式与历史回读交错、来源隔离、重复插件条目、局部重测及安全元数据。macOS 隔离 Pi 的扩展场景曾观察两条可见插件消息、交错文字和图片以及信息弹窗，未调用模型。运行中详情跟随及临时窗口详情的 Escape 主要由组件回归覆盖。整应用性能和其他平台实际交互按各自实测范围报告。

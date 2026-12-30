@@ -1,10 +1,13 @@
 use super::*;
 use crate::components::code_block::CodeBlockCopyButton;
+use fluent_bundle::FluentArgs;
 use gpui_kit::component::Icon;
 use gpui_kit::component::StyledExt;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
+use gupi_settings::i18n::t_with_args;
 use std::time::Duration;
 
 pub(super) fn record_copy_button(
@@ -34,10 +37,14 @@ impl RenderOnce for MessageActions {
         });
         let group = SharedString::from(format!("message-actions-{}", self.id));
         let user = self.message.role() == "user";
+        let response = (!self.text.trim().is_empty())
+            .then(|| metadata::response_pair(&self.message))
+            .flatten();
         let mut row = h_flex()
             .id(self.id.clone())
             .group(group.clone())
-            .h_6()
+            .when(response.is_none(), |row| row.h_6())
+            .when(response.is_some(), |row| row.min_h_6().flex_wrap())
             .min_w_0()
             .items_center()
             .gap_1();
@@ -56,20 +63,57 @@ impl RenderOnce for MessageActions {
             label: None,
         });
         if !user {
-            let fields = metadata::usage_fields(&self.message, cx);
+            let fields = metadata::usage_fields(&self.message, response, cx);
             if !fields.is_empty() {
-                let mut details = v_flex().min_w(px(240.)).gap_2().child(
-                    div()
-                        .font_semibold()
-                        .child(t(cx, "conversation-usage-title")),
-                );
+                let usage_title = t(cx, "conversation-usage-title");
+                let accessible = if response.is_some() {
+                    let metadata_count = 2 + usize::from(
+                        self.message.value["provider"]
+                            .as_str()
+                            .is_some_and(|value| !value.is_empty()),
+                    );
+                    std::iter::once(usage_title.clone())
+                        .chain(
+                            fields
+                                .iter()
+                                .take(metadata_count)
+                                .map(|(label, value)| format!("{label}: {value}")),
+                        )
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    usage_title.clone()
+                };
+                let rem = window.rem_size();
+                let preferred = if response.is_some() { 19. } else { 15. };
+                let width =
+                    (window.viewport_size().width - rem * 3.).clamp(px(0.), rem * preferred);
+                let stack = width < rem * 16.;
+                let mut details = v_flex()
+                    .id(format!("usage-details-{}", self.id))
+                    .test_support()
+                    .w(width)
+                    .gap_2()
+                    .child(div().font_semibold().child(usage_title));
                 for (label, value) in fields {
                     details = details.child(
                         h_flex()
-                            .gap_4()
-                            .justify_between()
-                            .child(div().text_color(cx.theme().muted_foreground).child(label))
-                            .child(value),
+                            .min_w_0()
+                            .when(stack, |line| line.flex_col().items_start().gap_1())
+                            .when(!stack, |line| line.items_start().gap_3().justify_between())
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .when(!stack, |value| value.text_right())
+                                    .child(value),
+                            ),
                     );
                 }
                 row = row.child(
@@ -78,20 +122,41 @@ impl RenderOnce for MessageActions {
                         .trigger(
                             div()
                                 .id(format!("usage-trigger-{}", self.id))
+                                .test_support()
                                 .h_5()
                                 .w_5()
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .rounded_sm()
                                 .role(Role::Image)
-                                .aria_label(t(cx, "conversation-usage-title"))
+                                .aria_label(accessible)
                                 .focusable()
                                 .tab_stop(true)
                                 .hover(|s| s.bg(cx.theme().muted))
                                 .child(Icon::new(IconName::ChartNoAxesColumn).size_3()),
                         )
                         .child(details),
+                );
+            }
+            if let Some((_, reported)) = response {
+                let mut args = FluentArgs::new();
+                args.set("model", reported);
+                let label = t_with_args(cx, "conversation-usage-response-indicator", &args);
+                row = row.child(
+                    div()
+                        .id(format!("response-model-{}", self.id))
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(label.clone())
+                        .min_w_0()
+                        .max_w(relative(0.7))
+                        .text_xs()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label.clone())
+                        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)),
                 );
             }
             if let Some(total) = self.message.value["usage"]["totalTokens"].as_u64() {

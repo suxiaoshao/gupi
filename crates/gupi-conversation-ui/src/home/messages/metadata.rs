@@ -3,6 +3,7 @@ use super::activity::run_outcome;
 use super::*;
 use fluent_bundle::FluentArgs;
 use gupi_settings::i18n::t_with_args;
+use serde_json::Value;
 use time::OffsetDateTime;
 use time::UtcOffset;
 
@@ -110,15 +111,57 @@ pub(super) fn timestamp(message: &DisplayMessage) -> Option<String> {
     })
 }
 
-pub(super) fn usage_fields(message: &DisplayMessage, cx: &App) -> Vec<(String, String)> {
-    let mut fields = vec![];
-    for (field, label) in [
-        ("model", "conversation-usage-model"),
-        ("provider", "conversation-usage-provider"),
-    ] {
-        if let Some(value) = message.value[field].as_str().filter(|s| !s.is_empty()) {
-            fields.push((t(cx, label), value.to_owned()));
+pub(super) fn response_pair(message: &DisplayMessage) -> Option<(&str, &str)> {
+    let value = &message.value;
+    let archived = message.entry.is_some() && message.live_revision() == 0;
+    if message.role() != "assistant"
+        || (!archived && message.completed_at.is_none())
+        || value.get("errorMessage").is_some_and(|error| {
+            !error.is_null() && error.as_str().is_none_or(|error| !error.trim().is_empty())
+        })
+        || match value.get("stopReason") {
+            None => !archived,
+            Some(reason) => !matches!(reason.as_str(), Some("stop" | "length")),
         }
+    {
+        return None;
+    }
+    let requested = value["model"].as_str()?.trim();
+    let reported = value["responseModel"].as_str()?.trim();
+    if requested.is_empty() || reported.is_empty() || reported == requested {
+        return None;
+    }
+    let visible_text = |text: &str| !text.trim().is_empty();
+    let has_text = match &value["content"] {
+        Value::String(text) => visible_text(text),
+        Value::Array(parts) => parts
+            .iter()
+            .any(|part| part["type"] == "text" && part["text"].as_str().is_some_and(visible_text)),
+        _ => false,
+    };
+    has_text.then_some((requested, reported))
+}
+
+pub(super) fn usage_fields(
+    message: &DisplayMessage,
+    response: Option<(&str, &str)>,
+    cx: &App,
+) -> Vec<(String, String)> {
+    let mut fields = vec![];
+    if let Some((requested, reported)) = response {
+        fields.push((
+            t(cx, "conversation-usage-request-model"),
+            requested.to_owned(),
+        ));
+        fields.push((
+            t(cx, "conversation-usage-response-model"),
+            reported.to_owned(),
+        ));
+    } else if let Some(model) = message.value["model"].as_str().filter(|s| !s.is_empty()) {
+        fields.push((t(cx, "conversation-usage-model"), model.to_owned()));
+    }
+    if let Some(provider) = message.value["provider"].as_str().filter(|s| !s.is_empty()) {
+        fields.push((t(cx, "conversation-usage-provider"), provider.to_owned()));
     }
     if let Some(usage) = message.value.get("usage").filter(|v| v.is_object()) {
         for (field, label) in [
@@ -148,6 +191,7 @@ mod tests {
     use super::elapsed_ms;
     use super::process_title_key;
     use gupi_conversation::history::DisplayMessage;
+
     #[test]
     fn tool_times_keep_zero_round_tenths_and_carry_into_minutes() {
         for (ms, label) in [
@@ -164,6 +208,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_the_final_successful_snapshot_can_name_a_different_response_model() {
+        use gupi_conversation::conversation::Session;
+        use serde_json::json;
+
+        let routed = json!({"role":"assistant","timestamp":1,"stopReason":"stop",
+            "content":[{"type":"text","text":"Routed answer"}],
+            "provider":"openrouter","model":" openrouter/auto ","responseModel":" anthropic/claude-opus-4.8 "});
+        let archived = |id, message| {
+            serde_json::from_value(json!({
+                "type":"message","id":id,"parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":message,
+            })).unwrap()
+        };
+        let mut session =
+            Session::from_rpc_messages(&[json!({"type":"message_start","message":routed})]);
+        session.replace_entries_for_test(pi_rpc::protocol::Entries {
+            entries: vec![archived("routed", &routed)],
+            leaf_id: Some("routed".into()),
+        });
+        let merged = session.messages(None);
+        assert!(merged[0].entry.is_some());
+        assert_eq!(super::response_pair(&merged[0]), None);
+
+        let mut final_value = routed.clone();
+        final_value.as_object_mut().unwrap().remove("responseModel");
+        session.receive_message_for_test("message_end", &json!({"message":final_value}));
+        assert_eq!(super::response_pair(&session.messages(None)[0]), None);
+
+        let mut retry = routed.clone();
+        retry["timestamp"] = json!(2);
+        retry["stopReason"] = json!("aborted");
+        session.receive_message_for_test("message_start", &json!({"message":retry}));
+        session.receive_message_for_test("message_end", &json!({"message":retry}));
+        assert_eq!(super::response_pair(&session.messages(None)[1]), None);
+        retry["timestamp"] = json!(3);
+        retry["stopReason"] = json!("length");
+        session.receive_message_for_test("message_start", &json!({"message":retry}));
+        session.receive_message_for_test("message_end", &json!({"message":retry}));
+        let expected = Some(("openrouter/auto", "anthropic/claude-opus-4.8"));
+        assert_eq!(super::response_pair(&session.messages(None)[2]), expected);
+        let archived = DisplayMessage::from_entry(&archived("routed", &routed)).unwrap();
+        assert_eq!(super::response_pair(&archived), expected);
+        for (key, value) in [
+            ("responseModel", json!("openrouter/auto")),
+            ("responseModel", json!(33)),
+            ("model", json!(" ")),
+            ("stopReason", json!("toolUse")),
+            ("stopReason", json!("deferred")),
+            ("errorMessage", json!("Request failed")),
+            (
+                "content",
+                json!([{"type":"thinking","thinking":"no answer"}]),
+            ),
+        ] {
+            let mut invalid = archived.clone();
+            invalid.value_mut()[key] = value;
+            assert_eq!(super::response_pair(&invalid), None, "{key}");
+        }
+        let mut old_archive = archived.clone();
+        old_archive
+            .value_mut()
+            .as_object_mut()
+            .unwrap()
+            .remove("stopReason");
+        old_archive.completed_at = None;
+        assert_eq!(super::response_pair(&old_archive), expected);
+    }
     #[test]
     fn process_title_tracks_the_last_attempt_instead_of_historical_errors() {
         let message = |role, reason| {

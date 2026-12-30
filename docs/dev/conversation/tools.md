@@ -22,6 +22,8 @@
 
 顶层工具按 toolCallId 合并调用、实时活动和持久结果，持久结果优先。缺调用记录的结果仍有入口，未取得结果的中断调用保持未完成。读取的文件名是 `SKILL.md` 时使用可用父目录作 Skill 名，图标语义由消息、面板和历史共用。压缩摘要保留独立的 Dialog。Read/Skill/Write 以路径和内容为主，Edit 优先用 Pi 返回的实际 diff，Shell 命令放在输出前。自定义结果按 Pi 内容块顺序显示。详情展示留存事实，查看不会重新执行工具或读取当前文件来补历史。 [详情 Dialog](../../../crates/gupi-conversation-ui/src/home/messages/details.rs) · [工具内容转换](../../../crates/gupi-conversation-ui/src/home/messages/tool_details.rs) · [图标](../../../crates/gupi-conversation-ui/src/tool_icon.rs)
 
+Trace 的每条完成或失败工具行可以显示本次执行耗时。结果消息到达前读同一调用的 `tool_execution_end.durationMs`，结果到达后只读 `toolResult.durationMs`，重开历史使用同一规则。零毫秒有效，缺值、无效值、运行中和未完成省略。窄窗先缩短标题参数和失败摘录，工具动作和时间无法同行时，将耗时放到同一工具行的下一行。折叠或展开不改变耗时，子调用仍按各自的记录在详情中显示。父项、分组与整轮各自按自己的来源显示，直接 Shell 无工具行耗时。 [工具事件](../../../crates/gupi-conversation/src/conversation/execution.rs) · [工具行投影](../../../crates/gupi-conversation-ui/src/home/messages/tools.rs)
+
 过程区用 [Trace](../../../crates/gupi-conversation-ui/src/components/trace.rs) 区分静态行和可展开行。仅有状态的工具没有操作入口。有补充内容时，点击标题在原处展开或收起，允许同时展开多项。开合状态跟随工具身份，追加输出、结束或失败不会自动打开完整记录。多项组共用一个最高 224 px 的纵向滚动区，预览默认折行。
 
 [行内预览](../../../crates/gupi-conversation-ui/src/home/messages/tool_details/preview.rs) 最多显示 1 个逻辑行、120 个字素的输入。标题完整显示的单行路径或查询模式不再占用这部分空间。窗口变窄或字体放大使标题截断时，展开工具行即可查看被省略的输入。即使工具没有输出，也能找回完整路径或查询模式。输入超出预览上限时，可在“查看完整记录”中选取原文。

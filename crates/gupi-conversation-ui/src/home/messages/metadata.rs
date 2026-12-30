@@ -66,6 +66,29 @@ fn duration_label(ms: i64) -> String {
     }
 }
 
+pub(super) fn tool_duration_label(ms: u64) -> String {
+    if ms < 1_000 {
+        return format!("{ms} ms");
+    }
+    let seconds = if ms < 60_000 {
+        let tenths = (ms + 50) / 100;
+        if tenths < 600 {
+            return format!("{}.{} s", tenths / 10, tenths % 10);
+        }
+        60
+    } else {
+        ms / 1_000
+    };
+    let minutes = seconds / 60 % 60;
+    let hours = seconds / 3_600;
+    let seconds = seconds % 60;
+    if hours == 0 {
+        format!("{minutes}m {seconds}s")
+    } else {
+        format!("{hours}h {minutes}m {seconds}s")
+    }
+}
+
 pub(super) fn timestamp(message: &DisplayMessage) -> Option<String> {
     let millis = if message.role() == "user" {
         message.value["timestamp"].as_i64()
@@ -125,6 +148,22 @@ mod tests {
     use super::elapsed_ms;
     use super::process_title_key;
     use gupi_conversation::history::DisplayMessage;
+    #[test]
+    fn tool_times_keep_zero_round_tenths_and_carry_into_minutes() {
+        for (ms, label) in [
+            (0, "0 ms"),
+            (999, "999 ms"),
+            (1_000, "1.0 s"),
+            (1_350, "1.4 s"),
+            (59_949, "59.9 s"),
+            (59_950, "1m 0s"),
+            (90_000, "1m 30s"),
+            (7_384_000, "2h 3m 4s"),
+        ] {
+            assert_eq!(super::tool_duration_label(ms), label);
+        }
+    }
+
     #[test]
     fn process_title_tracks_the_last_attempt_instead_of_historical_errors() {
         let message = |role, reason| {

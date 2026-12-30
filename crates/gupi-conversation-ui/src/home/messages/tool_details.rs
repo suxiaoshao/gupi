@@ -375,6 +375,7 @@ mod tests {
             args: Some(args),
             result: result.into(),
             status: ToolStatus::Complete,
+            duration_ms: None,
             nested: Default::default(),
         }
     }

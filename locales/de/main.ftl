@@ -1534,6 +1534,7 @@ tool-nested-recent = Nur die letzten 8 anzeigen
 tool-nested-incomplete = Die Pi-Aufzeichnung ist unvollständig: Aufrufe oder Argumente können fehlen oder Aufrufe noch nicht abgeschlossen sein.
 tool-nested-arguments-omitted = Pi hat diese Argumente ausgelassen.
 tool-nested-duration = { $milliseconds } ms
+tool-trace-duration = Dauer { $milliseconds } Millisekunden
 
 pi-settings-newer-edits = Die Einstellungen wurden gespeichert, es gibt aber neuere Änderungen. Verwerfen Sie die neueren Änderungen der gespeicherten Seite, bevor Sie erneut speichern.
 pi-settings-refresh-conflict = Die Datei wurde extern geändert. Ihre lokalen Änderungen bleiben erhalten. Speichern Sie sie oder verwerfen Sie sie.

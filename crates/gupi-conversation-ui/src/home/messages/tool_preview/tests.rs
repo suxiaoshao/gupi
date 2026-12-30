@@ -62,6 +62,38 @@ fn mount(
 }
 
 #[gpui_kit::test]
+fn tool_time_wraps_within_its_trigger_when_they_cannot_fit_on_one_line(cx: &mut TestAppContext) {
+    let (visual, _dir) = mount(
+        cx,
+        [
+            json!({"role":"user","timestamp":1,"content":"Run the check"}),
+            json!({"role":"assistant","timestamp":2,"stopReason":"toolUse","content":[
+                {"type":"toolCall","id":"timed","name":"bash","arguments":{"command":"check"}}
+            ]}),
+            json!({"role":"toolResult","timestamp":3,"toolCallId":"timed","toolName":"bash",
+            "isError":true,"content":"failed","durationMs":u64::MAX}),
+        ],
+    );
+    let trigger = (ElementId::from("a-tool-preview-tool-timed"), "trigger");
+    let height = |visual: &mut gpui_kit::VisualTestContext, width| {
+        visual.simulate_resize(size(px(width), px(800.)));
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let timing = window.find("tool-duration-tool-timed");
+            let step = window.find(trigger.clone());
+            assert!(timing.visible());
+            assert!(step.bounds().contains(&timing.bounds().center()));
+            step.bounds().size.height
+        })
+    };
+    let wide = height(visual, 420.);
+    let narrow = height(visual, 225.);
+    assert!(narrow > wide);
+    assert_eq!(height(visual, 420.), wide);
+}
+
+#[gpui_kit::test]
 fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppContext) {
     let first_output = "oldest\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\n";
     let silent = format!("Set-Location '{}end'", "目录/".repeat(48));
@@ -75,7 +107,7 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
                 {"type":"toolCall","name":"bash","id":"second","arguments":{"command":"ci --version"}},
                 {"type":"toolCall","name":"extension","id":"empty","arguments":{}}
             ]}),
-            json!({"role":"toolResult","timestamp":3,"toolCallId":"first","toolName":"bash","content":[{"type":"text","text":first_output}]}),
+            json!({"role":"toolResult","timestamp":3,"toolCallId":"first","toolName":"bash","durationMs":0,"content":[{"type":"text","text":first_output}]}),
             json!({"role":"toolResult","timestamp":4,"toolCallId":"silent","toolName":"powershell","content":[]}),
             json!({"role":"toolResult","timestamp":4,"toolCallId":"second","toolName":"bash","content":[{"type":"text","text":"v24.18.0"}]}),
             json!({"role":"toolResult","timestamp":5,"toolCallId":"empty","toolName":"extension","content":[]}),
@@ -89,6 +121,9 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
         window.render_frame(cx);
         window.click(disclosure("a-run-after-entry-0"), cx);
         window.click(disclosure("a-group-tool-first"), cx);
+        let timed = "tool-duration-tool-first";
+        assert!(window.find(timed).visible());
+        assert!(window.try_find("tool-duration-tool-second").is_none());
         assert!(
             window
                 .try_find(disclosure("a-tool-preview-tool-empty"))
@@ -109,6 +144,7 @@ fn tool_steps_open_independently_and_copy_full_recorded_output(cx: &mut TestAppC
         assert!(window.try_find("tool-record-a-tool-silent").is_some());
         window.click(silent_step, cx);
         window.click(disclosure("a-tool-preview-tool-first"), cx);
+        assert!(window.find(timed).visible());
         let copy = window.find("tool-preview-a-tool-first-output-copy");
         assert!(copy.visible());
         window.click("tool-preview-a-tool-first-output-copy", cx);

@@ -271,6 +271,10 @@ impl ToolIndex {
                             args,
                             result: output,
                             status,
+                            duration_ms: match result {
+                                Some(result) => result.value["durationMs"].as_u64(),
+                                None => update.and_then(|tool| tool.duration_ms),
+                            },
                             nested,
                         })
                     });
@@ -325,6 +329,7 @@ impl ToolIndex {
                                 args: None,
                                 result: result.value.clone(),
                                 status: result_status(result),
+                                duration_ms: result.value["durationMs"].as_u64(),
                                 nested: Box::new(super::nested_calls::NestedCalls::project(
                                     &result.value,
                                     true,
@@ -504,6 +509,7 @@ fn result_status(message: &DisplayMessage) -> ToolStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gupi_conversation::conversation::Session;
     use serde_json::json;
 
     fn message(id: &str, value: Value) -> DisplayMessage {
@@ -523,8 +529,85 @@ mod tests {
     }
 
     #[test]
+    fn each_tool_uses_its_end_event_until_its_own_result_arrives() {
+        let assistant = json!({"role":"assistant","timestamp":1,"stopReason":"toolUse","content":[
+            {"type":"toolCall","id":"read","name":"read","arguments":{"path":"a.rs"}},
+            {"type":"toolCall","id":"bash","name":"bash","arguments":{"command":"false"}},
+            {"type":"toolCall","id":"missing","name":"other","arguments":{}},
+            {"type":"toolCall","id":"open","name":"other","arguments":{}}
+        ]});
+        let mut session =
+            Session::from_rpc_messages(&[json!({"type":"message_end","message":assistant})]);
+        let mut projection = ToolProjection::default();
+        let tool = |id, duration_ms: Value| json!({"toolCallId":id,"durationMs":duration_ms});
+        session.receive_tool_for_test("tool_execution_start", &tool("open", json!(12)));
+        session.receive_tool_for_test("tool_execution_update", &tool("open", json!(13)));
+        session.receive_tool_for_test("tool_execution_end", &tool("read", json!(0)));
+        session.receive_tool_for_test(
+            "tool_execution_end",
+            &json!({
+                "toolCallId":"bash","durationMs":1350,"isError":true,"result":{"durationMs":9999}
+            }),
+        );
+        session.receive_tool_for_test(
+            "tool_execution_end",
+            &json!({
+                "toolCallId":"missing","durationMs":"2","result":{"durationMs":20}
+            }),
+        );
+        let index = projection.sync(&session, None);
+        assert_eq!(index.tool("tool-read").unwrap().duration_ms, Some(0));
+        assert_eq!(index.tool("tool-bash").unwrap().duration_ms, Some(1350));
+        assert_eq!(index.tool("tool-bash").unwrap().status, ToolStatus::Failed);
+        assert_eq!(index.tool("tool-missing").unwrap().duration_ms, None);
+        assert_eq!(index.tool("tool-open").unwrap().duration_ms, None);
+
+        let old = json!({"role":"toolResult","timestamp":2,"toolCallId":"read","toolName":"read","content":"old result"});
+        let failed = json!({"role":"toolResult","timestamp":3,"toolCallId":"bash","toolName":"bash","isError":true,"durationMs":1350});
+        let orphan = json!({"role":"toolResult","timestamp":4,"toolCallId":"orphan","toolName":"read","durationMs":0});
+        for value in [&old, &failed, &orphan] {
+            session.receive_message_for_test("message_end", &json!({"message":value}));
+        }
+        *session.content_revision_for_test() += 1;
+        let live = projection.sync(&session, None);
+        let check_result = |index: &ToolIndex| {
+            assert_eq!(
+                index.records.len(),
+                5,
+                "a result must not create a duplicate call"
+            );
+            assert_eq!(index.tool("tool-read").unwrap().duration_ms, None);
+            assert_eq!(index.tool("tool-bash").unwrap().duration_ms, Some(1350));
+            assert_eq!(index.tool("tool-orphan").unwrap().duration_ms, Some(0));
+        };
+        check_result(live);
+
+        let entries: pi_rpc::protocol::Entries = serde_json::from_value(json!({
+            "entries":[
+                {"id":"call","parentId":null,"timestamp":"2026-01-01T00:00:00Z","type":"message","message":assistant},
+                {"id":"old","parentId":"call","timestamp":"2026-01-01T00:00:01Z","type":"message","message":old},
+                {"id":"fail","parentId":"old","timestamp":"2026-01-01T00:00:02Z","type":"message","message":failed},
+                {"id":"last","parentId":"fail","timestamp":"2026-01-01T00:00:03Z","type":"message","message":orphan},
+                {"id":"fork","parentId":"old","timestamp":"2026-01-01T00:00:04Z","type":"message","message":{"role":"user","content":"Other branch"}}
+            ],
+            "leafId":"last"
+        })).unwrap();
+        let mut reopened = Session::from_rpc_messages(&[]);
+        reopened.replace_entries_for_test(entries);
+        let messages = reopened.messages(None);
+        check_result(&ToolIndex::local(&messages, &[], false));
+        let preview = reopened.messages(Some("fork"));
+        assert_eq!(
+            ToolIndex::local(&preview, &[], false)
+                .tool("tool-bash")
+                .unwrap()
+                .duration_ms,
+            None
+        );
+    }
+
+    #[test]
     fn nested_events_stay_with_explicit_parents_then_adopt_recorded_summary() {
-        use gupi_conversation::conversation::Session;
         let assistant = json!({"role":"assistant", "timestamp":1,"stopReason":"toolUse","content":[
             {"type":"toolCall","id":"alpha","name":"codemode","arguments":{}},
             {"type":"toolCall","id":"beta","name":"another_wrapper","arguments":{}}
@@ -590,6 +673,9 @@ mod tests {
         let beta = projection.index().shared_tool("tool-beta").unwrap().clone();
         assert!(!Rc::ptr_eq(&old_beta, &beta));
         session.receive_tool_for_test("tool_execution_end", &json!({
+            "toolCallId":"alpha","toolName":"codemode","durationMs":900,"result":{"content":"parent result"}
+        }));
+        session.receive_tool_for_test("tool_execution_end", &json!({
             "toolCallId":"grandchild","parentToolCallId":"opaque-a","toolName":"same_mcp_tool", "isError":true,"durationMs":12,"result":{"content":"not persisted as a child body"}
         }));
         let index = projection.sync(&session, None);
@@ -598,12 +684,13 @@ mod tests {
             "parallel parents keep independent payloads"
         );
         let child = &index.tool("tool-alpha").unwrap().nested.calls[1];
+        assert_eq!(index.tool("tool-alpha").unwrap().duration_ms, Some(900));
         assert_eq!(child.status, ToolStatus::Failed);
         assert_eq!(child.duration_ms, Some(12));
         assert_eq!(child.args, Some(json!({"query":"grandchild"})));
 
         // The final bounded record is flat; it replaces rather than merges live calls.
-        let result = json!({"role":"toolResult","toolCallId":"alpha","toolName":"codemode","timestamp":2,"isError":false,
+        let result = json!({"role":"toolResult","toolCallId":"alpha","toolName":"codemode","timestamp":2,"isError":false,"durationMs":900,
         "content":"parent result","details":{"calls":[{"id":"alpha/?","name":"placeholder"}]},
         "nestedCalls":{"complete":false,"calls":[
             {"id":"recorded-child","name":"recorded_mcp_tool","argumentsBytes":9000,"status":"error","durationMs":42,"error":"Pi error excerpt"},
@@ -625,6 +712,8 @@ mod tests {
         assert_eq!(final_tool.nested.calls.len(), 2);
         assert_eq!(final_tool.nested.calls[0].id, "recorded-child");
         assert!(final_tool.nested.calls[0].arguments_omitted);
+        assert_eq!(final_tool.duration_ms, Some(900));
+        assert_eq!(final_tool.nested.calls[0].duration_ms, Some(42));
         assert_eq!(
             final_tool.nested.calls[0].error.as_deref(),
             Some("Pi error excerpt")
